@@ -168,6 +168,33 @@ public class SalvarZipPlugin extends Plugin {
     }
 
     /**
+     * Lote "Baixar todas as traduções": o download em si é o de sempre (baixarParaCache, um capítulo por vez, no JS); aqui só entra o
+     * serviço em primeiro plano já existente, com o id "lote" no mesmo controle. O botão Cancelar da notificação marca "lote" como cancelado.
+     */
+    @PluginMethod
+    public void iniciarLote(final PluginCall call) {
+        ServicoDownload.CONTROLE.iniciar("lote");                       // false = já ativo (WebView recarregou): segue com o mesmo serviço
+        ServicoDownload.iniciar(getContext(), call.getString("texto", "Baixando traduções…"));
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void atualizarLote(final PluginCall call) {
+        ServicoDownload.atualizar(getContext(), call.getString("texto", "Baixando traduções…"), call.getLong("recebido", 0L), call.getLong("total", 0L));
+        JSObject r = new JSObject();
+        r.put("cancelado", ServicoDownload.CONTROLE.cancelado("lote"));    // o JS consulta a cada capítulo
+        call.resolve(r);
+    }
+
+    @PluginMethod
+    public void finalizarLote(final PluginCall call) {
+        if (ServicoDownload.CONTROLE.terminar("lote") == 0) {
+            ServicoDownload.parar(getContext());
+        }
+        call.resolve();
+    }
+
+    /**
      * Atualização do app: baixa o APK do notebook (HTTPS, cabeçalho Authorization) para a pasta de cache e abre o instalador
      * do Android. O sistema sempre pede a confirmação do usuário ("Atualizar") e só aceita o APK se tiver a MESMA assinatura
      * do app instalado. Na primeira vez o Android pede para liberar "instalar apps desconhecidos" para o Baixador Leitor:

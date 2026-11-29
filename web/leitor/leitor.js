@@ -152,14 +152,19 @@
   function marcarLido() {
     if (marcado || !relCanonico) return; marcado = true;
     if (tok) fetch(api('/api/lidos'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rel: relCanonico, lido: true }) }).catch(function () { marcado = false; });
-    else { try { localStorage.setItem('lido:' + relCanonico, '1'); var hh = histLocal(); hh.lidos = hh.lidos || {}; hh.lidos[relCanonico] = { v: true, t: Date.now() }; localStorage.setItem(HIST, JSON.stringify(hh)); } catch (_) {} }
+    else { try { localStorage.setItem('lido:' + relCanonico, '1'); var hh = histLocal(); hh.lidos = hh.lidos || {}; hh.lidos[relCanonico] = { v: true, t: Date.now() }; localStorage.setItem(HIST, JSON.stringify(hh)); } catch (_) {} sincronizarLeitura(true); }
+  }
+  // Fim de verdade: o rodapé da última página já está na tela (antes bastava a ÚLTIMA página passar de 40% da altura, o que marcava "lido" com ela quase toda por ler).
+  function chegouAoFim() {
+    var u = figuras[figuras.length - 1];
+    return window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2 || (!!u && u.getBoundingClientRect().bottom <= window.innerHeight + 2);
   }
   function atualizarProgresso() {
     var total = figuras.length; if (!total) return;
     var p = 1;
     if (window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2) p = total;   // chegou ao fim
     else { var meio = window.innerHeight * 0.4; for (var j = 0; j < total; j++) { if (figuras[j].getBoundingClientRect().top <= meio) p = j + 1; else break; } }
-    if (p === total && window.scrollY > 0) marcarLido();
+    if (p === total && window.scrollY > 0 && chegouAoFim()) marcarLido();
     if (p === paginaAtual) return;
     paginaAtual = p;
     if (barra.classList.contains('aberta') && !arrastando) mostrarNumero(quadrados[p - 1]);

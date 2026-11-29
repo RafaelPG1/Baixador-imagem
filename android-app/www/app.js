@@ -236,7 +236,7 @@
   async function baixarBlob(caminho, aoProgredir, signal) {
     var S = nativoRede(), c = cfg();
     if (S && c && S.baixarParaCache) {                           // nativo: grava em arquivo e o WebView lê de lá (nada inteiro na memória do JS)
-      progressoNativo = aoProgredir; garantirOuvinte(S); var caminhoArq = null;
+      if (aoProgredir) progressoNativo = aoProgredir; garantirOuvinte(S); var caminhoArq = null;
       try {
         var dl = await S.baixarParaCache({ url: c.base + caminho, headers: { Authorization: 'Bearer ' + c.chave }, id: caminho });
         caminhoArq = dl.caminho;
@@ -248,7 +248,7 @@
         if (signal && signal.aborted) { var ab = new Error('Cancelado.'); ab.name = 'AbortError'; throw ab; }
         if (e && e.code === 'UNIMPLEMENTED') semNativo = true;
         else { setEstado(false, 'sem conexão'); throw erroNativo(e, c.base); }
-      } finally { progressoNativo = null; if (caminhoArq) S.apagarCache({ caminho: caminhoArq }).catch(function () {}); }
+      } finally { if (aoProgredir && progressoNativo === aoProgredir) progressoNativo = null; if (caminhoArq) S.apagarCache({ caminho: caminhoArq }).catch(function () {}); }
     }
     var r0 = await fetchAuth(caminho, { limite: 0, signal: signal, tentativas: 1 }), r = r0.bruto;
     if (!r) return r0.blob();
@@ -418,6 +418,177 @@
     atualizacaoVerificada = true;
     verificarAtualizacao().then(pintar, function () {});
   }
+  /* Um capítulo traduzido para leitura offline: o mesmo caminho do download individual e do lote. O mesmo capítulo nunca baixa duas vezes ao mesmo tempo. */
+  var emCurso = new Set();
+  async function baixarCapOffline(c, sinal, prg, guardando) {
+    if (emCurso.has(c.rel)) throw new Error('Este capítulo já está sendo baixado.');
+    emCurso.add(c.rel);
+    try {
+      var blob = await baixarBlob('/api/app/exportar?rel=' + enc(c.rel) + SUFIXO_COMPACTO(), prg, sinal);
+      if (guardando) guardando(); await importarUm(blob);
+      await gravarMarca(c.rel, TR.estado(c) === 'concluido');
+    } finally { emCurso.delete(c.rel); }
+  }
+
+  /* ---------------- lote: baixar todas as traduções (offline) ---------------- */
+  var LOTE = window.Lote, CH_LOTE = 'lote-job', lote = null, ctlLote = null, pedidoLote = null, ouvintesLote = new Set();
+  function lerLote() { try { var j = JSON.parse(lembrar(CH_LOTE) || 'null'); return j && j.v === LOTE.VERSAO && Array.isArray(j.itens) ? j : null; } catch (_) { return null; } }
+  function salvarLote() { try { if (lote) localStorage.setItem(CH_LOTE, JSON.stringify(lote)); else localStorage.removeItem(CH_LOTE); } catch (_) {} ouvintesLote.forEach(function (f) { f(); }); }
+  lote = lerLote();
+  if (lote && lote.estado === 'rodando') { lote.estado = 'pausado'; lote.motivo = 'Interrompido (o app foi fechado). Toque em Retomar para continuar.'; salvarLote(); }   // recuperação: o que já ficou no celular conta; o resto segue pendente
+  async function espaco() {
+    try { var e = await navigator.storage.estimate(), cs = await todos('caps'); return { uso: e.usage || 0, livre: (e.quota || 0) - (e.usage || 0), paginas: cs.reduce(function (n, c) { return n + (c.paginas || 0); }, 0) }; } catch (_) { return null; }
+  }
+  var ESPACO_MINIMO = 30e6;
+  function textoLote() { var r = LOTE.resumo(lote); return 'Traduções offline · ' + (r.ok + r.erro) + ' de ' + r.total; }
+  function mapaLocais(lista) { var m = {}; lista.forEach(function (c) { m[c.id] = c; }); return m; }
+  /* Cópia local íntegra? O registro do capítulo (id = obra + capítulo) precisa ter todas as páginas guardadas; sem isso ela conta como ausente e baixa de novo. */
+  async function copiaValida(c) {
+    if (!c) return false;
+    if (!c.paginas) return true;                               // registro antigo sem contagem: não dá para provar o contrário
+    var d = await bd(), chaves = await pedido(d.transaction('imgs').objectStore('imgs').getAllKeys(faixaCap(c.id)));
+    return chaves.filter(function (k) { return String(k).indexOf('|limpeza/') < 0; }).length >= c.paginas;
+  }
+  async function locaisValidos() { var m = {}, cs = await todos('caps'); for (var i = 0; i < cs.length; i++) if (await copiaValida(cs[i])) m[cs[i].id] = cs[i]; return m; }
+  function dormir(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+
+  async function rodarLote() {
+    if (!lote || ctlLote) return;
+    var SZ = plugin('SalvarZip'), nativo = !!(SZ && SZ.iniciarLote), vigia = null, fim = 'concluido', seguidas = [], adiados = new Set(), esperas = 0;
+    ctlLote = new AbortController(); pedidoLote = null; lote.estado = 'rodando'; lote.motivo = ''; salvarLote();
+    function pedirCancelar() { pedidoLote = 'cancelar'; if (ctlLote) ctlLote.abort(); }
+    try {
+      var dados = await carregarOnline();                      // lista fresca: o que deixou de ser "concluído" sai, o que já está completo no celular vira ok
+      LOTE.reconciliar(lote, dados.obras, await locaisValidos()); salvarLote();
+      if (nativo) {
+        await SZ.iniciarLote({ texto: textoLote() });
+        vigia = setInterval(function () { SZ.atualizarLote({ texto: textoLote(), recebido: LOTE.resumo(lote).ok, total: lote.itens.length }).then(function (r) { if (r && r.cancelado && !pedidoLote) pedirCancelar(); }, function () {}); }, 1500);
+      }
+      for (;;) {
+        if (pedidoLote) break;
+        var c = LOTE.proximo(lote, adiados);
+        if (!c) { if (LOTE.proximo(lote) && esperas++ < 30) { await dormir(2000); adiados.clear(); continue; } break; }   // sobrou só o que um download manual está baixando agora: espera ele acabar
+        var sp = await espaco();
+        if (sp && sp.livre < ESPACO_MINIMO) { fim = 'pausado'; lote.motivo = 'Pouco espaço livre (' + mb(Math.max(sp.livre, 0)) + '). Libere espaço e toque em Retomar.'; break; }
+        var local = await obter('caps', c.rel);
+        if (c.modo !== 'zip' && LOTE.jaTem(c, local) && await copiaValida(local)) { LOTE.marcar(lote, c.rel, 'ok'); salvarLote(); continue; }   // já baixado por outro caminho: não baixa de novo
+        if (emCurso.has(c.rel)) { adiados.add(c.rel); continue; }
+        try {
+          if (c.modo === 'zip') { emCurso.add(c.rel); try { await salvarZip({ nome: c.obra }, c, ctlLote.signal); } finally { emCurso.delete(c.rel); } }
+          else await baixarCapOffline({ rel: c.rel, traduzido: c.concl !== false, incompleta: 0 }, ctlLote.signal);
+          LOTE.marcar(lote, c.rel, 'ok'); seguidas = [];
+        } catch (e) {
+          if (e && e.name === 'AbortError') break;
+          if (LOTE.semEspaco(e)) { fim = 'pausado'; lote.motivo = 'Sem espaço no celular. Apague capítulos que já leu e toque em Retomar.'; break; }
+          LOTE.marcar(lote, c.rel, 'erro', mensagemErro(e)); seguidas.push(c.rel);
+          if (seguidas.length >= 3) { seguidas.forEach(function (r) { LOTE.marcar(lote, r, 'pendente'); }); fim = 'pausado'; lote.motivo = 'Três falhas seguidas (' + mensagemErro(e) + '). Confira a conexão com o notebook e toque em Retomar.'; break; }
+        }
+        salvarLote();
+      }
+    } catch (e) { fim = 'pausado'; lote.motivo = 'Não consegui falar com o notebook: ' + mensagemErro(e) + ' Toque em Retomar para tentar de novo.'; }
+    finally {
+      if (vigia) clearInterval(vigia);
+      if (nativo) { try { await SZ.finalizarLote(); } catch (_) {} }
+      var r = LOTE.resumo(lote);
+      lote.estado = pedidoLote === 'cancelar' ? 'cancelado' : pedidoLote === 'pausar' ? 'pausado' : fim === 'pausado' ? 'pausado' : 'concluido';
+      if (lote.estado === 'pausado' && pedidoLote === 'pausar') lote.motivo = '';
+      if (lote.estado === 'concluido' && r.pendente) lote.estado = 'pausado';
+      ctlLote = null; pedidoLote = null; salvarLote();
+    }
+  }
+  function pausarLote() { if (ctlLote && !pedidoLote) { pedidoLote = 'pausar'; salvarLote(); } }
+  function cancelarLote() { if (ctlLote) { pedidoLote = 'cancelar'; ctlLote.abort(); } else if (lote) { lote.estado = 'cancelado'; salvarLote(); } }
+  function fecharLote() { if (ctlLote) return; lote = null; salvarLote(); }
+  async function iniciarLote(escopo) {                          // só planeja e baixa; nunca inicia tradução nem mexe nos dados do notebook (só GET)
+    if (lote) { aviso('Já existe um lote ' + (lote.estado === 'rodando' ? 'em andamento' : 'aberto') + '. Conclua ou feche antes de iniciar outro.'); return; }
+    var dados = await carregarOnline(), job = LOTE.criar(dados.obras, await locaisValidos(), escopo);
+    if (!job.itens.length) { aviso('Nada novo para baixar: todas as traduções concluídas já estão no celular.'); return; }
+    lote = job; salvarLote(); rodarLote();
+  }
+
+  /* Download pedido à mão (um capítulo, seleção, "baixar traduzidos"): entra no MESMO lote e no mesmo serviço em primeiro plano, então
+     continua ao trocar de aba ou sair do app e usa os mesmos Pausar/Retomar/Cancelar. Capítulo já íntegro no celular não entra. */
+  async function enfileirar(obra, caps, modo) {
+    var r = LOTE.itensDe(obra, caps, await locaisValidos(), modo);
+    if (!r.itens.length) { aviso(r.puladas === 1 ? 'Este capítulo já está no celular.' : 'Todos os ' + r.puladas + ' capítulos já estão no celular.'); return 0; }
+    if (lote) {
+      var n = LOTE.adicionar(lote, r.itens);
+      if (!n) { aviso('Já está na fila de downloads.'); return 0; }
+      salvarLote(); if (!ctlLote) rodarLote();
+    } else { lote = LOTE.criar([], {}); lote.escopo = obra; lote.itens = r.itens; salvarLote(); rodarLote(); }
+    aviso(r.itens.length + ' capítulo' + (r.itens.length === 1 ? '' : 's') + ' na fila' + (r.puladas ? ' (' + r.puladas + ' já no celular)' : '') + '. O download continua em segundo plano.');
+    return r.itens.length;
+  }
+
+  /* Barra fixa em todas as telas: dá para acompanhar, pausar, retomar e cancelar sem voltar à aba dos downloads. */
+  function desenharBarra() {
+    var host = $('barra-lote'); if (!host) return;
+    host.replaceChildren(); host.hidden = !lote; document.body.classList.toggle('com-barra', !!lote); if (!lote) return;
+    var r = LOTE.resumo(lote), a = el('a', 'barra-txt'); a.href = lote.escopo ? '#/online/' + enc(lote.escopo) : '#/';
+    a.textContent = ROTULO_LOTE[lote.estado] + ' · ' + r.ok + ' de ' + r.total + (r.erro ? ' · ' + r.erro + ' com erro' : '');
+    var pg = el('progress'); pg.max = r.total || 1; pg.value = r.ok + r.erro; pg.setAttribute('aria-label', 'Progresso dos downloads');
+    var ac = el('span', 'barra-acoes');
+    if (lote.estado === 'rodando') ac.append(btnLote(pedidoLote ? '…' : 'Pausar', '', pausarLote), btnLote('Cancelar', 'perigo', cancelarLote));
+    else if (lote.estado === 'pausado') ac.append(btnLote('Retomar', 'principal', rodarLote), btnLote('Cancelar', 'perigo', cancelarLote));
+    else ac.append(btnLote('Fechar', '', fecharLote));
+    host.append(a, pg, ac);
+  }
+  ouvintesLote.add(desenharBarra);
+
+  var ROTULO_LOTE = { rodando: 'Baixando', pausado: 'Pausado', concluido: 'Concluído', cancelado: 'Cancelado', pronto: 'Pronto' };
+  function btnLote(txt, cls, fn) { var b = el('button', 'btn ' + cls, txt); b.type = 'button'; b.addEventListener('click', fn); return b; }
+  function desenharLote(host) {
+    host.replaceChildren();
+    if (!lote) return;
+    var r = LOTE.resumo(lote), feitos = r.ok + r.erro, caixa = el('div', 'lote');
+    var cab = el('div', 'lote-cab'); cab.append(el('strong', '', (lote.escopo ? 'Traduções de ' + lote.escopo : 'Todas as traduções') + ' · ' + ROTULO_LOTE[lote.estado]), el('span', 'nota', r.ok + ' de ' + r.total + ' baixados' + (r.erro ? ' · ' + r.erro + ' com erro' : '')));
+    var pg = el('progress'); pg.max = r.total || 1; pg.value = feitos;
+    caixa.append(cab, pg);
+    if (lote.motivo) { var m = el('p', 'msg'); m.textContent = lote.motivo; m.setAttribute('role', 'status'); caixa.append(m); }
+    if (r.obras.length > 1) {
+      var ul = el('ul', 'lote-obras');
+      r.obras.forEach(function (o) { var li = el('li'); li.append(el('span', '', o.nome), el('span', 'nota', o.ok + '/' + o.total + (o.erro ? ' · ' + o.erro + ' erro' + (o.erro === 1 ? '' : 's') : ''))); ul.append(li); });
+      caixa.append(ul);
+    }
+    var erros = lote.itens.filter(function (i) { return i.st === 'erro'; });
+    if (erros.length) {
+      var d = el('details'); d.append(el('summary', '', erros.length + ' falha' + (erros.length === 1 ? '' : 's')));
+      var le = el('ul', 'lote-erros'); erros.slice(0, 50).forEach(function (i) { le.append(el('li', '', i.obra + ' — ' + i.rotulo + ': ' + i.erro)); }); d.append(le); caixa.append(d);
+    }
+    var ac = el('div', 'acoes');
+    if (lote.estado === 'rodando') ac.append(btnLote(pedidoLote ? 'Pausando…' : 'Pausar', '', pausarLote), btnLote('Cancelar', 'perigo', cancelarLote));
+    else {
+      if (lote.estado === 'pausado') ac.append(btnLote('Retomar', 'principal', rodarLote));
+      if (erros.length) ac.append(btnLote('Tentar de novo (' + erros.length + ')', '', function () { LOTE.retentar(lote); rodarLote(); }));
+      if (lote.estado === 'pausado') ac.append(btnLote('Cancelar lote', 'perigo', cancelarLote));
+      else ac.append(btnLote('Fechar', '', fecharLote));
+    }
+    caixa.append(ac); host.append(caixa);
+  }
+  /* O lote vive fora da tela: cada tela só se inscreve para mostrar o andamento. */
+  function montarLote(eu, host, aoMudar) {
+    function f() { if (!vivo(eu)) { ouvintesLote.delete(f); return; } desenharLote(host); if (aoMudar) aoMudar(); }
+    ouvintesLote.add(f); desenharLote(host);
+  }
+  async function folhaLote(escopo) {
+    var dados; try { dados = await carregarOnline(); } catch (e) { aviso(mensagemErro(e)); return; }
+    var job = LOTE.criar(dados.obras, await locaisValidos(), escopo), sp = await espaco(), est = sp ? LOTE.estimar(job, sp.paginas, sp.uso) : { paginas: 0, bytes: null };
+    var fundo = el('div', 'folha-fundo'), f = el('div', 'folha'); f.setAttribute('role', 'dialog'); f.setAttribute('aria-modal', 'true');
+    var fechar = function () { fundo.remove(); }; fundo.addEventListener('click', function (ev) { if (ev.target === fundo) fechar(); });
+    var x = job.res, pend = job.itens.length;
+    f.append(el('h2', '', escopo ? 'Baixar traduções de ' + escopo : 'Baixar todas as traduções'));
+    var ul = el('ul', 'lote-obras');
+    [[escopo ? 'Obra' : 'Obras encontradas', escopo ? '1' : String(x.obras)], ['Obras com tradução concluída', String(x.comTraducao)], ['Capítulos traduzidos', String(x.traduzidos)], ['Já estão no celular', String(x.jaNoCelular)], ['A baixar agora', String(pend)]].forEach(function (l) { var li = el('li'); li.append(el('span', '', l[0]), el('strong', '', l[1])); ul.append(li); });
+    f.append(ul);
+    f.append(el('p', 'nota', 'Ficam de fora: ' + x.parciais + ' com tradução parcial e ' + x.semTraducao + ' sem tradução. Nada é traduzido e os dados do notebook não mudam.'));
+    var linhaEsp = est.bytes != null ? 'Espaço estimado: ~' + mb(est.bytes) + ' (' + est.paginas + ' páginas)' + (sp ? ' · livre no app: ' + mb(Math.max(sp.livre, 0)) : '') + '. É só uma estimativa.' : pend ? 'Espaço: ' + est.paginas + ' páginas a baixar; ainda não há base para estimar o tamanho' + (sp ? ' (livre no app: ' + mb(Math.max(sp.livre, 0)) + ')' : '') + '.' : '';
+    if (linhaEsp) f.append(el('p', 'nota', linhaEsp));
+    if (est.bytes != null && sp && est.bytes > sp.livre) f.append(el('p', 'msg erro', 'A estimativa passa do espaço livre. O lote pausa sozinho quando faltar espaço.'));
+    if (lote) f.append(el('p', 'msg erro', 'Já existe um lote aberto (' + ROTULO_LOTE[lote.estado].toLowerCase() + '). Conclua ou feche antes.'));
+    var acoes = el('div', 'acoes'), go = btnLote('Baixar ' + pend + ' capítulo' + (pend === 1 ? '' : 's'), 'principal grande', function () { fechar(); iniciarLote(escopo); }), nao = btnLote('Cancelar', '', fechar);
+    go.disabled = !pend || !!lote; acoes.append(go, nao); f.append(acoes); fundo.append(f); document.body.append(fundo); (go.disabled ? nao : go).focus();
+  }
+
   async function telaOnline(eu) {
     var tela = $('tela'); marcarAba('online');
     if (!cfg()) { location.hash = '#/conectar'; return; }
@@ -430,6 +601,8 @@
     avisoAtualizacao(eu, tela);
     if (!dados.obras.length) { tela.append(vazio('O notebook ainda não tem obras', 'Baixe capítulos no programa e volte aqui.')); return; }
     tela.append(el('h1', '', 'Obras no notebook'));
+    var hostLote = el('div'), bTodas = btnLote('Baixar todas as traduções', 'grande', function () { folhaLote(null); }); bTodas.style.marginTop = '12px'; bTodas.style.display = 'block';
+    tela.append(bTodas, hostLote); montarLote(eu, hostLote);
     var u = H.ultima(), uObra = u && dados.obras.find(function (o) { return o.capitulos.some(function (c) { return c.rel === u.rel; }); });
     var uCap = uObra && uObra.capitulos.find(function (c) { return c.rel === u.rel; });
     if (uCap) {
@@ -467,11 +640,11 @@
     if (!vivo(eu)) return;
     var obra = dados.obras.find(function (o) { return o.nome === nome; });
     if (!obra) { aviso('Obra não encontrada no notebook.'); location.hash = '#/'; return; }
-    var locais = {}; (await todos('caps')).forEach(function (c) { locais[c.id] = c; });
+    var locais = await locaisValidos();
     if (!vivo(eu)) return;
     var antigos = obra.capitulos;                              // do mais antigo ao mais novo (ordem dos downloads)
     var caps = antigos.slice().reverse();                      // na tela: mais novo primeiro
-    var sel = new Set(), filtro = 'todos', modoSel = false, ctlAtual = null, linhas = {};
+    var sel = new Set(), filtro = 'todos', modoSel = false, linhas = {};
     tela.replaceChildren();
 
     var cab = el('div', 'obra-cab'), info = el('div'), resumo = el('p', 'nota');
@@ -493,6 +666,7 @@
     var gSel = el('div', 'topo-acoes'); gSel.append(bVis, bSel); ferr.append(contador, gSel);
     var ul = el('ul', 'lista'); ul.style.setProperty('--cor', corObra(nome));
 
+    function naFila(rel) { return !!lote && lote.itens.some(function (i) { return i.rel === rel && i.modo !== 'zip' && i.st === 'pendente'; }); }
     function visivel(c) { return filtro === 'todos' || (filtro === 'trad' ? TR.estado(c) === 'concluido' : !locais[c.rel]); }
     function desenhar() {
       ul.replaceChildren(); linhas = {};
@@ -514,7 +688,7 @@
         if (!modoSel && e === 'concluido') {                   // download individual do capítulo traduzido
           var jaTem = TR.localServe(loc), b = el('button', 'acao'); b.type = 'button';
           b.append(icone(jaTem ? 'ok' : 'baixar')); b.setAttribute('aria-label', (jaTem ? 'Já no celular: ' : 'Baixar traduzido: ') + (c.rotulo || c.rel)); b.title = jaTem ? 'Já está no celular' : 'Baixar este capítulo traduzido';
-          b.disabled = jaTem || !!ctlAtual; b.dataset.rel = c.rel;
+          b.disabled = jaTem || naFila(c.rel); b.dataset.rel = c.rel;
           b.addEventListener('click', function () { rodar([c], 'offline'); });
           li.append(b);
         }
@@ -523,11 +697,11 @@
       atualizar();
     }
 
-    var fixa = el('div', 'fixa-baixo'), txt = el('div', 'progresso-txt'), prog = el('progress'), linha = el('div', 'linha');
-    txt.setAttribute('role', 'status'); prog.hidden = true; prog.max = 1; prog.value = 0;
-    var bTrad = el('button', 'btn principal grande'), bOff = el('button', 'btn principal'), bZip = el('button', 'btn'), bCancelar = el('button', 'btn perigo', 'Cancelar');
-    [bTrad, bOff, bZip, bCancelar].forEach(function (b) { b.type = 'button'; });
-    bCancelar.hidden = true; linha.append(bTrad, bOff, bZip, bCancelar); fixa.append(txt, prog, linha);
+    var fixa = el('div', 'fixa-baixo'), txt = el('div', 'progresso-txt'), linha = el('div', 'linha');
+    txt.setAttribute('role', 'status');
+    var bTrad = el('button', 'btn principal grande'), bOff = el('button', 'btn principal'), bZip = el('button', 'btn');
+    [bTrad, bOff, bZip].forEach(function (b) { b.type = 'button'; });
+    linha.append(bTrad, bOff, bZip); fixa.append(txt, linha);
 
     var ultimoTxt = '';
     function atualizar() {
@@ -535,49 +709,20 @@
       resumo.textContent = antigos.length + ' capítulos · ' + k.feitos + ' traduzido' + (k.feitos === 1 ? '' : 's') + ' · ' + k.noCel + ' no celular';
       contador.textContent = modoSel ? n + ' de ' + caps.length + ' selecionado' + (n === 1 ? '' : 's') : caps.filter(visivel).length + ' capítulo' + (caps.filter(visivel).length === 1 ? '' : 's');
       bSel.textContent = modoSel ? 'Concluir' : 'Selecionar'; bVis.hidden = !modoSel;
-      var ocupado = !!ctlAtual;
-      bTrad.hidden = modoSel || ocupado; bOff.hidden = bZip.hidden = !modoSel || ocupado; bCancelar.hidden = !ocupado; prog.hidden = !ocupado;
+      bTrad.hidden = modoSel; bOff.hidden = bZip.hidden = !modoSel;
       var q = k.p.baixar.length;
       bTrad.textContent = q ? 'Baixar traduzidos (' + q + ')' : k.feitos ? 'Traduzidos já estão no celular' : 'Nenhum capítulo traduzido';
       bTrad.disabled = !q;
       bOff.textContent = 'Ler offline' + (n ? ' (' + n + ')' : ''); bZip.textContent = 'Salvar ZIP' + (n ? ' (' + n + ')' : '');
       bOff.disabled = bZip.disabled = !n;
-      if (!ocupado) txt.textContent = ultimoTxt || (modoSel ? 'Marque os capítulos e escolha como baixar.' : '');
+      txt.textContent = ultimoTxt || (modoSel ? 'Marque os capítulos e escolha como baixar.' : '');
       txt.hidden = !txt.textContent;
-      ul.querySelectorAll('.acao[data-rel]').forEach(function (b) { if (ocupado) b.disabled = true; else b.disabled = TR.localServe(locais[b.dataset.rel]); });
+      ul.querySelectorAll('.acao[data-rel]').forEach(function (b) { b.disabled = TR.localServe(locais[b.dataset.rel]) || naFila(b.dataset.rel); });
     }
     bSel.addEventListener('click', function () { modoSel = !modoSel; if (!modoSel) sel.clear(); ultimoTxt = ''; desenhar(); });
     bVis.addEventListener('click', function () { caps.filter(visivel).forEach(function (c) { sel.add(c.rel); }); desenhar(); });
 
-    async function rodar(lista, modo) {                        // um capítulo por vez; a tela segue livre (rolar, abrir, cancelar)
-      if (!lista.length || ctlAtual) return 0;
-      ctlAtual = new AbortController(); ultimoTxt = ''; atualizar(); var feitos = 0, falhas = [];
-      try {
-        for (var i = 0; i < lista.length; i++) {
-          if (ctlAtual.signal.aborted) break;
-          var c = lista[i], li = linhas[c.rel];
-          txt.textContent = (i + 1) + '/' + lista.length + ' · ' + (c.rotulo || c.rel); txt.hidden = false; prog.value = 0; prog.max = 1; if (li) li.classList.add('baixando');
-          try {
-            await (modo === 'zip' ? salvarZip(obra, c, ctlAtual.signal, avancar) : baixarOffline(c, ctlAtual.signal, avancar));
-            feitos++; if (modo !== 'zip' && li) li.classList.remove('baixando');
-          } catch (e) { if (e && e.name === 'AbortError') break; falhas.push((c.rotulo || c.rel) + ': ' + mensagemErro(e)); }
-          if (li) li.classList.remove('baixando');
-        }
-      } finally {
-        var cancelou = ctlAtual.signal.aborted; ctlAtual = null;
-        ultimoTxt = (cancelou ? 'Cancelado. ' : '') + feitos + ' de ' + lista.length + ' concluído' + (feitos === 1 ? '' : 's') + '.' + (falhas.length ? ' Falhou: ' + falhas[0] : '');
-        desenhar();
-      }
-      if (feitos) aviso(modo === 'zip' ? feitos + ' ZIP(s) salvo(s) em Download/Baixador/' + obra.nome + '.' : feitos + ' capítulo(s) no celular. Já dá para ler sem internet na aba Baixadas.');
-      return feitos;
-    }
-    function avancar(rec, tot) { prog.max = tot || 1; prog.value = tot ? rec : 0; }
-    async function baixarOffline(c, sinal, prg) {
-      var blob = await baixarBlob('/api/app/exportar?rel=' + enc(c.rel) + SUFIXO_COMPACTO(), prg, sinal);
-      txt.textContent += ' · guardando…'; await importarUm(blob);
-      await gravarMarca(c.rel, TR.estado(c) === 'concluido'); locais[c.rel] = await obter('caps', c.rel);
-    }
-    bCancelar.addEventListener('click', function () { if (ctlAtual) ctlAtual.abort(); });
+    async function rodar(lista, modo) { ultimoTxt = ''; var n = await enfileirar(obra.nome, lista, modo); if (n) { sel.clear(); modoSel = false; } desenhar(); return n; }   // entra no lote global: segue ao sair da tela
     function escolhidos() { return antigos.filter(function (c) { return sel.has(c.rel); }); }   // do mais antigo para o mais novo
     bOff.addEventListener('click', function () { rodar(escolhidos(), 'offline'); });
     bZip.addEventListener('click', function () { rodar(escolhidos(), 'zip'); });
@@ -606,7 +751,12 @@
       acoes.append(go, zp, nao); f.append(acoes); fundo.append(f); document.body.append(fundo); go.focus();
     });
 
-    tela.append(seg, ferr, ul, fixa); desenhar();
+    var hostLote = el('div'), ultimaChave = '';
+    tela.append(hostLote, seg, ferr, ul, fixa); desenhar();
+    montarLote(eu, hostLote, async function () {               // quando o lote baixa um capítulo desta obra, a lista e os botões acompanham
+      if (!lote) return; var ch = LOTE.resumo(lote).ok + '/' + lote.itens.length + lote.estado + lote.itens.filter(function (i) { return i.st === 'pendente'; }).length; if (ch === ultimaChave) return; ultimaChave = ch;
+      var lv = await locaisValidos(); if (!vivo(eu)) return; locais = lv; desenhar();
+    });
   }
 
   /* Um ZIP por capítulo, em Download/Baixador/<obra>/ (nativo: direto no armazenamento, sem passar pela memória). */
@@ -840,5 +990,6 @@
   }
   window.addEventListener('online', recuperar);
   document.addEventListener('visibilitychange', function () { if (!document.hidden) recuperar(); });
+  desenharBarra();
   restaurarCfg().then(rotear, rotear);
 })();

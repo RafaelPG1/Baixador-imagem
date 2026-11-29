@@ -9,6 +9,7 @@
   --raio: 14px; --sombra: 0 1px 3px rgb(15 25 40 / .10);
   --fonte: system-ui, -apple-system, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
   --nav: 64px;
+  --barra: 0px;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -23,7 +24,7 @@
 [hidden] { display: none !important; }
 html { -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent; }
 body { margin: 0; background: var(--fundo); color: var(--texto); font: 16px/1.45 var(--fonte);
-  padding: env(safe-area-inset-top) env(safe-area-inset-right) calc(var(--nav) + env(safe-area-inset-bottom)) env(safe-area-inset-left); }
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) calc(var(--nav) + var(--barra) + env(safe-area-inset-bottom)) env(safe-area-inset-left); }
 body.conectar { padding-bottom: env(safe-area-inset-bottom); }
 a { color: var(--acento); }
 :focus-visible { outline: 2px solid var(--acento); outline-offset: 2px; }
@@ -68,7 +69,7 @@ body.conectar .abas { display: none; }
 .chip.aviso { background: var(--fundo-aviso); color: var(--aviso); }
 .chip.info { background: transparent; box-shadow: inset 0 0 0 1px var(--borda); }
 progress { width: 100%; height: 8px; accent-color: var(--acento); }
-.toast { position: fixed; z-index: 40; left: 50%; bottom: calc(var(--nav) + 16px + env(safe-area-inset-bottom)); transform: translateX(-50%); width: max-content; max-width: min(92vw, 520px); padding: 10px 16px;
+.toast { position: fixed; z-index: 40; left: 50%; bottom: calc(var(--nav) + var(--barra) + 16px + env(safe-area-inset-bottom)); transform: translateX(-50%); width: max-content; max-width: min(92vw, 520px); padding: 10px 16px;
   border-radius: 12px; background: var(--texto); color: var(--fundo); box-shadow: 0 6px 20px rgb(0 0 0 / .3); font-size: .92rem; text-align: center; }
 
 /* ---- grade de obras: capa com a "linha" colorida da obra */
@@ -110,7 +111,7 @@ a.cap { flex: 1; min-width: 0; display: grid; gap: 3px; padding: 12px 14px; colo
 .item.baixando { box-shadow: inset 0 -3px 0 var(--acento); }
 
 /* ---- barra de ação fixa (acima das abas) e folha de confirmação */
-.fixa-baixo { position: sticky; bottom: calc(var(--nav) + env(safe-area-inset-bottom) + 8px); z-index: 6; display: grid; gap: 8px; margin-top: 14px; padding: 12px; border: 1px solid var(--borda); border-radius: var(--raio); background: var(--painel); box-shadow: 0 6px 22px rgb(0 0 0 / .18); }
+.fixa-baixo { position: sticky; bottom: calc(var(--nav) + var(--barra) + env(safe-area-inset-bottom) + 8px); z-index: 6; display: grid; gap: 8px; margin-top: 14px; padding: 12px; border: 1px solid var(--borda); border-radius: var(--raio); background: var(--painel); box-shadow: 0 6px 22px rgb(0 0 0 / .18); }
 .fixa-baixo .linha { display: flex; gap: 8px; }
 .fixa-baixo .linha .btn { flex: 1; }
 .progresso-txt { font-size: .9rem; color: var(--suave); overflow-wrap: anywhere; }
@@ -132,3 +133,21 @@ a.cap { flex: 1; min-width: 0; display: grid; gap: 3px; padding: 12px 14px; colo
 .topo-acoes { display: flex; gap: 8px; }
 
 .sync-hist { font-size: .7rem; color: var(--suave); margin-left: 10px; }
+
+/* lote: baixar todas as traduções */
+.lote { display: grid; gap: 8px; margin: 12px 0; padding: 12px; border: 1px solid var(--borda); border-radius: 14px; background: var(--painel); }
+.lote-cab { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; }
+.lote progress { width: 100%; }
+.lote .acoes { display: flex; flex-wrap: wrap; gap: 8px; }
+.lote-obras, .lote-erros { margin: 0; padding: 0; list-style: none; max-height: 30vh; overflow-y: auto; }
+.lote-obras li { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--borda); font-size: .9rem; }
+.lote-erros li { padding: 4px 0; font-size: .85rem; color: var(--erro); }
+
+/* barra global de downloads (acima das abas, em todas as telas) */
+.barra-lote { position: fixed; left: 0; right: 0; bottom: calc(var(--nav) + env(safe-area-inset-bottom)); z-index: 11; display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; align-items: center; padding: 8px 12px; background: var(--painel); border-top: 1px solid var(--borda); }
+.barra-lote[hidden] { display: none; }
+.barra-txt { font-size: .88rem; font-weight: 600; color: inherit; text-decoration: none; }
+.barra-lote progress { grid-column: 1 / -1; width: 100%; height: 6px; }
+.barra-acoes { display: flex; gap: 6px; grid-row: 1; grid-column: 2; }
+.barra-acoes .btn { padding: 4px 10px; min-height: 0; font-size: .85rem; }
+body.com-barra { --barra: 62px; }
