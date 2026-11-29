@@ -29,11 +29,12 @@ export async function imageSignature(pages) {
   return h.digest('hex');
 }
 
+// manifest ilegível (gravação cortada por queda de energia) vale como ausente: as etapas são refeitas e o que tem cache (lotes da 4b) é reaproveitado
 const readJson = async (file) => {
   try {
     return JSON.parse(await readFile(file, 'utf8'));
   } catch (err) {
-    if (err.code === 'ENOENT') return null;
+    if (err.code === 'ENOENT' || err instanceof SyntaxError) return null;
     throw err;
   }
 };

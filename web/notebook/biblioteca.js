@@ -319,7 +319,12 @@ function desenharObra(o) {
   acoes.append(comIcone('ler', 'Ler', 'principal'));
   acoes.firstChild.addEventListener('click', () => lerObra(o));
   acoes.append(selE);
-  if (pend) { const b = comIcone('traduzir', `Traduzir ${pend} pendente${pend === 1 ? '' : 's'}`, ''); b.addEventListener('click', () => traduzir({lote: 'pendentes', obra: o.nome})); acoes.append(b); }
+  if (pend) {
+    const rotuloTrad = () => { const l = limiteRodada(); return l && l < pend ? `Traduzir próximos ${l} (de ${pend} pendentes)` : `Traduzir ${pend} pendente${pend === 1 ? '' : 's'}`; };
+    const b = comIcone('traduzir', rotuloTrad(), ''); b.addEventListener('click', () => traduzir({lote: 'pendentes', obra: o.nome})); acoes.append(b);
+    b.title = 'Quantos por vez: campo "Capítulos por rodada" no menu Traduzir da biblioteca';
+    document.addEventListener('limite-rodada', () => { const t = b.querySelector('span'); if (t && b.isConnected) t.textContent = rotuloTrad(); });
+  }
   if (o.pasta) {
     const atual = comIcone('atualizar', 'Atualizar', '');
     atual.title = 'Baixar os capítulos mais novos desta obra';
@@ -436,9 +441,19 @@ async function cancelarCapitulo(rel) {
   await acao('/api/traducao/cancelar-item', {rel}, (x) => (x.onde === 'fila' ? 'Capítulo tirado da fila.' : 'Cancelando este capítulo…'));
   if (typeof sondarTraducao === 'function') sondarTraducao();
 }
+/* Capítulos por rodada: um número só, lembrado neste navegador e igual em todos os botões "Traduzir pendentes" (vazio = todos). */
+const limiteRodada = () => { const n = parseInt(localStorage.getItem('bib-limite') || '', 10); return n > 0 ? n : 0; };
+function campoLimite(ligar) {                                    // `ligar(campo)`: quem quer ser avisado quando o valor muda
+  const c = $('bib-limite');
+  if (c && !c.dataset.ligado) {
+    c.dataset.ligado = '1'; c.value = limiteRodada() || ''; const rot = () => { const b = $('trad-pendentes'); if (b) b.textContent = limiteRodada() ? `Traduzir próximos ${limiteRodada()}` : 'Traduzir tudo que falta'; }; rot(); document.addEventListener('limite-rodada', rot);
+    c.addEventListener('change', () => { const n = parseInt(c.value, 10); if (n > 0) localStorage.setItem('bib-limite', String(Math.min(n, 10000))); else localStorage.removeItem('bib-limite'); c.value = limiteRodada() || ''; document.dispatchEvent(new CustomEvent('limite-rodada')); });
+  }
+}
 async function traduzir(alvo) {
   tradLog = 0;
-  const r = await acao('/api/traduzir', {...alvo}, (x) => x.conjuntos ? `Traduzindo ${x.conjuntos} capítulo(s)…` : 'Tradução iniciada.');
+  const lim = alvo.lote === 'pendentes' ? limiteRodada() : 0;
+  const r = await acao('/api/traduzir', {...alvo, ...(lim ? {limite: lim} : {})}, (x) => x.conjuntos ? `Traduzindo ${x.conjuntos} capítulo(s)…` + (x.restantes ? ` Faltam ${x.restantes} para a próxima rodada.` : '') : 'Tradução iniciada.');
   if (r) { sondarTraducao(); document.dispatchEvent(new CustomEvent('traducao-iniciada')); }
 }
 let filaAnterior = '';
@@ -463,6 +478,7 @@ async function sondarTraducao() {
   tradRodando = rodando;
 }
 $('trad-pendentes').addEventListener('click', () => traduzir({lote: 'pendentes'}));
+campoLimite();
 
 /* ---- motor de tradução (o mesmo da aba Traduções; a escolha é sempre explícita) */
 function desenharMotorBib(cfg) {

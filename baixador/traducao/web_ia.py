@@ -25,6 +25,7 @@ from typing import Any, Dict, Iterable, List, Optional
 from baixador.biblioteca import acervo, capitulo
 from baixador.biblioteca import organizacao as org
 from baixador.biblioteca.capitulo import _subpastas
+from baixador.nucleo import duravel
 from baixador.nucleo.erros import ErroBaixador
 from baixador.traducao import edicoes
 
@@ -158,7 +159,7 @@ def estado_dos_capitulos(raiz: Path, obra: str) -> List[Dict[str, Any]]:
         n = len(textos["unidades"]) if textos else 0
         feitas = len(ler_importadas(c["pasta"], textos)) if textos else 0
         saida.append({"rel": c["rel"], "rotulo": org.rotulo_capitulo(c["numero"], c["titulo"]), "numero": c["numero"], "textos": n, "importados": feitas,
-                      "completo": n > 0 and feitas == n, "incompleta": c.get("incompleta", 0),
+                      "completo": n > 0 and feitas == n, "incompleta": c.get("incompleta", 0), "tem_textos": n > 0,
                       "situacao": "nao_preparado" if not n else "completo" if feitas == n else "parcial" if feitas else "preparado"})
     return saida
 
@@ -387,9 +388,7 @@ def gravar(analise: Dict[str, Any]) -> List[str]:
                 antigas = ler_importadas(pasta, textos)
                 todas = {**antigas, **{i: v for i, v in c["_novas"].items() if i not in antigas}}   # tradução válida já importada nunca é sobrescrita
                 alvo = _dir_web(pasta) / "importadas.json"
-                tmp = alvo.with_suffix(".json.tmp")
-                tmp.write_text(json.dumps({"versao": 1, "codigo": textos["codigo"], "traducoes": todas}, ensure_ascii=False, indent=1), encoding="utf-8")
-                os.replace(tmp, alvo)
+                duravel.gravar_texto(alvo, json.dumps({"versao": 1, "codigo": textos["codigo"], "traducoes": todas}, ensure_ascii=False, indent=1))   # fsync + troca atômica
             shutil.rmtree(Path(pasta) / "traducao.nova" / "etapa4b", ignore_errors=True)   # a etapa de tradução precisa refazer com o que chegou
         if c["completo"]:
             completos.append(c["rel"])

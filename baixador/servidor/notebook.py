@@ -771,6 +771,11 @@ class Manipulador(BaseHTTPRequestHandler):
         tarefa = self.server.traducao  # type: ignore[attr-defined]
         raiz: Path = self.server.raiz  # type: ignore[attr-defined]
         lote = str(dados.get("lote", ""))
+        try:
+            limite = Manipulador._limite_dos_dados(dados)           # 0 = sem limite (comportamento de sempre)
+        except ValueError as erro:
+            return self._negar(400, str(erro))
+        restantes = 0
         web = dados.get("motor") == "web"
         cfg = {**config.ler(), "motor": "web"} if web else None     # só esta tarefa usa o motor "web"; a configuração geral não muda
 
@@ -795,17 +800,33 @@ class Manipulador(BaseHTTPRequestHandler):
                     return self._negar(409, "Estes capítulos já têm tradução concluída: " + ", ".join(feitos[:5]))
                 if feitos:
                     dados = {**dados, "rels": [r for r in alvo if r not in feitos]}
+                preparados = [r for r in dados["rels"] if web_ia.ler_textos(raiz / r)] if isinstance(dados.get("rels"), list) else []   # textos já preparados no disco: não prepara de novo nem duplica
+                if preparados:
+                    restam = [r for r in dados["rels"] if r not in preparados]
+                    if not restam:
+                        return self._negar(409, "Estes capítulos já têm os textos preparados (ou a tradução importada): " + ", ".join(preparados[:5]))
+                    dados = {**dados, "rels": restam}
             if lote in ("todos", "pendentes"):
                 obra = str(dados.get("obra", ""))[:120]
-                lista = [
-                    raiz / c["rel"] for o in biblioteca.listar(raiz)["obras"]
+                achados = [
+                    (raiz / c["rel"], c) for o in biblioteca.listar(raiz)["obras"]
                     if not obra or organizacao._chave(o["nome"]) == organizacao._chave(obra)
-                    for c in o["capitulos"] if (lote == "todos" and dados.get("motor") != "web") or not c["traduzido"] or (dados.get("motor") == "web" and c["incompleta"])
+                    for c in o["capitulos"] if (lote == "todos" and dados.get("motor") != "web" and not limite) or not c["traduzido"] or (dados.get("motor") == "web" and c["incompleta"])   # com limite, nunca entra o que já está traduzido
                 ]
+                lista = [p for p, _ in achados]
                 if not lista:
                     return self._negar(404, "Nenhum capítulo para traduzir.")
+                if limite:                                                # rodada com limite: só os próximos N, do mais antigo ao mais novo; o resto fica para a próxima rodada
+                    ocupados = tarefa.rels_em_preparacao() | ({a["rel"] for a in web_ia.aguardando_da_biblioteca(raiz)} if web else set())   # "aguardando a IA web" só ocupa vaga no motor web
+                    novos = [p for p in lista if f"{p.parent.name}/{p.name}" not in ocupados]
+                    if not novos:
+                        return self._negar(404, "Nenhum capítulo novo para esta rodada: os pendentes já estão na fila (ou foram interrompidos; retome-os na aba Traduções).")
+                    ordem = {p: organizacao.chave_ordem(c.get("numero"), c.get("titulo") or "") for p, c in achados}
+                    novos.sort(key=lambda p: ordem[p])
+                    restantes = len(novos) - min(limite, len(novos))
+                    lista = novos[:limite]
                 iniciar(lista)
-                return self._json(200, {"ok": True, "conjuntos": len(lista)})
+                return self._json(200, {"ok": True, "conjuntos": len(lista), "restantes": restantes})
             if isinstance(dados.get("rels"), list):                      # capítulos escolhidos à mão (traduzir de novo)
                 pedidos = {str(r)[:300] for r in dados["rels"]}
                 lista = [raiz / c["rel"] for o in biblioteca.listar(raiz)["obras"] for c in o["capitulos"] if c["rel"] in pedidos]

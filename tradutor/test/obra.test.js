@@ -96,3 +96,31 @@ test('capítulo feito por versão antiga refaz só as etapas novas ou mudadas, n
   await processChapter(chapter, opts);
   assert.deepEqual(calls, ['8', '4a', '4b', '4c', '6']);
 });
+
+test('queda de energia: manifest cortado ao meio não trava o capítulo; refaz as etapas e conclui', async () => {
+  const chapter = await capitulo(['001_a.webp']);
+  const calls = [];
+  const deps = fakeDeps(calls);
+  await processChapter(chapter, { log() {}, deps });
+  await writeFile(path.join(chapter.outDir, 'manifest.json'), '{"version": 3, "stages": {"etapa3": "20'); // gravação cortada
+  calls.length = 0;
+  await processChapter(chapter, { log() {}, deps });
+  assert.ok(calls.includes('3') && calls.includes('6'), 'sem manifest legível, as etapas rodam de novo em vez de dar erro');
+});
+
+test('manifest é gravado sem deixar temporário e sempre legível', async () => {
+  const chapter = await capitulo(['001_a.webp']);
+  await processChapter(chapter, { log() {}, deps: fakeDeps([]) });
+  const { readdir } = await import('node:fs/promises');
+  assert.ok(!(await readdir(chapter.outDir)).some((f) => f.endsWith('.tmp')));
+  assert.ok(JSON.parse(await readFile(path.join(chapter.outDir, 'manifest.json'), 'utf8')).stages.etapa4b);
+});
+
+test('writeFileDurable troca o arquivo inteiro (nunca meio arquivo)', async () => {
+  const { writeFileDurable } = await import('../src/duravel.js');
+  const dir = await mkdtemp(path.join(tmpdir(), 'dur-'));
+  const f = path.join(dir, 'a.json');
+  await writeFileDurable(f, '{"a":1}');
+  await writeFileDurable(f, '{"a":2}');
+  assert.equal(await readFile(f, 'utf8'), '{"a":2}');
+});

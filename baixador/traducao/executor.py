@@ -22,7 +22,7 @@ from typing import Any, Deque, Dict, List, Optional, Tuple
 
 from baixador import configuracao
 from baixador.biblioteca import historico
-from baixador.nucleo import ambiente, energia
+from baixador.nucleo import ambiente, duravel, energia
 from baixador.nucleo.erros import ErroBaixador
 from baixador.traducao import config
 
@@ -166,6 +166,15 @@ def apagar_traducao(pasta: Path) -> int:
 
 # ------------------------------------------------------------------ tarefa
 
+def _ja_traduzido(pasta: Path) -> bool:
+    """traducao.json completo (formato novo, nenhuma fala com erro) já publicado no disco."""
+    try:
+        d = json.loads((Path(pasta) / "traducao.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(d, dict) and bool(d.get("formato")) and int((d.get("counts") or {}).get("erro", 1) or 0) == 0
+
+
 class TarefaTraducao:
     """Uma tradução (um ou vários capítulos, em sequência) por vez, em thread própria, com andamento para a interface."""
 
@@ -195,6 +204,7 @@ class TarefaTraducao:
         self._fechada = True            # a fila já terminou de ser percorrida: não aceita mais itens
         self._arquivo_fila: Optional[Path] = None   # `dados/fila.json`: o que falta traduzir sobrevive ao fechar o programa
         self._fila_salva: Optional[str] = None
+        self._ultimo_salvar = 0.0
         self._duracoes: Dict[str, List[float]] = {}  # segundos por capítulo, por motor (estimativa de término)
 
     # -- início
@@ -215,7 +225,7 @@ class TarefaTraducao:
             self.prontos, self.capitulos, self.aguardando = 0, len(pastas), 0
             lista = [Path(p) for p in pastas]
             novos = {f"{p.parent.name}/{p.name}" for p in lista}
-            guardados = [(it, p) for it, p in zip(self.itens, self._pastas) if it["estado"] == "interrompido" and it["rel"] not in novos]   # fila recuperada ao abrir não se perde
+            guardados = [(it, p) for it, p in zip(self.itens, self._pastas) if it["estado"] in ("interrompido", "falhou") and not it.get("oculto") and it["rel"] not in novos]   # fila recuperada ao abrir não se perde
             self.itens = [
                 {"nome": self._nome_item(p), "rel": f"{p.parent.name}/{p.name}", "estado": "fila", "etapa": "", "feitas": 0, "total": ESCALA}
                 for p in lista
@@ -361,7 +371,11 @@ class TarefaTraducao:
                 if not rel or rel in ja or ".." in Path(rel).parts or not pasta.is_dir():
                     continue
                 ja.add(rel)
-                self.itens.append({"nome": self._nome_item(pasta), "rel": rel, "estado": "interrompido", "etapa": "Interrompido ao fechar o programa", "feitas": 0, "total": ESCALA})
+                if r.get("estado") == "falhou":                      # falha guardada: continua aparecendo, com o motivo, e dá para tentar de novo
+                    self.itens.append({"nome": self._nome_item(pasta), "rel": rel, "estado": "falhou", "etapa": "", "feitas": ESCALA, "total": ESCALA, "motivo": str(r.get("motivo") or "Falhou antes de fechar o programa.")[:500]})
+                else:
+                    onde = str(r.get("etapa") or "")[:80]             # onde parou: a retomada pula o que já está pronto no disco (cada etapa e cada lote traduzido têm cache)
+                    self.itens.append({"nome": self._nome_item(pasta), "rel": rel, "estado": "interrompido", "retomado": True, "etapa": "Interrompido ao fechar o programa" + (f" (parou em: {onde})" if onde else ""), "feitas": 0, "total": ESCALA})
                 self._pastas.append(pasta)
                 n += 1
             if n:
@@ -370,8 +384,21 @@ class TarefaTraducao:
         return n
 
     def _instantaneo_da_fila(self) -> str:
-        pend = [{"rel": it["rel"]} for it in self.itens if not it.get("oculto") and it["estado"] in ("fila", "traduzindo", "interrompido")]
-        return json.dumps({"versao": 1, "motor": self._cfg.get("motor") or self.modo or config.MOTOR_PADRAO, "modelo": self._cfg.get("modelo") or config.MODELO_PADRAO, "itens": pend} if pend else {}, ensure_ascii=False)
+        pend = []
+        for it in self.itens:
+            if it.get("oculto") or it["estado"] not in ("fila", "traduzindo", "interrompido", "falhou"):
+                continue
+            r = {"rel": it["rel"]}
+            if it["estado"] == "falhou":
+                r.update(estado="falhou", motivo=str(it.get("motivo") or "")[:500])
+            elif it["estado"] == "traduzindo":
+                r["etapa"] = re.sub(r"\s*\(\d+/\d+\)$", "", str(it.get("etapa") or ""))   # só o nome da etapa: o contador mudaria a cada página
+            elif it["estado"] == "interrompido":
+                m = re.search(r"parou em: (.+)\)$", str(it.get("etapa") or ""))
+                if m:
+                    r["etapa"] = m.group(1)
+            pend.append(r)
+        return json.dumps({"versao": 2, "motor": self._cfg.get("motor") or self.modo or config.MOTOR_PADRAO, "modelo": self._cfg.get("modelo") or config.MODELO_PADRAO, "itens": pend} if pend else {}, ensure_ascii=False)
 
     def _salvar_fila(self) -> None:
         """Grava o que falta fazer, só quando mudou (andamento de uma fala não grava nada). Falha ao gravar nunca derruba a tradução."""
@@ -385,11 +412,9 @@ class TarefaTraducao:
                 if conteudo == "{}":
                     self._arquivo_fila.unlink(missing_ok=True)
                 else:
-                    self._arquivo_fila.parent.mkdir(parents=True, exist_ok=True)
-                    tmp = self._arquivo_fila.with_suffix(".tmp")
-                    tmp.write_text(conteudo, encoding="utf-8")
-                    os.replace(tmp, self._arquivo_fila)
+                    duravel.gravar_texto(self._arquivo_fila, conteudo)      # fsync + troca atômica: queda de energia não deixa a fila truncada
                 self._fila_salva = conteudo
+                self._ultimo_salvar = time.time()
             except OSError:
                 pass
 
@@ -517,6 +542,8 @@ class TarefaTraducao:
                 self.itens[indice].update(campos)
                 if "estado" in campos:
                     self._salvar_fila()
+                elif "etapa" in campos and time.time() - self._ultimo_salvar >= 2.0:   # a etapa em andamento também é guardada, no máximo a cada 2 s
+                    self._salvar_fila()
 
     def _atualizar_global(self, indice: int, fracao: float) -> None:
         with self._lock:
@@ -538,6 +565,11 @@ class TarefaTraducao:
                     it["estado"] = pendente
             self.fim = time.time()
             self._salvar_fila()
+
+    def _liberar_pronto(self, pasta: Path) -> None:
+        from baixador.biblioteca import acervo as biblioteca
+
+        biblioteca.esquecer_versao()
 
     def _liberar(self, pasta: Path) -> None:
         """Capítulo traduzido e salvo: a biblioteca (notebook e celular) passa a vê-lo agora, sem esperar o resto do lote."""
@@ -605,6 +637,13 @@ class TarefaTraducao:
                     if indice in self._pulados:                    # cancelado da fila antes de começar
                         continue
                     self._parar_item.clear()
+                if self.itens[indice].get("retomado") and _ja_traduzido(pasta):   # terminou um instante antes da queda: não refaz (o Node roda com --refazer)
+                    self._registrar(f"{pasta.name}: já estava traduzido no disco; nada a refazer.")
+                    self._item(indice, estado="pronto", etapa="", feitas=ESCALA)
+                    with self._lock:
+                        self.prontos += 1
+                    self._liberar_pronto(pasta)
+                    continue
                 self._registrar(f"== {pasta.name} ==")
                 self._item(indice, estado="traduzindo", etapa="Preparando")
                 t0 = time.time()

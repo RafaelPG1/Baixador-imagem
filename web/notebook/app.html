@@ -170,6 +170,11 @@
           <select id="bib-motor" aria-label="Motor de tradução"></select>
         </label>
         <p id="bib-motor-status" class="nota" role="status"></p>
+        <label class="campo">Capítulos por rodada
+          <input type="number" id="bib-limite" min="1" max="10000" step="1" list="bib-limite-sug" placeholder="Todos" inputmode="numeric" aria-describedby="bib-limite-nota">
+          <datalist id="bib-limite-sug"><option value="5"></option><option value="10"></option><option value="20"></option><option value="50"></option></datalist>
+        </label>
+        <p id="bib-limite-nota" class="nota">Vazio = todos os pendentes. Com um número, cada clique traduz só os próximos N (do mais antigo ao mais novo); clique de novo para a rodada seguinte. O que já está traduzido não é tocado.</p>
         <div class="bib-pop-acoes">
           <button type="button" id="trad-pendentes" class="btn principal">Traduzir tudo que falta</button>
         </div>

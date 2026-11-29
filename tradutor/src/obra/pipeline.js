@@ -9,6 +9,7 @@ import { writeView } from '../vision/translation-view.js';
 import { cleanChapter } from '../vision/clean.js';
 import { detectText } from '../vision/textstage.js';
 import { PIPELINE_VERSION, STAGES, chapterState, manifestFile } from './chapters.js';
+import { writeFileDurable } from '../duravel.js';
 
 const REAL = { detect, refine: detectText, ocr: ocrChapter, translate: translateChapter, translateWeb, view: writeView, clean: cleanChapter };
 
@@ -27,7 +28,7 @@ export async function processChapter(chapter, { engine, refazer = false, log = c
   const manifest = { version: PIPELINE_VERSION, signature: st.signature, stages: st.manifest?.stages ?? {}, stageVersions: st.manifest?.stageVersions ?? {} };
   const save = async () => {
     await mkdir(out, { recursive: true });
-    await writeFile(manifestFile(chapter), JSON.stringify({ ...manifest, updatedAt: new Date().toISOString() }, null, 2));
+    await writeFileDurable(manifestFile(chapter), JSON.stringify({ ...manifest, updatedAt: new Date().toISOString() }, null, 2));
   };
   // etapa nova depois de uma alterada: tudo que vem depois deixa de valer
   let stale = refazer || !st.manifest;

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { progresso } from '../progresso.js';
+import { writeFileDurable } from '../duravel.js';
 import { TranslationError } from '../errors.js';
 import { getEngines, translate as translateWith, getDefaultEngine } from '../translator.js';
 import { RETRY_LEVELS } from '../services/local.js';
@@ -187,11 +188,11 @@ export async function translateChapter(ocrFile, outDir, { engine, translateFn = 
   const t0 = Date.now();
   for (const [i, batch] of batches.entries()) {
     const file = path.join(outDir, 'cache', `${batchKey(batch, provider, glossary)}.json`);
-    let entry = await readJson(file, null);
+    let entry = await readJson(file, null).catch(() => null); // cache de lote ilegível (queda de energia no meio da gravação): traduz o lote de novo
     if (entry) stats.cached++;
     else {
       entry = await translateBatch(batch, engine, translateFn, log);
-      if (entry.results.every((r) => !r.error)) await writeFile(file, JSON.stringify(entry, null, 2)); // lote com erro não é guardado: roda de novo
+      if (entry.results.every((r) => !r.error)) await writeFileDurable(file, JSON.stringify(entry, null, 2)); // lote com erro não é guardado: roda de novo
       stats.translated++;
       log(`lote ${i + 1}/${batches.length}: ${batch.units.length} falas (${entry.mode}) — ${((Date.now() - t0) / 1000).toFixed(0)} s`);
     }

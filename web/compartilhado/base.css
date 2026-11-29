@@ -412,6 +412,7 @@ figure.mini .abaixo { display: block; width: 100%; border: 0; border-top: 1px so
 .webia-cap { display: flex; gap: 12px; align-items: center; min-height: 48px; padding: 6px 12px; cursor: pointer; touch-action: manipulation; }
 .webia-cap input { width: 22px; height: 22px; flex: none; }
 .webia-cap:hover { background: var(--realce); }
+.webia-cap.importado { opacity: .65; cursor: default; }
 .webia-cap .nome { font-weight: 600; min-width: 80px; }
 .webia-cap .est { color: var(--suave); font-size: .85rem; } .webia-cap .est.ok { color: var(--ok); } .webia-cap .est.ativo { color: var(--aviso); }
 .webia-linha { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }

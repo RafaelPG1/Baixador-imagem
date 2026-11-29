@@ -39,9 +39,10 @@
     const lista = h('div', 'webia-lista'); lista.setAttribute('role', 'group'); lista.setAttribute('aria-label', 'Capítulos');
     const resumoSel = h('span', 'nota num'), preparo = h('p', 'nota');
     const acoesCaps = h('div', 'webia-linha');
-    const btnTodos = btn('Selecionar todos', 'pequeno', () => { const todos = linhas.length === marcados.size; marcados.clear(); if (!todos) linhas.forEach((c) => marcados.add(c.rel)); desenharLista(); });
+    const btnTodos = btn('Selecionar todos', 'pequeno', () => { const sel = linhas.filter((c) => !jaImportado(c.rel)); const todos = sel.length === marcados.size; marcados.clear(); if (!todos) sel.forEach((c) => marcados.add(c.rel)); desenharLista(); });
     let carregou = false, ocupado = false; const emFila = new Set();                   // preparação em andamento: não deixa pedir de novo
     const novos = () => [...marcados].filter((r) => !estado.get(r)?.textos && !emFila.has(r));
+    const jaImportado = (r) => !!estado.get(r)?.completo;                  // todos os textos já voltaram da IA: só falta aplicar nas imagens; não é mais "pendente" de escolher nem de preparar
     const btnPreparar = btn('Preparar textos dos selecionados', 'principal pequeno', async () => {
       const rels = novos();
       if (!rels.length) { aviso('Os capítulos selecionados já estão preparados (ou sendo preparados).'); return; }
@@ -56,7 +57,7 @@
       if (!linhas.length) { lista.replaceChildren(h('p', 'nota vazio', carregou ? 'Todos os capítulos desta obra já estão traduzidos.' : 'Carregando…')); resumo(); return; }
       lista.replaceChildren(...linhas.slice().reverse().map((c) => {
         const e = estado.get(c.rel), l = h('label', 'webia-cap');
-        const i = h('input'); i.type = 'checkbox'; i.checked = marcados.has(c.rel);
+        const i = h('input'); i.type = 'checkbox'; i.checked = marcados.has(c.rel) && !jaImportado(c.rel); i.disabled = jaImportado(c.rel);
         i.addEventListener('change', () => { if (i.checked) marcados.add(c.rel); else marcados.delete(c.rel); resumo(); });
         // "traduzido" só existe na Biblioteca, quando a tradução já está aplicada e dá para ler. Aqui a lista é de capítulos que ainda NÃO estão prontos:
         // o que chegou da IA são "textos recebidos"; enquanto o programa limpa os balões e coloca o texto, o capítulo está "carregando".
@@ -65,13 +66,14 @@
           : e?.textos ? (e.completo ? (carregando ? `Carregando tradução… (${e.importados}/${e.textos} textos recebidos)` : `${e.importados}/${e.textos} textos recebidos · falta aplicar nas imagens`)
             : `${e.importados}/${e.textos} textos recebidos` + (e.importados ? ` · parcial, faltam ${e.textos - e.importados}` : ' · preparado'))
           : (e?.incompleta ? `${e.incompleta} fala(s) com erro · preparar de novo` : 'textos não preparados');
+        if (jaImportado(c.rel)) l.classList.add('importado');
         l.append(i, h('span', 'nome', c.numero != null && c.numero !== '' ? 'Cap. ' + c.numero : c.rotulo), h('span', 'est' + (e?.textos || carregando ? ' ativo' : ''), t));
         return l;
       }));
       lista.scrollTop = topo; resumo();
     }
     function resumo() {
-      const prontos = [...marcados].filter((r) => estado.get(r)?.textos).length;
+      const prontos = [...marcados].filter((r) => estado.get(r)?.textos && !jaImportado(r)).length;
       resumoSel.textContent = `${marcados.size} selecionado(s) · ${prontos} com textos prontos`;
       btnPreparar.disabled = !novos().length;       // com preparação em andamento, capítulos da mesma obra entram nela (o servidor bloqueia outra obra) gerar.disabled = !prontos; resumoSel.title = '';
     }
@@ -84,7 +86,7 @@
       try {
         const r = await chamar('/api/web/capitulos', {obra: obra.nome});
         estado.clear(); linhas = r.capitulos; carregou = true; [...marcados].forEach((m) => { if (!r.capitulos.some((c) => c.rel === m)) marcados.delete(m); });
-        r.capitulos.forEach((c) => { estado.set(c.rel, c); if (c.textos && !jaVistos.has(c.rel)) { jaVistos.add(c.rel); marcados.add(c.rel); } });
+        r.capitulos.forEach((c) => { estado.set(c.rel, c); if (c.completo) marcados.delete(c.rel); else if (c.textos && !jaVistos.has(c.rel)) { jaVistos.add(c.rel); marcados.add(c.rel); } });   // importado por completo nunca volta a ser selecionado
         limite.value = limite.value || r.limite_padrao; desenharLista(); gerarAgora();
       } catch (e) { /* janela fechada ou servidor ocupado: tenta na próxima */ }
     }
@@ -102,7 +104,7 @@
     const lVarios = h('label', 'marcar'); lVarios.append(rVarios, ' Vários arquivos, de até ', limite, ' caracteres');
     const modo = h('div', 'webia-linha'); modo.append(lUm, lVarios);
     const resultado = h('div', 'webia-resultado');
-    const pedido = () => ({obra: obra.nome, rels: [...marcados].filter((r) => estado.get(r)?.textos), introducao: cbIntro.checked, dividir: rVarios.checked, limite: Number(limite.value) || 12000, somente_pendentes: cbPend.checked});
+    const pedido = () => ({obra: obra.nome, rels: [...marcados].filter((r) => estado.get(r)?.textos && !jaImportado(r)), introducao: cbIntro.checked, dividir: rVarios.checked, limite: Number(limite.value) || 12000, somente_pendentes: cbPend.checked});
     let assin = '';                                                      // o que já está mostrado: evita refazer (e piscar) a cada consulta
     async function gerarAgora(forcar) {
       const ped = pedido(), chave = JSON.stringify(ped) + '|' + ped.rels.map((r) => estado.get(r)?.textos).join(',');
