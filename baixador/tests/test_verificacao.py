@@ -34,7 +34,8 @@ class Site:
 
 
 def arvore(raiz):
-    return {str(p.relative_to(raiz)): (p.stat().st_mtime_ns, p.stat().st_size) for p in sorted(Path(raiz).rglob("*")) if p.is_file()}
+    """Fotografia da biblioteca; `registros.json` (o atalho que a verificação mantém, pedido pela pessoa) fica de fora."""
+    return {str(p.relative_to(raiz)): (p.stat().st_mtime_ns, p.stat().st_size) for p in sorted(Path(raiz).rglob("*")) if p.is_file() and p.name != "registros.json"}
 
 
 class Base(unittest.TestCase):
@@ -158,6 +159,138 @@ class Verificacao(Base):
         self.rodar()
         self.assertEqual(self.da_obra()["status"], "sem_lista")
 
+    def sequencia(self, numeros):
+        return [[f"https://site.com/title/obra-a/chapter-{n}/", ""] for n in numeros]
+
+    def test_sequencial_parte_do_ultimo_baixado_e_nao_abre_a_lista_da_obra(self):
+        self.obra()                                             # biblioteca até o 3
+        chamadas = []
+        def navegador(u, modelo, ultimo="", sequencia=False):
+            chamadas.append((ultimo, sequencia))
+            return self.sequencia([4, 5, 6]), "", True
+        self.rodar(navegador=navegador)
+        self.assertEqual(chamadas, [("https://site.com/title/obra-a/chapter-3/", True)])
+        self.assertEqual(self.site.pedidos, [])                 # a página da obra não é consultada
+        self.assertEqual([c["numero"] for c in self.da_obra()["novos"]], ["4", "5", "6"])
+        reg = json.loads((self.raiz / "registros.json").read_text(encoding="utf-8"))["Obra A"]
+        self.assertEqual((reg["site"], reg["obra"], reg["id"], reg["ultimo"]["numero"]), ("https://site.com", "/title/obra-a/", "obra-a", "3"))   # achar não é baixar: o registro não avança
+        self.assertTrue(reg["ultimo"]["url"].endswith("chapter-3/") and reg["atualizado"])
+        self.rodar(navegador=navegador, forcar=True)            # 2ª vez parte do endereço guardado no registro (só o caminho + o site)
+        self.assertEqual(chamadas[1], ("https://site.com/title/obra-a/chapter-3/", True))
+
+    def test_sequencial_sem_proximo_obra_em_dia(self):
+        self.obra()
+        self.rodar(navegador=lambda u, m, **k: ([], "", True))
+        self.assertEqual((self.da_obra()["status"], self.da_obra()["novos"]), ("ok", []))
+
+    def test_sequencial_sem_botao_de_proximo_e_erro_claro_e_registro_intacto(self):
+        self.obra()
+        self.rodar(navegador=lambda u, m, **k: (None, "Este site não mostra um botão de “próximo capítulo” que eu consiga identificar.", False))
+        o = self.da_obra()
+        self.assertEqual(o["status"], "sem_lista")
+        self.assertIn("próximo capítulo", o["erro"])
+        reg = json.loads((self.raiz / "registros.json").read_text(encoding="utf-8"))["Obra A"]
+        self.assertEqual(reg["ultimo"]["numero"], "3")
+
+    def test_sequencial_com_capitulo_especial_decimal_e_post_diferente_por_grupo(self):
+        for n in (1, 2, 3):
+            rel = criar(self.raiz, "Obra A", n, f"{n:08x}", preparado=False)
+            organizacao.gravar_meta(self.raiz / rel, "Obra A", str(n), "", f"https://site.com/title/obra-a/{1000 + n}-chapter-{n}")
+        dados_obra.gravar(self.raiz / "Obra A", "Obra A", "https://site.com/title/obra-a/")
+        acervo.esquecer_versao()
+        pares = [["https://site.com/title/obra-a/900-chapter-3-5", ""], ["https://site.com/title/obra-a/777-chapter-4", ""]]
+        self.rodar(navegador=lambda u, m, **k: (pares, "", True))
+        self.assertEqual([c["numero"] for c in self.da_obra()["novos"]], ["3.5", "4"])
+
+    def test_sequencial_nunca_marca_como_baixado_nem_mexe_na_biblioteca(self):
+        self.obra()
+        antes = arvore(self.raiz)
+        self.rodar(navegador=lambda u, m, **k: (self.sequencia([4]), "", True))
+        self.assertEqual(arvore(self.raiz), antes)
+
+    def test_remover_obra_so_tira_do_acompanhamento(self):
+        self.obra(); self.obra("Obra B")
+        self.rodar(navegador=lambda u, m, **k: (self.sequencia([4]), "", True))
+        antes = arvore(self.raiz)
+        self.assertTrue(verificacao.remover_obra(self.raiz, "Obra A"))
+        self.assertEqual(arvore(self.raiz), antes)                                        # nenhum arquivo da biblioteca mudou
+        regs = json.loads((self.raiz / "registros.json").read_text(encoding="utf-8"))
+        self.assertEqual(list(regs), ["Obra B"])
+        p = verificacao.painel(self.raiz)
+        self.assertEqual(([o["nome"] for o in p["obras"]], p["removidas"]), (["Obra B"], ["Obra A"]))
+        self.assertTrue((self.raiz / "Obra A").is_dir())                                  # a obra continua na biblioteca
+        self.rodar(navegador=lambda u, m, **k: (self.sequencia([4]), "", True), forcar=True)
+        self.assertNotIn("Obra A", json.loads((self.raiz / "registros.json").read_text(encoding="utf-8")))   # verificação seguinte não recria
+        self.assertTrue(verificacao.remover_obra(self.raiz, "Obra A", False))
+        self.assertEqual([o["nome"] for o in verificacao.painel(self.raiz)["obras"]], ["Obra A", "Obra B"])
+
+    def test_remover_durante_a_verificacao_nao_recria_o_registro(self):
+        self.obra(); self.obra("Obra B")
+        def navegador(u, m, ultimo="", sequencia=False):
+            verificacao.remover_obra(self.raiz, "Obra B")                              # a pessoa remove enquanto a verificação anda
+            return self.sequencia([4]), "", True
+        self.rodar(navegador=navegador)
+        regs = json.loads((self.raiz / "registros.json").read_text(encoding="utf-8"))
+        self.assertNotIn("Obra B", regs)
+        self.assertNotIn("Obra B", verificacao.ler()["obras"])
+
+    def test_cancelar_para_antes_da_proxima_obra(self):
+        self.obra("Obra A"); self.obra("Obra B", host="outro.com")
+        for o in ("Obra A", "Obra B"):
+            self.site.paginas[f"https://{'site.com' if o == 'Obra A' else 'outro.com'}/title/{o.lower().replace(' ', '-')}/"] = pagina("site.com" if o == "Obra A" else "outro.com", 4, slug=o.lower().replace(" ", "-"))
+        feitas = []
+        def navegador_ou_site(url, limite):
+            feitas.append(url)
+            verificacao._andamento.update(rodando=True)
+            self.assertTrue(verificacao.cancelar())              # a pessoa clica em cancelar durante a 1ª obra
+            return self.site(url, limite)
+        r = verificacao.verificar(self.raiz, buscar=navegador_ou_site, espera=0, dormir=self.nada, forcar=True)
+        self.assertEqual(len(feitas), 1)
+        self.assertTrue(r["cancelada"])
+        self.assertFalse(verificacao._CANCELAR.is_set())         # a próxima verificação começa limpa
+
+    def test_endereco_com_numero_de_postagem_diferente_por_grupo(self):
+        from baixador.navegador import capitulos_site as cs
+        m = cs.modelo_url("https://s.com/title/j18mm-obra/11835700-chapter-20")
+        self.assertEqual(m.numero("https://s.com/title/j18mm-obra/11835212-chapter-21"), "21")        # outro grupo, outro número de postagem
+        self.assertEqual(m.numero("https://s.com/title/j18mm-obra/11846470-chapter-17"), "17")
+        self.assertEqual(m.numero("https://s.com/title/j18mm-obra/11835700-chapter-20-5"), "20.5")
+        self.assertIsNone(m.numero("https://s.com/title/outra-obra/11835700-chapter-20"))               # outra obra não entra
+        self.assertIsNone(m.numero("https://s.com/title/j18mm-obra/groups/267"))
+        self.assertEqual(cs.modelo_url("https://s.com/manga/obra/chapter-55").numero("https://s.com/manga/obra/chapter-56"), "56")
+
+    def test_sonda_aceita_enderecos_de_outro_grupo(self):
+        url = "https://s.com/title/j18mm-obra/"
+        for n in (1, 2, 3):
+            rel = criar(self.raiz, "Obra A", n, f"{n:08x}", preparado=False)
+            organizacao.gravar_meta(self.raiz / rel, "Obra A", str(n), "", f"https://s.com/title/j18mm-obra/{1000 + n}-chapter-{n}")
+        dados_obra.gravar(self.raiz / "Obra A", "Obra A", url)
+        acervo.esquecer_versao()
+        self.site.paginas[url] = b"<html><body>script</body></html>"
+        pares = [["https://s.com/title/j18mm-obra/9999-chapter-4", ""], ["https://s.com/title/j18mm-obra/8888-chapter-5", ""]]
+        self.rodar(navegador=lambda u, m, **k: (pares, "", True))
+        self.assertEqual([c["numero"] for c in self.da_obra()["novos"]], ["4", "5"])
+
+    def test_registro_e_criado_mesmo_se_a_verificacao_falha_e_e_ele_que_manda(self):
+        url = self.obra()
+        self.site.paginas[url] = ErroBaixador("O site respondeu 403.")
+        self.rodar()
+        self.assertEqual(self.da_obra()["status"], "erro")
+        reg = json.loads((self.raiz / "registros.json").read_text(encoding="utf-8"))["Obra A"]
+        self.assertEqual((reg["obra"], reg["ultimo"]["numero"]), ("/title/obra-a/", "3"))
+        # o endereço da obra vem do registro, não do obra.json: se o registro apontar para outro caminho, é ele que é consultado
+        reg["obra"] = "/title/obra-a-novo/"
+        (self.raiz / "registros.json").write_text(json.dumps({"Obra A": reg}), encoding="utf-8")
+        self.site.paginas["https://site.com/title/obra-a-novo/"] = pagina("site.com", 3)
+        self.rodar(forcar=True)
+        self.assertEqual(self.da_obra()["status"], "ok")
+
+    def test_navegador_indisponivel_mantem_sem_lista_com_motivo(self):
+        url = self.obra()
+        self.site.paginas[url] = b"<html><body>script</body></html>"
+        self.rodar(navegador=lambda u, m, **k: (None, "O navegador está em uso."))
+        self.assertEqual((self.da_obra()["status"], self.da_obra()["erro"]), ("sem_lista", "O navegador está em uso."))
+
     def test_escolha_de_obras_e_uma_por_vez(self):
         ua, ub = self.obra("Obra A"), self.obra("Obra B", "b.com")
         self.site.paginas[ua], self.site.paginas[ub] = pagina("site.com", 4), pagina("b.com", 4, slug="obra-b")
@@ -243,11 +376,20 @@ class Rotas(Base):
         with mock.patch.object(verificacao, "verificar", lambda *a, **k: (chamadas.append((a, k)), feito.set())):
             self.assertEqual(self.chamar("/api/verificacao/iniciar", {"obras": ["Obra A"], "forcar": True})[0], 200)
             feito.wait(5)
-        self.assertEqual(chamadas[0][1], {"so": ["Obra A"], "forcar": True})
+        self.assertEqual({k: v for k, v in chamadas[0][1].items() if k != "navegador"}, {"so": ["Obra A"], "forcar": True})
+        self.assertTrue(callable(chamadas[0][1]["navegador"]))
         self.assertEqual(self.chamar("/api/verificacao/iniciar", {"obras": "x"})[0], 400)
         with mock.patch.dict(verificacao._andamento, {"rodando": True}):
             self.assertEqual(self.chamar("/api/verificacao/iniciar", {})[0], 409)
         self.assertEqual(self.chamar("/api/verificacao/dispensar", {"obra": "Nada"})[0], 404)
+        self.assertEqual(self.chamar("/api/verificacao/remover", {"obra": "Obra A"}, token="errado")[0], 403)
+        self.assertEqual(self.chamar("/api/verificacao/remover", {"obra": "Obra A"})[0], 200)
+        self.assertEqual(self.chamar("/api/verificacao/remover", {"obra": "Obra A"})[0], 404)       # já removida
+        self.assertEqual(self.chamar("/api/verificacao/remover", {"obra": "Obra A", "remover": False})[0], 200)
+        self.assertEqual(self.chamar("/api/verificacao/cancelar", {})[0], 200)
+        self.assertEqual(self.chamar("/api/verificacao/cancelar", {}, token="errado")[0], 403)
+        self.assertEqual(self.chamar("/api/piloto")[0], 404)                                      # piloto removido
+
 
 
 if __name__ == "__main__":

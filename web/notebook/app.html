@@ -6,6 +6,7 @@
 <meta name="referrer" content="no-referrer">
 <title>Baixador de Imagens</title>
 <link rel="stylesheet" href="/estatico/base.css">
+<style>html { zoom: .75; }   /* o notebook abre com 75% de zoom; Ctrl + roda do mouse continua mudando */</style>
 </head>
 <body>
 <div id="offline" hidden>Sem conexão com o programa. Ele ainda está rodando no terminal?</div>
@@ -16,7 +17,6 @@
       <button class="aba" role="tab" id="aba-baixar" data-pagina="baixar" aria-selected="true" aria-controls="pg-baixar">Baixar imagens</button>
       <button class="aba" role="tab" id="aba-biblioteca" data-pagina="biblioteca" aria-selected="false" aria-controls="pg-biblioteca">Biblioteca</button>
       <button class="aba" role="tab" id="aba-atualizacoes" data-pagina="atualizacoes" aria-selected="false" aria-controls="pg-atualizacoes">Atualizações<span id="aba-at-ponto" class="ponto" hidden aria-label="há capítulos novos"></span></button>
-      <button class="aba" role="tab" id="aba-piloto" data-pagina="piloto" aria-selected="false" aria-controls="pg-piloto">Piloto automático<span id="aba-pi-ponto" class="ponto" hidden aria-label="precisa de atenção"></span></button>
       <button class="aba" role="tab" id="aba-traducoes" data-pagina="traducoes" aria-selected="false" aria-controls="pg-traducoes">Traduções<span id="aba-trad-ponto" class="ponto" hidden aria-label="traduzindo agora"></span></button>
       <button class="aba" role="tab" id="aba-celular" data-pagina="celular" aria-selected="false" aria-controls="pg-celular">Leitura pelo celular</button>
     </nav>
@@ -202,7 +202,10 @@
       <button type="button" id="at-verificar" class="btn principal grande au-verificar"><svg class="au-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg><span id="at-verificar-txt">Verificar agora</span></button>
     </div>
     <div class="au-status">
-      <p class="au-estado" id="at-estado" role="status"></p>
+      <div class="au-linha-estado">
+        <p class="au-estado" id="at-estado" role="status"></p>
+        <button type="button" id="at-cancelar" class="btn pequeno au-cancelar" hidden title="Para agora, fecha o navegador que a verificação abriu e mantém o que já foi verificado. Nada é baixado nem apagado.">Cancelar verificação</button>
+      </div>
       <div class="au-progresso" id="at-progresso" hidden><i id="at-prog-barra"></i></div>
     </div>
     <div class="au-opcoes">
@@ -212,59 +215,12 @@
       </div>
       <label class="au-opcao au-troca"><input type="checkbox" id="at-notificar" class="au-sw"><span>Avisar no navegador quando houver novos</span></label>
     </div>
-    <p class="au-info-nota"><svg class="au-ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg><span>A verificação periódica só roda enquanto o programa estiver aberto. Funciona em sites que mostram a lista de capítulos na página da obra; nos demais a obra aparece como “sem lista”.</span></p>
+    <p class="au-info-nota"><svg class="au-ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg><span>A verificação periódica só roda enquanto o programa estiver aberto. Parte do último capítulo baixado e segue o botão de próximo capítulo do próprio site.</span></p>
   </header>
   <div id="at-novos" class="au-novos"></div>
   <div id="at-vazio" class="au-vazio" hidden><svg class="au-ic au-grande" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg><strong>Nenhum capítulo novo</strong><span>Use “Verificar agora” para procurar. As obras sem novidades continuam listadas abaixo.</span></div>
   <details class="au-bloco" id="at-det-obras" open><summary><strong>Obras verificadas</strong> <span class="suave" id="at-qtd"></span><svg class="au-ic au-seta" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary><div id="at-obras" class="au-grade"></div></details>
   <details class="au-bloco"><summary><strong>Histórico de verificações</strong><svg class="au-ic au-seta" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary><div id="at-hist" class="au-tempo"></div></details>
-</section>
-
-<!-- ============================================================ PILOTO AUTOMÁTICO -->
-<section id="pg-piloto" class="pagina au pi" role="tabpanel" aria-labelledby="aba-piloto" hidden>
-  <header class="au-painel pi-painel" id="pi-painel" data-estado="desativado">
-    <div class="au-topo">
-      <div class="au-titulo"><h2>Piloto automático <span id="pi-chip" class="au-selo">Desativado</span></h2><p class="suave">Acompanha as obras que você escolher e leva os capítulos novos até a tradução. Só trabalha quando o navegador de downloads e a fila de tradução estão livres: o que você iniciar à mão tem prioridade e nunca é alterado.</p></div>
-      <div class="pi-acoes">
-        <button type="button" id="pi-pausar" class="btn grande" hidden>Pausar</button>
-        <button type="button" id="pi-executar" class="btn grande" title="Faz uma rodada agora, sem esperar o intervalo" hidden>Executar agora</button>
-        <button type="button" id="pi-ativar" class="btn principal grande au-verificar"><svg class="au-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v9"/><path d="M6.4 6.6a8 8 0 1 0 11.2 0"/></svg><span id="pi-ativar-txt">Ativar piloto</span></button>
-      </div>
-    </div>
-    <div class="au-status">
-      <p class="au-estado" id="pi-estado" role="status"></p>
-      <div class="au-progresso pi-indet" id="pi-progresso" hidden><i></i></div>
-      <div id="pi-aviso" class="faixa aviso" hidden></div>
-    </div>
-    <p class="au-info-nota"><svg class="au-ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg><span><span id="pi-motor"></span> Nunca sobrescreve uma tradução existente, nunca baixa de novo o que já está na biblioteca e nunca apaga nada. O download abre uma janela do navegador do programa e respeita o intervalo entre acessos ao site.</span></p>
-    <button type="button" id="pi-cancelar" class="btn perigo pi-cancelar" title="Cancela só as tarefas do piloto. Nada é apagado e o que é manual não é tocado." hidden>Cancelar tarefas do piloto</button>
-  </header>
-  <div class="au-novos">
-    <div class="au-cab"><h2>O que automatizar</h2></div>
-    <div class="pi-etapas">
-      <div class="pi-etapa">
-        <label class="au-troca"><input type="checkbox" id="pi-et-verificar" class="au-sw"><strong>Verificar</strong></label>
-        <p class="suave">Procura capítulos novos nas obras acompanhadas.</p>
-        <label class="pi-campo">a cada <select id="pi-intervalo" aria-label="Intervalo do piloto"><option value="30">30 min</option><option value="60">1 hora</option><option value="180">3 horas</option><option value="360">6 horas</option><option value="720">12 horas</option><option value="1440">24 horas</option></select></label>
-      </div>
-      <div class="pi-etapa">
-        <label class="au-troca"><input type="checkbox" id="pi-et-baixar" class="au-sw"><strong>Baixar</strong></label>
-        <p class="suave">Baixa os capítulos novos para a biblioteca.</p>
-        <label class="pi-campo">até <input type="number" id="pi-lim-baixar" min="1" max="20" aria-label="Máximo de capítulos baixados por execução"> por execução</label>
-      </div>
-      <div class="pi-etapa">
-        <label class="au-troca"><input type="checkbox" id="pi-et-traduzir" class="au-sw"><strong>Traduzir</strong></label>
-        <p class="suave">Prepara os textos baixados para tradução.</p>
-        <label class="pi-campo">até <input type="number" id="pi-lim-traduzir" min="1" max="20" aria-label="Máximo de capítulos traduzidos por execução"> por execução</label>
-      </div>
-    </div>
-  </div>
-  <details class="au-bloco" open><summary><strong>Obras acompanhadas</strong> <span class="suave" id="pi-qtd"></span><svg class="au-ic au-seta" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary><div id="pi-obras" class="au-grade"></div></details>
-  <div class="au-novos">
-    <div class="au-cab"><h2>Fila do piloto</h2></div>
-    <div id="pi-fila" class="au-grade"></div>
-  </div>
-  <details class="au-bloco"><summary><strong>Histórico de atividade</strong><svg class="au-ic au-seta" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary><div id="pi-hist" class="au-tempo"></div></details>
 </section>
 
 <section id="pg-traducoes" class="pagina au tr" role="tabpanel" aria-labelledby="aba-traducoes" hidden>
@@ -385,6 +341,5 @@
 <script defer src="/estatico/busca.js"></script>
 <script defer src="/estatico/celular.js"></script>
 <script defer src="/estatico/atualizacoes.js"></script>
-<script defer src="/estatico/piloto.js"></script>
 </body>
 </html>

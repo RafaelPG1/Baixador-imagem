@@ -223,7 +223,8 @@ JS_CAPA = r"""
 }
 """
 JS_PROXIMO = r"""
-() => {
+(op) => {
+  const relaxado = !!(op && op.relaxado);                   // controle que só aparece com o mouse/rolagem (opacidade 0) também vale na 2ª passada
   document.querySelectorAll('[data-baixador-prox]').forEach(e => e.removeAttribute('data-baixador-prox'));
   const NEG = /(anterior|previous|prev\b|voltar|back\b|\bprev\.?\s|«|‹|←|primeir|first|último|ultimo|last)/i;
   const POS = /(pr[óo]xim|next|seguinte|avan[çc]ar|continuar|siguiente|suivant)/i;
@@ -231,17 +232,21 @@ JS_PROXIMO = r"""
   const CAP = /(cap[íi]tulo|cap\.|chapter|ch\.|epis[óo]dio|ep\.|episode|volume|vol\.)/i;
   const visivel = e => {
     const r = e.getBoundingClientRect(), st = getComputedStyle(e);
-    return r.width > 4 && r.height > 4 && st.visibility !== 'hidden' && st.display !== 'none' && st.opacity !== '0'
-      && !e.closest('[hidden],[aria-hidden=true]');
+    return r.width > 4 && r.height > 4 && st.visibility !== 'hidden' && st.display !== 'none' && (relaxado || st.opacity !== '0')
+      && (relaxado || !e.closest('[hidden],[aria-hidden=true]'));
   };
   const lista = [...document.querySelectorAll('a[href], link[rel~=next], button, [role=button], [role=link]')];
-  let melhor = null, nota = 0;
+  let melhor = null, nota = 0, desativado = false;
   for (const e of lista) {
     if (e.tagName === 'LINK') {
       if (e.href && nota < 40) { melhor = {href: e.href, el: null}; nota = 40; }
       continue;
     }
-    if (!visivel(e) || e.disabled || e.getAttribute('aria-disabled') === 'true') continue;
+    if (!visivel(e)) continue;
+    if (e.disabled || e.getAttribute('aria-disabled') === 'true') {          // botão de próximo desativado = último capítulo disponível
+      if (POS.test(((e.getAttribute('aria-label') || '') + ' ' + (e.title || '') + ' ' + (e.innerText || '')).trim()) && !NEG.test(e.getAttribute('aria-label') || '')) desativado = true;
+      continue;
+    }
     if (e.closest('#comments, .comments, .comment, #disqus_thread, [class*=comment], [id*=comment], footer nav[class*=social]')) continue;
     const texto = (e.innerText || e.textContent || '').trim().replace(/\s+/g, ' ').slice(0, 80);
     const rotulo = ((e.getAttribute('aria-label') || '') + ' ' + (e.title || '') + ' ' + texto).trim();
@@ -261,13 +266,15 @@ JS_PROXIMO = r"""
     if (e.closest('nav, .nav, .navigation, .pagination, [class*=chapter], [class*=reader], [class*=pager]')) n += 5;
     if (n > nota) { melhor = {href: e.href || e.getAttribute('data-href') || '', el: e, texto: rotulo.slice(0, 60)}; nota = n; }
   }
-  if (!melhor) return null;
+  if (!melhor) return desativado ? {fim: true} : null;
   if (melhor.el) melhor.el.setAttribute('data-baixador-prox', '1');
   return {href: melhor.href || '', texto: melhor.texto || '', marcado: !!melhor.el, nota};
 }
 """
 
 LIMITE_CAPITULOS_AUTO = 300
+LIMITE_SEQUENCIA = 30                                   # no máximo tantos “próximos” por verificação (a próxima continua de onde esta parou)
+SALTO_MAXIMO = 5                                        # “próximo” que pula mais que isso na numeração é estranho: não segue
 ESTADOS_ATIVOS = ("abrindo", "aguardando", "procurando")
 
 
@@ -539,6 +546,19 @@ JS_LISTA_DA_PAGINA = r"""
   return pares;
 }
 """
+JS_LINHAS_CAP = r"""
+() => {                                  // sites em que vários grupos postam o mesmo capítulo: uma linha por postagem (.mchap-row)
+  const out = [], limpa = t => (t || '').trim().replace(/\s+/g, ' ');
+  document.querySelectorAll('[class*="row__ch"]').forEach(ch => {
+    const linha = ch.closest('li, [class*="chap-row"]:not([class*="__"])') || ch.parentElement;
+    const grupo = linha.querySelector('[class*="row__group"]');
+    const a = ch.closest('a[href]') || linha.querySelector('a[href]:not([class*="row__group"]):not([class*="row__uploader"])');
+    const m = /\d+(?:[.,]\d+)?/.exec(ch.textContent || '');
+    if (a && m && out.length < 3000) out.push({href: a.href, numero: m[0].replace(',', '.'), grupo: limpa(grupo && grupo.textContent)});
+  });
+  return out;
+}
+"""
 SEM_CAPA_VALIDADE_S = 7 * 24 * 3600          # obra cuja capa não foi achada: não insiste a cada execução, só depois de uma semana
 VALIDADE_LISTA_S = 600.0                       # a lista de capítulos do site é relida a cada 10 minutos (ou antes de concluir "acabou")
 
@@ -593,8 +613,12 @@ class SessaoManual:
         self._fila: "queue.Queue[Tuple[str, Dict[str, Any]]]" = queue.Queue()
         self._capas: Dict[str, bytes] = {}      # página da obra → bytes da capa achada (para gravar ao lado dos capítulos)
         self._capas_tentadas: Dict[str, Tuple[int, float]] = {}   # obra → (tentativas, quando pode tentar de novo)
+        self._cancelar_lista = threading.Event()  # "Cancelar verificação": interrompe a leitura de listas no navegador
+        self._lock_lista = threading.Lock()       # uma leitura de lista por vez (verificação de obras no navegador)
+        self._abriu_para_lista = False
         self._aba_propria = False                 # True enquanto o programa abre uma aba por conta própria
         self._abas_proprias: List[Any] = []
+        self._aba_lista: Any = None                          # a aba única da verificação de atualizações (reaproveitada de obra em obra)
         self._capas_pedidas: set = set()
         self._capa_manual = threading.Lock()    # um "Baixar capa" por vez
         self._thread: Optional[threading.Thread] = None
@@ -751,6 +775,270 @@ class SessaoManual:
             return pedido["resultado"] or (False, "Não consegui baixar a capa.")
         finally:
             self._capa_manual.release()
+
+    def ler_lista(self, url_obra: str, modelo: Any, ultimo: str = "", abrir: bool = True, espera_s: float = 150.0, sequencia: bool = False) -> Tuple[Optional[List[Any]], str, bool]:
+        """Lê no NAVEGADOR (página já renderizada, com a sessão do site) os links da página da obra, para sites cuja lista de capítulos
+        só aparece com script. Devolve (pares [endereço, texto], motivo, sonda). Sem lista na página da obra, abre o ÚLTIMO capítulo da biblioteca (`ultimo`)
+        e aperta em "próximo" (sem baixar nada) para ver se saiu capítulo novo (`sonda`=True). Só usa um navegador livre ("aguardando"); sem navegador, e com
+        `abrir`, abre um se nada mais estiver em uso (`liberar_lista` o fecha depois). Nunca interrompe trabalho em andamento."""
+        with self._lock_lista:
+            with self._lock:
+                vivo = self._thread is not None and self._thread.is_alive()
+                estado = self.estado
+            if self._cancelar_lista.is_set():
+                return None, "Verificação cancelada.", False
+            if self._abriu_para_lista and not (vivo and estado == "aguardando"):
+                return None, "O navegador foi fechado; o restante fica para a próxima verificação.", False   # quem fechou foi a pessoa: não reabre
+            if vivo and estado == "aguardando":
+                pass
+            elif (not vivo or estado in ("ocioso", "fechado", "erro")) and abrir and not self.automatico_ativo:
+                try:
+                    self.abrir(ultimo if sequencia and ultimo else url_obra)     # na sequência o navegador já nasce no último capítulo: a página da obra nunca é aberta
+                except Exception as erro:
+                    return None, f"Não consegui abrir o navegador ({str(erro)[:100]}).", False
+                self._abriu_para_lista = True
+                limite = time.monotonic() + 60
+                while time.monotonic() < limite and self.estado == "abrindo":
+                    time.sleep(0.3)
+                if self.estado != "aguardando":
+                    return None, "O navegador não ficou pronto a tempo.", False
+            else:
+                return None, "O navegador está em uso; a lista dessa obra fica para a próxima verificação.", False
+            pedido: Dict[str, Any] = {"url": url_obra, "modelo": modelo, "ultimo": ultimo, "sequencia": sequencia, "fim": threading.Event(), "resultado": None}
+            self._fila.put(("lista", pedido))
+            limite = time.monotonic() + espera_s
+            while not pedido["fim"].wait(0.25):                  # "Cancelar verificação" tem efeito na hora, não só no fim da obra
+                if self._cancelar_lista.is_set() or self._fechar.is_set():
+                    pedido["abandonado"] = True
+                    return None, "Verificação cancelada." if self._cancelar_lista.is_set() else "O navegador foi fechado.", False
+                if time.monotonic() > limite:
+                    pedido["abandonado"] = True
+                    return None, "A página da obra demorou demais para responder.", False
+            return pedido["resultado"] or (None, "Não consegui ler a página da obra no navegador.", False)
+
+    def cancelar_lista(self) -> None:
+        self._cancelar_lista.set()
+
+    def liberar_lista(self) -> None:
+        """Fecha o navegador que `ler_lista` abriu por conta própria (e só ele); um navegador da pessoa nunca é fechado."""
+        with self._lock_lista:
+            self._cancelar_lista.clear()
+            abriu, self._abriu_para_lista = self._abriu_para_lista, False
+            if abriu and self._thread is not None and self._thread.is_alive() and self.estado in ("aguardando", "procurando", "abrindo") and not self.automatico_ativo:
+                self.fechar_navegador()
+                self._thread.join(15)                            # a próxima verificação não pode pegar o navegador ainda "aguardando" que está fechando
+
+    def _lista(self, contexto, pedido: Dict[str, Any]) -> None:
+        from playwright.sync_api import Error as ErroPlaywright
+
+        pagina, criada = None, False
+        modelo, url, ultimo = pedido["modelo"], pedido["url"], pedido.get("ultimo") or ""
+
+        def tem_lista(pares) -> bool:
+            return cs.IndiceSite(cs.itens_de_pares(pares, pagina.url, modelo), "navegador", url).confiavel
+
+        def ler_links() -> List[Any]:
+            try:
+                return pagina.evaluate(JS_LISTA_DA_PAGINA)
+            except ErroPlaywright:
+                return []
+
+        def parar() -> bool:
+            return self._fechar.is_set() or self._cancelar_lista.is_set() or bool(pedido.get("abandonado"))
+
+        def linhas() -> List[Any]:
+            try:
+                return pagina.evaluate(JS_LINHAS_CAP)
+            except ErroPlaywright:
+                return []
+
+        def esperar_lista(segundos: float) -> List[Any]:
+            fim = time.monotonic() + segundos
+            pares = ler_links()
+            while not tem_lista(pares) and not linhas() and time.monotonic() < fim and not parar():
+                pagina.wait_for_timeout(1500)
+                pares = ler_links()
+            return pares
+
+        try:
+            if pedido.get("abandonado"):
+                return
+            seq = bool(pedido.get("sequencia"))              # só a sequência "próximo" a partir do último capítulo baixado: nem abre a página da obra
+            if seq and not ultimo:
+                pedido["resultado"] = (None, "Não sei o endereço do último capítulo baixado desta obra.", False)
+                return
+            url = ultimo if seq else url
+            seguranca.validar_url(url)
+            pagina = next((p for p in contexto.pages if not p.is_closed() and p.url.split('#')[0].split('?')[0].rstrip('/') == url.rstrip('/')), None)
+            if seq:                                             # uma aba só para a verificação inteira: a de cada obra reaproveita a anterior e as demais (anúncios) fecham
+                viva = [p for p in contexto.pages if not p.is_closed()]
+                if pagina is None:
+                    pagina = self._aba_lista if self._aba_lista in viva else (viva[0] if viva else None)
+                for outra in viva:
+                    if outra is not pagina:
+                        try:
+                            outra.close()
+                        except Exception:
+                            pass
+                if pagina is not None and pagina.url.split('#')[0].rstrip('/') != url.rstrip('/'):
+                    pagina.goto(url, wait_until="domcontentloaded", timeout=self._timeout * 1500)
+                self._aba_lista = pagina
+            if pagina is None:
+                criada = True
+                self._aba_propria = True
+                try:
+                    pagina = contexto.new_page()
+                    self._abas_proprias.append(pagina)
+                finally:
+                    self._aba_propria = False
+                pagina.goto(url, wait_until="domcontentloaded", timeout=self._timeout * 1500)
+                if seq:
+                    criada, self._aba_lista = False, pagina      # fica aberta para a próxima obra; fecha junto com o navegador
+            pares = [] if seq else esperar_lista(15)
+            achadas = [] if seq else linhas()
+            if achadas:                                         # uma linha por postagem: o maior número entre TODOS os grupos manda
+                pedido["resultado"] = ([[l["href"], f"{l['numero']} {l['grupo']}".strip(), l["numero"]] for l in achadas], "", True)
+                self._registrar(f"Lista da obra lida no navegador: {len(achadas)} postagem(ns), até o capítulo {max(float(l['numero']) for l in achadas):g}.")
+                return
+            if tem_lista(pares):
+                pedido["resultado"] = (pares, "", False)
+                self._registrar(f"Lista da obra lida no navegador: {len(pares)} link(s).")
+                return
+            if not ultimo:
+                pedido["resultado"] = (None, "A página da obra abriu no navegador, mas sem a lista de capítulos.", False)
+                return
+            # sem lista: faz o que a pessoa faria — abre o último capítulo que ela já tem e aperta em "próximo" (sem baixar nada)
+            seguranca.validar_url(ultimo)
+            self._registrar("Abrindo o último capítulo baixado e seguindo o “próximo”…" if seq else "Sem lista na página da obra: abrindo o último capítulo da biblioteca e apertando em “próximo”…")
+            if not seq:
+                pagina.goto(ultimo, wait_until="domcontentloaded", timeout=self._timeout * 1500)
+            pares = [] if seq else esperar_lista(4)
+            if tem_lista(pares):                                # o menu do próprio capítulo traz a lista
+                pedido["resultado"] = (pares, "", False)
+                return
+            achados: List[Any] = []
+            vistos = {pagina.url}
+            def procurar_botao() -> Any:
+                """O botão “próximo” de sites de página única demora a aparecer (e alguns só aparecem com mouse/rolagem): espera até ~12 s antes de desistir.
+                Devolve o achado, None (sem botão) ou False (erro da página)."""
+                fim = time.monotonic() + 12
+                tentativa = 0
+                while True:
+                    try:
+                        achado = pagina.evaluate(JS_PROXIMO, {"relaxado": tentativa >= 2})
+                    except ErroPlaywright:
+                        achado = False
+                    if achado or time.monotonic() >= fim or parar():
+                        return achado
+                    try:
+                        pagina.mouse.move(200 + 30 * (tentativa % 5), 300)       # acorda controles que somem sem movimento
+                        pagina.evaluate("window.scrollTo(0, document.body ? document.body.scrollHeight : 0)")
+                    except ErroPlaywright:
+                        pass
+                    pagina.wait_for_timeout(700)
+                    tentativa += 1
+
+            def fechar_abas_novas() -> None:
+                for outra in list(contexto.pages):
+                    if outra is not pagina and outra not in antes_abas and not outra.is_closed():
+                        try:
+                            outra.close()                       # anúncio aberto pelo clique: fecha e continua na aba do capítulo
+                        except ErroPlaywright:
+                            pass
+
+            antes_abas = list(contexto.pages)
+
+            def passar(antes: str) -> str:
+                """Uma tentativa de "próximo": "ok" (chegou a um capítulo novo), "fim" (sem botão/desabilitado) ou "falhou" (anúncio, aba extra, nada mudou)."""
+                achado = procurar_botao()
+                if achado is False:
+                    return "falhou"
+                if not achado:
+                    return "sem_botao"
+                if achado.get("fim"):
+                    return "fim"
+                href = achado.get("href") or ""
+                try:
+                    if href.startswith(("http://", "https://")):
+                        if not mesmo_site(href, antes):
+                            return "falhou"
+                        pagina.goto(href, wait_until="domcontentloaded", timeout=TEMPO_ABERTURA_MS)
+                    elif achado.get("marcado"):
+                        pagina.locator("[data-baixador-prox]").first.click(timeout=4000)
+                        fim = time.monotonic() + 8
+                        while time.monotonic() < fim and pagina.url == antes and not parar():
+                            pagina.wait_for_timeout(150)
+                        try:
+                            pagina.wait_for_load_state("domcontentloaded", timeout=8000)
+                        except ErroPlaywright:
+                            pass
+                    else:
+                        return "sem_botao"
+                except ErroPlaywright:
+                    pass                                        # clique barrado por sobreposição/anúncio: a conferência abaixo decide
+                pagina.wait_for_timeout(1200)                   # sites de página única: o botão "próximo" da nova tela demora a atualizar
+                fechar_abas_novas()
+                if pagina.url != antes and pagina.url not in vistos and cs.itens_de_pares([[pagina.url, ""]], pagina.url, modelo):
+                    return "ok"
+                return "falhou"
+
+            def numero_de(u: str) -> Optional[float]:
+                n = modelo.numero(u) if modelo else None
+                return float(n) if n is not None else None
+
+            if seq:
+                try:
+                    pagina.wait_for_load_state("domcontentloaded", timeout=20000)
+                except ErroPlaywright:
+                    pass
+                pagina.wait_for_timeout(1500)                    # sites de página única: o botão “próximo” demora a aparecer
+            atual = numero_de(pagina.url)
+            if seq and atual is None:                            # o capítulo de partida não é o que o registro diz: não segue às cegas
+                pedido["resultado"] = (None, f"O endereço do último capítulo baixado abriu outra página ({pagina.url[:80]}).", False)
+                return
+            resultado, problema = "fim", ""
+            for _ in range(LIMITE_SEQUENCIA):
+                if parar():
+                    break
+                antes, resultado = pagina.url, "falhou"
+                for tentativa in range(3):                      # o site às vezes abre anúncio no 1º clique: volta e tenta de novo (até 3 vezes)
+                    if parar():
+                        break
+                    resultado = passar(antes)
+                    if resultado == "ok":
+                        break
+                    if pagina.url != antes:                     # foi parar num anúncio/outra página: volta para o capítulo
+                        self._registrar(f"“Próximo” caiu fora do capítulo (anúncio?). Voltando e tentando de novo ({tentativa + 1}/3)…")
+                        try:
+                            pagina.goto(antes, wait_until="domcontentloaded", timeout=TEMPO_ABERTURA_MS)
+                        except ErroPlaywright:
+                            pass
+                    pagina.wait_for_timeout(1200 if resultado == "falhou" else 1500)
+                if resultado != "ok":
+                    break                                       # sem botão, último capítulo ou 3 tentativas sem andar
+                novo_n = numero_de(pagina.url)
+                if novo_n is None or (atual is not None and (novo_n <= atual or novo_n - atual > SALTO_MAXIMO)):
+                    problema = f"O “próximo” levou a uma numeração inesperada (do {atual:g} para {'?' if novo_n is None else format(novo_n, 'g')}); parei por segurança." if atual is not None else "O “próximo” levou a um endereço que não parece capítulo."
+                    break
+                vistos.add(pagina.url)
+                achados.append([pagina.url, ""])
+                atual = novo_n
+            self._registrar(f"“Próximo” a partir do último capítulo: {len(achados)} capítulo(s) novo(s)." + (f" {problema}" if problema else ""))
+            if not achados and (problema or resultado in ("sem_botao", "falhou")):
+                pedido["resultado"] = (None, problema or ("Este site não mostra um botão de “próximo capítulo” que eu consiga identificar." if resultado == "sem_botao" else "Não consegui avançar para o próximo capítulo (anúncio ou erro de navegação)."), False)
+            else:
+                pedido["resultado"] = (achados, problema, True)
+        except Exception as erro:
+            pedido["resultado"] = (None, f"Erro ao ler a obra no navegador ({erro.__class__.__name__}).", False)
+        finally:
+            if criada and pagina is not None:
+                try:
+                    pagina.close()
+                except Exception:
+                    pass
+                if pagina in self._abas_proprias:
+                    self._abas_proprias.remove(pagina)
+            pedido["fim"].set()
 
     def _candidatas_pela_aba(self, contexto, url_obra: str) -> List[str]:
         """Abre a página da obra numa aba do próprio navegador (com login, cookies e verificações do site), espera a capa
@@ -1369,10 +1657,8 @@ class SessaoManual:
             with self._lock:
                 self.pagina_info = {"titulo": "", "url": ""}   # sem navegador não há aba: nada de dados da sessão anterior
                 self._abas_proprias.clear()
-            if capturador is not None:                   # fechar um navegador já morto pode travar: com tempo limite, em outra thread
-                fechador = threading.Thread(target=capturador.fechar, daemon=True)
-                fechador.start()
-                fechador.join(8)
+            if capturador is not None:                   # o Playwright síncrono só aceita chamadas da thread que o criou: fechar aqui, nunca em outra thread
+                capturador.fechar()                      # (em outra thread o erro era engolido e o Chrome ficava aberto)
 
     def _laco(self, capturador: Capturador, contexto, respostas: Dict[str, Any], rede: Dict[str, Any]) -> None:
         from playwright.sync_api import Error as ErroPlaywright
@@ -1404,6 +1690,8 @@ class SessaoManual:
                 continue
             if comando == "capa":
                 self._capa(contexto, args)
+            elif comando == "lista":
+                self._lista(contexto, args)
             elif comando == "proximo":
                 self._proximo(contexto)
             elif comando == "indice":

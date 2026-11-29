@@ -83,7 +83,9 @@ def modelo_url(url: str) -> Optional[Modelo]:
         com_palavra = next((a for a in reversed(achados) if _PALAVRA_CAP.search(p.path[:a.start()][-14:])), None)
         m = com_palavra or achados[-1]
         antes, depois = p.path[: m.start()], p.path[m.end():]
-        padrao = re.compile(re.escape(antes) + r"(\d{1,4})(?:[-._](\d{1,2}))?" + re.escape(depois), re.I)
+        seg = re.search(r"/(\d{3,})(?=[-_][^/]*$)", antes) if com_palavra else None     # "/11835700-chapter-20": o número da POSTAGEM muda a cada grupo/envio
+        base = re.escape(antes[:seg.start() + 1]) + r"\d+" + re.escape(antes[seg.end(1):]) if seg else re.escape(antes)
+        padrao = re.compile(base + r"(\d{1,4})(?:[-._](\d{1,2}))?" + re.escape(depois), re.I)
         return Modelo(host, padrao, com_palavra=com_palavra is not None)
     q = next(((k, v) for k, v in parse_qsl(p.query) if re.fullmatch(r"\d{1,4}(?:[.,]\d{1,2})?", v) and re.search(r"cap|ch|ep|chapter", k, re.I)), None)
     if q:

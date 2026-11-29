@@ -519,10 +519,14 @@ figure.mini .abaixo { display: block; width: 100%; border: 0; border-top: 1px so
 @keyframes au-gira { to { transform: rotate(360deg); } }
 
 .au-status { display: grid; gap: 10px; }
+.au-linha-estado { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; min-height: 32px; }
+.au-cancelar { border-color: color-mix(in srgb, var(--erro) 55%, var(--borda)); color: var(--erro); background: transparent; }
+.au-cancelar:hover:not(:disabled) { background: color-mix(in srgb, var(--erro) 14%, transparent); }
+.au-cancelar:disabled { opacity: .55; cursor: wait; }
 .au-estado { display: flex; align-items: center; gap: 9px; font-size: .9rem; color: var(--suave); }
 .au-estado::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; opacity: .55; flex: none; }
 .au-estado.rodando { color: var(--acento); font-weight: 600; } .au-estado.rodando::before { opacity: 1; animation: pulso 1.2s ease-in-out infinite; }
-.au-progresso { height: 6px; border-radius: 99px; background: var(--realce); overflow: hidden; }
+.au-progresso { height: 8px; border-radius: 99px; background: var(--realce); overflow: hidden; }
 .au-progresso i { display: block; height: 100%; width: 0; border-radius: inherit; transition: width .45s cubic-bezier(.2, .8, .2, 1);
   background: linear-gradient(90deg, var(--acento), color-mix(in srgb, var(--acento) 50%, #fff)); }
 
@@ -619,28 +623,10 @@ figure.mini .abaixo { display: block; width: 100%; border: 0; border-top: 1px so
 
 @media (max-width: 720px) { .au-painel { padding: 16px; } .au-grade { grid-template-columns: 1fr; } .au-verificar { width: 100%; } }
 @media (prefers-reduced-motion: reduce) { .au-verificar.rodando .au-ic, .au-item.verificando::after, .au-estado.rodando::before, .au-selo.ativo::before { animation: none; } .au-item:hover, .au-verificar:hover:not(:disabled) { transform: none; } }
-/* Piloto automático (prefixo pi-): reaproveita o visual de Atualizações (au-) */
-.pi-painel[data-estado="desativado"] { background: var(--painel); }
-.pi-painel[data-estado="executando"] { border-color: var(--acento); }
-.pi-titulo-selo, .au-titulo h2 .au-selo { vertical-align: middle; margin-left: 10px; }
+/* Ações em linha (usado em Traduções) */
 .pi-acoes { display: flex; flex-wrap: wrap; gap: 10px; }
-.pi-acoes [hidden], .pi-painel [hidden] { display: none; }
-.pi-cancelar { justify-self: start; }
-.pi-indet i { width: 35%; animation: pi-vai 1.3s ease-in-out infinite; }
-@keyframes pi-vai { from { margin-left: -35%; } to { margin-left: 100%; } }
-.pi-etapas { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 22px; }
-.pi-etapa { position: relative; display: grid; align-content: start; gap: 8px; padding: 16px 18px; border: 1px solid var(--borda); border-radius: 16px; background: var(--painel);
-  opacity: .6; transition: opacity .16s, border-color .16s, box-shadow .16s; }
-.pi-etapa.ligada { opacity: 1; border-color: color-mix(in srgb, var(--acento) 55%, var(--borda)); box-shadow: inset 4px 0 0 var(--acento); }
-.pi-etapa:hover { opacity: 1; }
-.pi-etapa strong { font-size: 1.02rem; }
-.pi-etapa p { font-size: .88rem; }
-.pi-etapa:not(:last-child)::after { content: ""; position: absolute; right: -15px; top: 50%; width: 9px; height: 9px; margin-top: -5px; border: solid var(--suave); border-width: 2px 2px 0 0; transform: rotate(45deg); }
-.pi-campo { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: .88rem; color: var(--suave); }
-.pi-campo input[type=number] { width: 64px; min-height: 32px; padding: 2px 8px; }
-.pi-campo select { width: auto; min-height: 32px; padding: 2px 8px; font-size: .88rem; }
-@media (max-width: 720px) { .pi-etapas { grid-template-columns: 1fr; gap: 12px; } .pi-etapa::after { display: none; } .pi-acoes .btn { flex: 1 1 100%; } }
-@media (prefers-reduced-motion: reduce) { .pi-indet i { animation: none; margin-left: 0; } }
+.pi-acoes [hidden] { display: none; }
+.au-titulo h2 .au-selo { vertical-align: middle; margin-left: 10px; }
 
 /* Traduções (prefixo tr-): reaproveita au- e pi- */
 .tr-motor-corpo { display: grid; gap: 12px; padding-top: 14px; }
