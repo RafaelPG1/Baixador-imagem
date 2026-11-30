@@ -7,6 +7,7 @@ import { TranslationError } from '../errors.js';
 import { getEngines, translate as translateWith, getDefaultEngine } from '../translator.js';
 import { RETRY_LEVELS } from '../services/local.js';
 import { degenerate, squeezeRuns } from '../repeticao.js';
+import { PADRAO, direitaParaEsquerda, normalizar, temLetras } from '../idioma.js';
 
 const BATCH = 8; // falas por lote
 const CONTEXT = 3; // falas anteriores mostradas como contexto
@@ -17,17 +18,18 @@ const CACHE_VERSION = 2; // mude ao trocar o formato do prompt: invalida o cache
 // cortada são problemas DESTE texto; Ollama fora do ar, modelo ausente, limite ou timeout aborta a execução (o cache permite retomar).
 const RECOVERABLE = new Set(['BAD_BATCH', 'EMPTY_RESPONSE', 'REPETITION', 'TRUNCATED']);
 
-const hasLetters = (s) => /[A-Za-z]/.test(s);
 
 // Falas a traduzir, na ordem de leitura (páginas em ordem; dentro da página, de cima para baixo e da esquerda para a direita).
 // Texto de correcoes.json vence o da 4a; correção vazia descarta a fala. Região "vazia" não entra.
+// Idioma original: ocr.idioma (ausente = inglês). Mangá japonês lê-se da direita para a esquerda: na mesma faixa vertical a fala mais à direita vem primeiro.
 export function collectUnits(ocr, fixes = {}) {
   const out = [];
+  const rtl = direitaParaEsquerda(normalizar(ocr.idioma));
   for (const page of ocr.pages) {
     const units = page.units
       .map((u) => ({ ...u, source: (fixes[u.id] ?? u.text ?? '').trim() }))
       .filter((u) => u.source && (u.status !== 'vazio' || u.id in fixes));
-    units.sort((a, b) => Math.round(a.bbox[1] / ROW) - Math.round(b.bbox[1] / ROW) || a.bbox[0] - b.bbox[0]);
+    units.sort((a, b) => Math.round(a.bbox[1] / ROW) - Math.round(b.bbox[1] / ROW) || (rtl ? b.bbox[0] - a.bbox[0] : a.bbox[0] - b.bbox[0]));
     out.push(...units);
   }
   return out;
@@ -35,8 +37,8 @@ export function collectUnits(ocr, fixes = {}) {
 
 // Lotes de até BATCH falas (e MAX_CHARS caracteres), cada um com as CONTEXT falas anteriores.
 // Só falas com letras vão ao motor; "139", "?!" e "..." são copiadas como estão.
-export function makeBatches(units, { size = BATCH, context = CONTEXT, maxChars = MAX_CHARS } = {}) {
-  const todo = units.filter((u) => hasLetters(u.source));
+export function makeBatches(units, { size = BATCH, context = CONTEXT, maxChars = MAX_CHARS, lang = PADRAO } = {}) {
+  const todo = units.filter((u) => temLetras(u.source, lang));
   const batches = [];
   for (let i = 0; i < todo.length; ) {
     let n = 0;
@@ -73,7 +75,8 @@ export function parseBatch(output, n) {
 }
 
 const hash = (s) => createHash('sha256').update(s).digest('hex').slice(0, 24);
-export const batchKey = (batch, provider, glossary) => hash(JSON.stringify([CACHE_VERSION, provider, buildBatchText(batch), batch.context.length, glossary]));
+// O idioma só entra na chave quando não é inglês: o cache das traduções em inglês já feitas continua valendo.
+export const batchKey = (batch, provider, glossary, lang = PADRAO) => hash(JSON.stringify([CACHE_VERSION, provider, buildBatchText(batch), batch.context.length, glossary, ...(lang === PADRAO ? [] : [lang])]));
 
 const snip = (s, n = 70) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
 const friendly = (e) => (e.code === 'REPETITION' ? 'o modelo entrou em repetição e não saiu dela nas tentativas' : e.code === 'TRUNCATED' ? 'a resposta do Ollama veio cortada nas tentativas' : e.message);
@@ -149,8 +152,11 @@ export async function translateBatch(batch, engine, translateFn, log) {
 }
 
 // Termos do glossário (glossario.json: { "TERMO": "tradução" }) que a fala tem e a tradução não usou → marcar para revisão.
-export function glossaryMisses(source, translation, glossary) {
-  return Object.entries(glossary).filter(([term, pt]) => new RegExp(`\\b${term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(source) && !translation.toLowerCase().includes(pt.toLowerCase())).map(([t]) => t);
+export function glossaryMisses(source, translation, glossary, lang = PADRAO) {
+  const esc = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  // inglês: palavra inteira (como sempre). Japonês/coreano não têm espaço entre palavras: o termo vale se aparece no texto.
+  const tem = (term) => (lang === PADRAO || /^[\x00-\x7F]+$/.test(term) ? new RegExp(`\\b${esc(term)}\\b`, 'i').test(source) : source.includes(term));
+  return Object.entries(glossary).filter(([term, pt]) => tem(term) && !translation.toLowerCase().includes(pt.toLowerCase())).map(([t]) => t);
 }
 
 // Edições feitas à mão (edicoes.json: { "id da fala": "texto" }) valem sobre qualquer tradução, inclusive ao refazer o capítulo.
@@ -179,19 +185,21 @@ export async function translateChapter(ocrFile, outDir, { engine, translateFn = 
   const edits = await readJson(path.join(base, 'edicoes.json'), {});
   engine ??= getDefaultEngine();
   const provider = getEngines()[engine]?.name ?? engine;
+  const lang = normalizar(ocr.idioma);
   const units = collectUnits(ocr, fixes);
-  const batches = makeBatches(units, { size, context });
+  const batches = makeBatches(units, { size, context, lang });
+  const traduzir = lang === PADRAO ? translateFn : (t, e, o = {}) => translateFn(t, e, { ...o, source: lang }); // o motor sabe de que idioma traduz
   await mkdir(path.join(outDir, 'cache'), { recursive: true });
 
   const done = new Map(); // id → { translation | error, mode, batch }
   const stats = { units: units.length, batches: batches.length, cached: 0, translated: 0, individual: 0, errors: 0 };
   const t0 = Date.now();
   for (const [i, batch] of batches.entries()) {
-    const file = path.join(outDir, 'cache', `${batchKey(batch, provider, glossary)}.json`);
+    const file = path.join(outDir, 'cache', `${batchKey(batch, provider, glossary, lang)}.json`);
     let entry = await readJson(file, null).catch(() => null); // cache de lote ilegível (queda de energia no meio da gravação): traduz o lote de novo
     if (entry) stats.cached++;
     else {
-      entry = await translateBatch(batch, engine, translateFn, log);
+      entry = await translateBatch(batch, engine, traduzir, log);
       if (entry.results.every((r) => !r.error)) await writeFileDurable(file, JSON.stringify(entry, null, 2)); // lote com erro não é guardado: roda de novo
       stats.translated++;
       log(`lote ${i + 1}/${batches.length}: ${batch.units.length} falas (${entry.mode}) — ${((Date.now() - t0) / 1000).toFixed(0)} s`);
@@ -206,10 +214,10 @@ export async function translateChapter(ocrFile, outDir, { engine, translateFn = 
     const base = { id: u.id, page: u.page, file: u.file, balloonId: u.balloonId, textIds: u.textIds, bbox: u.bbox, source: u.source };
     if (!r) return { ...base, translation: u.source, status: 'copiado', mode: null, batch: null }; // só números/pontuação
     if (r.error) { stats.errors++; return { ...base, translation: null, status: 'erro', error: r.error, mode: r.mode, batch: r.batch }; }
-    const misses = glossaryMisses(u.source, r.translation, glossary);
+    const misses = glossaryMisses(u.source, r.translation, glossary, lang);
     return { ...base, translation: r.translation, status: misses.length || r.mode === 'individual' ? 'revisar' : 'ok', glossary: misses, mode: r.mode, batch: r.batch };
   }), edits);
-  const doc = { generatedAt: new Date().toISOString(), engine, provider, source: path.relative(outDir, ocrFile).split(path.sep).join('/'), stats, units: out };
+  const doc = { generatedAt: new Date().toISOString(), engine, provider, ...(lang !== PADRAO ? { idioma: lang } : {}), source: path.relative(outDir, ocrFile).split(path.sep).join('/'), stats, units: out };
   await writeFile(path.join(outDir, 'traducao.json'), JSON.stringify(doc, null, 2));
   log(`${out.length} falas em ${batches.length} lotes (${stats.cached} do cache, ${stats.translated} traduzidos, ${stats.individual} caíram para tradução individual, ${stats.errors} com erro) → ${path.join(outDir, 'traducao.json')}`);
   return doc;

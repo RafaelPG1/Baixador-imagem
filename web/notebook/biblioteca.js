@@ -362,6 +362,7 @@ function desenharObra(o) {
     pn.append(el('hr'));
   }
   if (o.capitulos.length) pn.append(itemMenu('traduzir', 'Tradução com IA na web…', '', () => WebIA.abrir(o)));
+  if (o.capitulos.length) pn.append(itemMenu('nome', 'Idioma original…', '', () => IdiomaObra.abrir(o)));
   if (o.capitulos.length) pn.append(itemMenu('baixar', 'Exportar para o app…', '', () => { escolhido = null; modoSel = {tipo: 'exportar', sel: new Set()}; desenhar(); }));
   if (feitas) pn.append(itemMenu('lixo', `Excluir ${feitas === 1 ? 'a tradução' : feitas + ' traduções'}`, 'perigo', async () => {
     if (!confirm(`Excluir ${feitas === 1 ? 'a tradução' : 'as ' + feitas + ' traduções'} de “${o.nome}”?\n\nAs imagens originais ficam. Isto não pode ser desfeito.`)) return;

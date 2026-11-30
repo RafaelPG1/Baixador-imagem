@@ -9,9 +9,9 @@ import { createHash, randomBytes } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { applyEdits, collectUnits, glossaryMisses } from './translate.js';
+import { PADRAO, normalizar, temLetras } from '../idioma.js';
 
 export const NOME_WEB = 'IA na web (manual)';
-const hasLetters = (s) => /[A-Za-z]/.test(s);
 export const umaLinha = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
 export const hashFonte = (s) => createHash('sha1').update(s).digest('hex').slice(0, 12);
 
@@ -36,7 +36,8 @@ async function unidadesDoCapitulo(ocrFile) {
   const ocr = await readJson(ocrFile, null);
   if (!ocr) throw new Error(`Não achei ${ocrFile}.`);
   const fixes = await readJson(path.join(path.dirname(ocrFile), 'correcoes.json'), {});
-  return collectUnits(ocr, fixes).filter((u) => hasLetters(u.source));
+  const lang = normalizar(ocr.idioma);
+  return { lang, unidades: collectUnits(ocr, fixes).filter((u) => temLetras(u.source, lang)) };
 }
 
 const webDir = (work) => path.join(work, 'web');
@@ -44,15 +45,17 @@ const webDir = (work) => path.join(work, 'web');
 // Grava web/textos.json. O código do capítulo (8 hex) vai em cada ID e fica o mesmo enquanto as falas forem as mesmas: texto exportado
 // antes continua valendo. Se as falas mudarem, o código muda e o que foi exportado antes deixa de ser aceito (nada vai para o lugar errado).
 export async function prepararTextos({ ocrFile, work, assinatura = null }) {
-  const unidades = (await unidadesDoCapitulo(ocrFile)).map((u) => {
+  const { lang, unidades: lidas } = await unidadesDoCapitulo(ocrFile);
+  const unidades = lidas.map((u) => {
     const fonte = umaLinha(u.source);
     return { id: u.id, arquivo: u.file, fonte, hash: hashFonte(fonte) };
   });
   const file = path.join(webDir(work), 'textos.json');
   const atual = await readJson(file, null);
-  const igual = atual?.codigo && JSON.stringify(atual.unidades) === JSON.stringify(unidades);
+  const igual = atual?.codigo && (atual.idioma ?? PADRAO) === lang && JSON.stringify(atual.unidades) === JSON.stringify(unidades);
   const codigo = igual ? atual.codigo : randomBytes(4).toString('hex');
-  await writeAtomic(file, { versao: 1, codigo, assinatura, geradoEm: igual ? atual.geradoEm : new Date().toISOString(), unidades });
+  // o idioma só aparece no arquivo quando não é inglês; trocar de idioma muda as falas, então o código muda e o que foi exportado antes deixa de valer
+  await writeAtomic(file, { versao: 1, codigo, assinatura, ...(lang !== PADRAO ? { idioma: lang } : {}), geradoEm: igual ? atual.geradoEm : new Date().toISOString(), unidades });
   return { codigo, textos: unidades.length, ...(await situacao(work, { codigo, unidades })) };
 }
 
@@ -78,11 +81,12 @@ export async function translateWeb(ocrFile, outDir, { log = console.log } = {}) 
   const textos = await readJson(path.join(webDir(work), 'textos.json'), null);
   const imp = await readJson(path.join(webDir(work), 'importadas.json'), null);
   const valida = imp && textos && imp.codigo === textos.codigo ? imp.traducoes ?? {} : {};
+  const lang = normalizar(ocr.idioma);
   const units = collectUnits(ocr, fixes);
   const stats = { units: units.length, batches: 0, cached: 0, translated: 0, individual: 0, errors: 0 };
   const out = applyEdits(units.map((u) => {
     const b = { id: u.id, page: u.page, file: u.file, balloonId: u.balloonId, textIds: u.textIds, bbox: u.bbox, source: u.source };
-    if (!hasLetters(u.source)) return { ...b, translation: u.source, status: 'copiado', mode: null, batch: null }; // só números/pontuação
+    if (!temLetras(u.source, lang)) return { ...b, translation: u.source, status: 'copiado', mode: null, batch: null }; // só números/pontuação
     const r = valida[u.id];
     const t = umaLinha(r?.t);
     if (!t || r.h !== hashFonte(umaLinha(u.source))) {
@@ -90,10 +94,10 @@ export async function translateWeb(ocrFile, outDir, { log = console.log } = {}) 
       return { ...b, translation: null, status: 'erro', error: t ? 'O texto original mudou depois da exportação; exporte de novo.' : 'Sem tradução importada.', mode: 'web', batch: null };
     }
     stats.translated++;
-    const misses = glossaryMisses(u.source, t, glossary);
+    const misses = glossaryMisses(u.source, t, glossary, lang);
     return { ...b, translation: t, status: misses.length ? 'revisar' : 'ok', glossary: misses, mode: 'web', batch: null };
   }), edits);
-  const doc = { generatedAt: new Date().toISOString(), engine: 'web', provider: NOME_WEB, source: path.relative(outDir, ocrFile).split(path.sep).join('/'), stats, units: out };
+  const doc = { generatedAt: new Date().toISOString(), engine: 'web', provider: NOME_WEB, ...(lang !== PADRAO ? { idioma: lang } : {}), source: path.relative(outDir, ocrFile).split(path.sep).join('/'), stats, units: out };
   await mkdir(outDir, { recursive: true });
   await writeFile(path.join(outDir, 'traducao.json'), JSON.stringify(doc, null, 2));
   log(`${out.length} falas: ${stats.translated} da IA na web, ${stats.errors} sem tradução → ${path.join(outDir, 'traducao.json')}`);

@@ -168,7 +168,7 @@
       linhasR.push(['nota', cab2]);
       if (!caps.length) linhasR.push(['erro', 'Nada foi importado: nenhum identificador conhecido foi encontrado. Confira se colou o texto devolvido pela IA, com as linhas [código:fala] intactas.']);
       caps.forEach((c) => {
-        if (c.original_reenviado) { linhasR.push(['erro', `${c.rotulo}: REJEITADO — o texto colado é o original em inglês, sem tradução (${c.iguais_ao_original.length} falas iguais ao original). Nada deste capítulo foi importado.`]); return; }
+        if (c.original_reenviado) { linhasR.push(['erro', `${c.rotulo}: REJEITADO — o texto colado é o original, sem tradução (${c.iguais_ao_original.length} falas iguais ao original). Nada deste capítulo foi importado.`]); return; }
         const ok = c.completo && !c.desconhecidos.length && !c.duplicados.length && !c.quebrados.length && !c.vazios.length;
         linhasR.push([ok ? 'ok' : (c.completo ? 'aviso' : 'erro'), `${c.rotulo}: ${c.ja_importados + c.novas}/${c.esperados} textos recebidos${gravou ? '' : ` (${c.novas} novos)`}` + (c.completo ? ' · todas as falas recebidas (o capítulo só fica “traduzido” quando terminar de carregar)' : ` · faltam ${c.qtd_faltam}`)]);
         const det = (rot, v) => { if (v.length) linhasR.push(['nota', `   ${rot}: ${v.join(', ')}`]); };

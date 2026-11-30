@@ -20,7 +20,9 @@
     "tesseract.js": "7.0.0"
   },
   "optionalDependencies": {
-    "@gutenye/ocr-node": "1.4.9"
+    "@gutenye/ocr-node": "1.4.9",
+    "@tesseract.js-data/jpn": "1.0.0",
+    "@tesseract.js-data/kor": "1.0.0"
   },
   "overrides": {
     "sharp": "$sharp"

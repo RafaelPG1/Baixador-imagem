@@ -30,6 +30,18 @@ node src/processar-capitulo.js --verificar --motor deepl      # só confere se o
 - Opcional por capítulo: `<obra>\glossario.json` (`{"TERMO": "tradução"}`) e `<capítulo>\correcoes.json` (`{"p001-b3": "texto"}`).
 - `TRADUTOR_EVENTOS=1` faz o Node escrever linhas `@@{json}` de progresso (é como o Baixador mostra as barras).
 
+## Japonês e coreano (suporte secundário)
+
+O padrão é o inglês e nada muda para ele. Para uma obra em japonês ou coreano: no Baixador, Biblioteca → obra → Mais ações → **Idioma original…**
+(fica em `<obra>\idioma.json`; sem o arquivo é inglês). Sem o Baixador: `--origem ja` ou `--origem ko`.
+
+- OCR: Tesseract com `jpn` e `kor` (pacotes `@tesseract.js-data/jpn` e `kor`, instalados pelo `npm install`; o PaddleOCR não é usado). Texto vertical em japonês precisa do
+  modelo `jpn_vert`, que não tem pacote npm: coloque `jpn_vert.traineddata` (do repositório tessdata_best) em `tradutor\dados-ocr\`. Sem ele o vertical sai pior.
+- Toda fala lida com confiança baixa, e todo texto vertical, vai para **revisar**; "ok" só com confiança alta e a escrita certa (`src/ocr/cjk.js`). Esses limiares não foram calibrados com páginas reais.
+- Tradução: TranslateGemma/MyMemory/Gemini/DeepL recebem o idioma original; o inglês do pedido continua idêntico. Glossário: termos japoneses/coreanos valem por trecho.
+- Mangá japonês: ordem de leitura da direita para a esquerda dentro da mesma faixa. Uma obra tem um idioma só; falas de idiomas diferentes não se misturam.
+- Medição do OCR: `test\medicao-ocr-cjk\`.
+
 ## Etapas (cada uma grava na sua pasta dentro de `traducao.nova\`)
 
 | Etapa | Código | O que faz |

@@ -1,4 +1,5 @@
 import { TranslationError } from '../errors.js';
+import { IDIOMAS, normalizar } from '../idioma.js';
 
 // Chaves do plano gratuito terminam em ":fx" e usam outro endereço.
 const host = (key) => (key.endsWith(':fx') ? 'api-free.deepl.com' : 'api.deepl.com');
@@ -6,7 +7,7 @@ const host = (key) => (key.endsWith(':fx') ? 'api-free.deepl.com' : 'api.deepl.c
 export function createDeepL({ apiKey, fetchFn = fetch }) {
   return {
     name: 'DeepL',
-    async translate(text) {
+    async translate(text, opts = {}) {
       let res;
       try {
         res = await fetchFn(`https://${host(apiKey)}/v2/translate`, {
@@ -14,7 +15,7 @@ export function createDeepL({ apiKey, fetchFn = fetch }) {
           headers: { 'content-type': 'application/json', authorization: `DeepL-Auth-Key ${apiKey}` },
           body: JSON.stringify({
             text: [text], // o texto inteiro numa só chamada, para o motor ver o contexto
-            source_lang: 'EN',
+            source_lang: IDIOMAS[normalizar(opts.source)].deepl,
             target_lang: 'PT-BR',
             model_type: 'prefer_quality_optimized', // modelo mais novo quando existir para o par; senão o padrão
             preserve_formatting: true,

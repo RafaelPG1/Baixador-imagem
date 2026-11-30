@@ -1,14 +1,18 @@
 import { TranslationError } from '../errors.js';
 import { loopedTail } from '../repeticao.js';
+import { IDIOMAS, PADRAO, normalizar } from '../idioma.js';
 
 // Formato de prompt do TranslateGemma. Fica numa constante para ajustar sem mexer no resto.
-const prompt = (text) =>
-  'You are a professional English (en) to Brazilian Portuguese (pt-BR) translator. ' +
-  'Your goal is to accurately convey the meaning and nuances of the original English text ' +
-  'while adhering to Portuguese grammar, vocabulary, and cultural sensitivities.\n' +
-  'Produce only the Portuguese translation, without any additional explanations or commentary. ' +
-  'Please translate the following English text into Portuguese:\n\n\n' +
-  text;
+// `source`: idioma original ('en' é o padrão; o texto do prompt em inglês não muda). TranslateGemma entende ja e ko.
+const prompt = (text, source = PADRAO) => {
+  const lang = IDIOMAS[normalizar(source)].ingles;
+  return `You are a professional ${lang} (${normalizar(source)}) to Brazilian Portuguese (pt-BR) translator. ` +
+    `Your goal is to accurately convey the meaning and nuances of the original ${lang} text ` +
+    'while adhering to Portuguese grammar, vocabulary, and cultural sensitivities.\n' +
+    'Produce only the Portuguese translation, without any additional explanations or commentary. ' +
+    `Please translate the following ${lang} text into Portuguese:\n\n\n` +
+    text;
+};
 
 const fail = (code, message, status = 502) => new TranslationError(code, message, status);
 
@@ -24,7 +28,8 @@ export const RETRY_LEVELS = SAMPLING.length;
 
 // Teto de tokens de saída proporcional ao texto: uma tradução nunca precisa de muito mais que o original (e texto em
 // MAIÚSCULAS, o normal em mangá, gasta mais tokens por letra). Sem teto, um laço ocupa o notebook até o limite de contexto.
-export const numPredictFor = (text) => Math.min(2048, Math.max(160, Math.ceil(String(text).length * 0.8) + 96));
+// Japonês/coreano: cada caractere vira várias palavras em português, então o teto sobe (2.5 por caractere) para não cortar a tradução.
+export const numPredictFor = (text, source = 'en') => Math.min(2048, Math.max(160, Math.ceil(String(text).length * (source === 'en' ? 0.8 : 2.5)) + 96));
 
 export function createLocal({ model = 'translategemma:4b', url = 'http://127.0.0.1:11434', fetchFn = fetch } = {}) {
   return {
@@ -43,10 +48,10 @@ export function createLocal({ model = 'translategemma:4b', url = 'http://127.0.0
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({
             model,
-            messages: [{ role: 'user', content: prompt(text) }],
+            messages: [{ role: 'user', content: prompt(text, opts.source) }],
             stream: true, // com stream o servidor responde na hora e não estoura o timeout de cabeçalho em textos longos
             keep_alive: '10m',
-            options: { ...sampling, num_ctx: 4096, num_predict: numPredictFor(text) },
+            options: { ...sampling, num_ctx: 4096, num_predict: numPredictFor(text, opts.source) },
           }),
           signal: AbortSignal.any([AbortSignal.timeout(10 * 60_000), stop.signal]),
         });

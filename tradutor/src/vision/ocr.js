@@ -7,6 +7,8 @@ import sharp from 'sharp';
 import { createMangaReader } from '../ocr/manga.js';
 import { isWord } from '../ocr/lexicon.js';
 import { createPaddle } from '../ocr/paddle.js';
+import { createCjkReader } from '../ocr/cjk.js';
+import { adivinhar, fracaoNaEscrita } from '../idioma.js';
 import { components, loadCv } from './detect.js';
 import { erode, fillPolygon } from './clean.js';
 import { progresso } from '../progresso.js';
@@ -269,7 +271,13 @@ export async function readDots(cv, png) {
   return list.length >= 2 && round && Math.max(...sizes) <= 1.8 * Math.min(...sizes) ? '.'.repeat(list.length) : '';
 }
 
-export async function ocrChapter(resultsFile, outDir, { reader = createMangaReader(), paddle, log = console.log } = {}) {
+// Japonês e coreano: sem léxico para conferir palavras, vale a confiança do OCR e a escrita certa (veja ocr/cjk.js).
+const crerCjk = (r) => r.status === 'ok' || (r.status === 'revisar' && (r.confidence ?? 0) >= 60);
+const qualCjk = (r) => (r.status === 'ok' ? 1000 : 0) + 0.5 * (r.confidence ?? 0) - 20 * (r.doubtful?.length ?? 0);
+
+// `lang`: idioma original ('en' é o padrão e roda exatamente como sempre; 'ja' e 'ko' usam o leitor de ocr/cjk.js, sem o PaddleOCR).
+export async function ocrChapter(resultsFile, outDir, { lang = 'en', reader = lang === 'en' ? createMangaReader() : createCjkReader(lang), paddle, log = console.log } = {}) {
+  const crer = lang === 'en' ? believable : crerCjk, qual = lang === 'en' ? quality : qualCjk;
   const results = JSON.parse(await readFile(resultsFile, 'utf8'));
   const base = path.dirname(resultsFile);
   const pages = results.pages.filter((p) => !p.error);
@@ -288,8 +296,11 @@ export async function ocrChapter(resultsFile, outDir, { reader = createMangaRead
   };
   await completePairs(pages, load);
   let units = buildUnits(pages);
-  paddle ??= await createPaddle();
-  if (!paddle) log('Segundo OCR (PaddleOCR) não instalado: leitura só com Tesseract.');
+  if (lang !== 'en') paddle = null;
+  else {
+    paddle ??= await createPaddle();
+    if (!paddle) log('Segundo OCR (PaddleOCR) não instalado: leitura só com Tesseract.');
+  }
   const cv = await loadCv();
   const t0 = Date.now();
   let peak = 0;
@@ -306,18 +317,19 @@ export async function ocrChapter(resultsFile, outDir, { reader = createMangaRead
     for (const u of units) {
       const t1 = Date.now();
       const crop = await cropUnit(u, pages, load);
-      let r = await reader.read(await prepare(crop));
+      const vertical = u.orientation === 'vertical';
+      let r = await reader.read(await prepare(crop), undefined, { vertical });
       r.engine = 'Tesseract';
       let triedPaddle = false;
       if (u.kind === 'free_text' && r.status !== 'ok') { // texto solto duvidoso: variantes que isolam a cor da letra + Paddle; fica a leitura com mais palavras reais
         for (const mode of ['dark', 'light']) {
-          const alt = await reader.read(await prepare(await isolate(crop, mode)));
+          const alt = await reader.read(await prepare(await isolate(crop, mode)), undefined, { vertical });
           alt.engine = 'Tesseract';
-          if (believable(alt) && quality(alt) > quality(r)) r = alt;
+          if (crer(alt) && qual(alt) > qual(r)) r = alt;
         }
         const alt = await paddle?.read(crop);
         triedPaddle = true;
-        if (alt?.text) { const p = { text: alt.text, status: 'revisar', confidence: alt.confidence, doubtful: [], engine: paddle.name }; if (believable(p) && quality(p) > quality(r)) r = p; }
+        if (alt?.text) { const p = { text: alt.text, status: 'revisar', confidence: alt.confidence, doubtful: [], engine: paddle.name }; if (crer(p) && qual(p) > qual(r)) r = p; }
       }
       if (r.status === 'vazio') {
         const dots = await readDots(cv, crop);
@@ -325,8 +337,9 @@ export async function ocrChapter(resultsFile, outDir, { reader = createMangaRead
         if (dots) Object.assign(r, { text: dots, status: 'revisar', confidence: 0, doubtful: [dots], engine: 'pontos' });
         else if (alt?.text) Object.assign(r, { text: alt.text, status: 'revisar', confidence: alt.confidence, doubtful: [], engine: paddle.name });
       }
-      if (u.kind === 'free_text' && r.status !== 'ok' && (r.text.match(/[A-Za-z]/g) ?? []).length <= 3 && realWords(r.text) < 0.6) r = { text: '', status: 'vazio', confidence: 0, doubtful: [], engine: r.engine }; // 'roo', 'ANE': ruído, não texto
-      if (u.detOnly && r.status !== 'ok' && !(believable(r) && (r.confidence ?? 0) >= 55)) r = { text: '', status: 'vazio', confidence: 0, doubtful: [], engine: r.engine }; // região do detector sem texto legível: arte, não fala
+      const poucas = lang === 'en' ? (r.text.match(/[A-Za-z]/g) ?? []).length <= 3 && realWords(r.text) < 0.6 : (r.text.match(/\p{L}/gu) ?? []).length <= 1;
+      if (u.kind === 'free_text' && r.status !== 'ok' && poucas) r = { text: '', status: 'vazio', confidence: 0, doubtful: [], engine: r.engine }; // 'roo', 'ANE': ruído, não texto
+      if (u.detOnly && r.status !== 'ok' && !(crer(r) && (r.confidence ?? 0) >= 55)) r = { text: '', status: 'vazio', confidence: 0, doubtful: [], engine: r.engine }; // região do detector sem texto legível: arte, não fala
       peak = Math.max(peak, process.memoryUsage().rss);
       const entry = {
         id: u.id, page: u.page, file: u.file, kind: u.kind, balloonId: u.balloonId, textIds: u.textIds, bbox: u.bbox, source: u.detOnly ? 'etapa8' : 'etapa3',
@@ -343,7 +356,19 @@ export async function ocrChapter(resultsFile, outDir, { reader = createMangaRead
   }
   const byPage = results.pages.map((p) => ({ number: p.number, file: p.file, units: out.filter((o) => o.page === p.number && o.file === p.file) }));
   const stats = { units: out.length, ms: Date.now() - t0, peakRssMB: Math.round(peak / 1048576), byStatus: out.reduce((m, o) => ({ ...m, [o.status]: (m[o.status] ?? 0) + 1 }), {}) };
-  const doc = { generatedAt: new Date().toISOString(), source: path.relative(outDir, resultsFile).split(path.sep).join('/'), stats, pages: byPage };
+  const doc = { generatedAt: new Date().toISOString(), source: path.relative(outDir, resultsFile).split(path.sep).join('/'), ...(lang !== 'en' ? { idioma: lang } : {}), stats, pages: byPage };
+  if (lang !== 'en') {
+    // confere se o que foi lido está mesmo na escrita do idioma escolhido; se não, avisa em vez de fingir que leu certo
+    const lidas = out.filter((o) => o.status !== 'vazio' && o.text);
+    const palpite = adivinhar(lidas.map((o) => o.text).join(' '));
+    const fora = lidas.filter((o) => fracaoNaEscrita(o.text, lang) < 0.5).length;
+    if (lidas.length && fora > lidas.length / 2) doc.aviso = `O texto lido parece ser ${palpite ?? 'de outro idioma'}, não ${lang}. Confira o idioma original da obra.`;
+    doc.stats.semTexto = out.length - lidas.length;
+    if (doc.aviso) log(`AVISO: ${doc.aviso}`);
+  } else if (out.length >= 6 && out.filter((o) => o.status === 'vazio').length >= 0.8 * out.length) {
+    doc.aviso = 'Quase nenhuma fala foi lida como inglês. Se a obra for em japonês ou coreano, defina o idioma original dela (Mais ações da obra).';
+    log(`AVISO: ${doc.aviso}`);
+  }
   await writeFile(path.join(outDir, 'ocr.json'), JSON.stringify(doc, null, 2));
   log(`${out.length} regiões lidas em ${(stats.ms / 1000).toFixed(1)} s; pico de memória ${stats.peakRssMB} MB; ${JSON.stringify(stats.byStatus)}`);
   return doc;

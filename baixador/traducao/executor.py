@@ -24,7 +24,7 @@ from baixador import configuracao
 from baixador.biblioteca import historico
 from baixador.nucleo import ambiente, duravel, energia
 from baixador.nucleo.erros import ErroBaixador
-from baixador.traducao import config
+from baixador.traducao import config, idioma
 
 TRADUTOR = configuracao.RAIZ / "tradutor"
 ENTRADA = TRADUTOR / "src" / "processar-capitulo.js"
@@ -715,6 +715,9 @@ class TarefaTraducao:
         fracoes: Dict[str, float] = {k: 0.0 for k in PESOS}
         # caminho absoluto: o Node roda dentro de tradutor/, então um caminho relativo apontaria para o lugar errado
         comando = _comando("--capitulo", str(Path(pasta).resolve()), "--motor", env["TRANSLATION_ENGINE"], "--refazer")
+        origem = idioma.do_capitulo(pasta)
+        if origem != idioma.PADRAO:                           # inglês: a linha de comando é a de sempre
+            comando += ["--origem", origem]
         proc = subprocess.Popen(
             comando, cwd=TRADUTOR, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             text=True, encoding="utf-8", errors="replace", bufsize=1, **_opcoes_processo(),

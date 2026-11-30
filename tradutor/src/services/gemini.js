@@ -1,6 +1,8 @@
 import { TranslationError } from '../errors.js';
 
-const SYSTEM = `Você é um tradutor profissional de inglês para português brasileiro (PT-BR).
+import { IDIOMAS, normalizar } from '../idioma.js';
+
+const SYSTEM = (source = 'en') => `Você é um tradutor profissional de ${IDIOMAS[normalizar(source)].nome} para português brasileiro (PT-BR).
 Antes de traduzir, entenda o assunto, o tom e o público do texto inteiro.
 - Escreva em PT-BR natural, como um brasileiro escreveria. Troque expressões, gírias e phrasal verbs pelo equivalente em português, em vez de traduzir palavra por palavra.
 - Mantenha sentido, tom e registro do original. Não resuma, não explique, não acrescente nada.
@@ -13,14 +15,14 @@ Antes de traduzir, entenda o assunto, o tom e o público do texto inteiro.
 export function createGemini({ apiKey, model = 'gemini-2.5-flash', fetchFn = fetch }) {
   return {
     name: 'Gemini',
-    async translate(text) {
+    async translate(text, opts = {}) {
       let res;
       try {
         res = await fetchFn(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
           method: 'POST',
           headers: { 'content-type': 'application/json', 'x-goog-api-key': apiKey },
           body: JSON.stringify({
-            systemInstruction: { parts: [{ text: SYSTEM }] },
+            systemInstruction: { parts: [{ text: SYSTEM(opts.source) }] },
             contents: [{ role: 'user', parts: [{ text }] }],
             generationConfig: { temperature: 0.2 },
           }),

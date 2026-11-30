@@ -1,6 +1,6 @@
 // Ponto de entrada do Baixador: traduz UM capítulo que já está na biblioteca (obras/<Obra>/<Capítulo>/).
 //
-//   node src/processar-capitulo.js --capitulo <pasta do capítulo> --motor <local|deepl|gemini|mymemory> [--refazer]
+//   node src/processar-capitulo.js --capitulo <pasta do capítulo> --motor <local|deepl|gemini|mymemory> [--origem <en|ja|ko>] [--refazer]
 //   node src/processar-capitulo.js --verificar --motor <motor>      (só confere se o motor está pronto; imprime um JSON)
 //
 // Lê as imagens de <capítulo>/img/ (ou do próprio capítulo, no formato antigo) e NÃO as altera nem copia.
@@ -17,6 +17,7 @@ import { createEngines, defaultEngineId } from './services/index.js';
 import { progresso } from './progresso.js';
 import { resetEngines } from './translator.js';
 import { NOME_WEB, prepararTextos, situacao } from './vision/web.js';
+import { PADRAO, normalizar, valido } from './idioma.js';
 
 export const FORMATO = 2;
 const isDir = (p) => stat(p).then((s) => s.isDirectory(), () => false);
@@ -113,7 +114,8 @@ async function publicar(cap, work) {
   return JSON.parse(dados);
 }
 
-export async function traduzirCapitulo({ capitulo, motor, refazer = false, env = process.env, log = console.log } = {}) {
+export async function traduzirCapitulo({ capitulo, motor, origem = PADRAO, refazer = false, env = process.env, log = console.log } = {}) {
+  const idioma = normalizar(origem);
   const cap = path.resolve(capitulo);
   if (!(await isDir(cap))) throw new Error(`Capítulo não encontrado: ${cap}`);
   const imagesDir = (await isDir(path.join(cap, 'img'))) ? path.join(cap, 'img') : cap;
@@ -142,7 +144,7 @@ export async function traduzirCapitulo({ capitulo, motor, refazer = false, env =
   if (verificado.motor === 'web') {
     // 1ª parte: detecta e lê as falas; se faltar a tradução que a pessoa traz da IA na web, para aqui SEM publicar nada
     // (a tradução anterior, se houver, continua valendo). Quando todas as falas têm tradução importada, segue até o fim.
-    await processChapter(chapter, { engine: 'web', log, ate: 'etapa4a' });
+    await processChapter(chapter, { engine: 'web', log, ate: 'etapa4a', idioma });
     const prep = await prepararTextos({ ocrFile: path.join(work, 'etapa4a', 'ocr.json'), work });
     if (!prep.completo) {
       progresso({ evento: 'aguardando', textos: prep.textos, importadas: prep.importadas, codigo: prep.codigo });
@@ -150,7 +152,7 @@ export async function traduzirCapitulo({ capitulo, motor, refazer = false, env =
       return { aguardando: true, textos: prep.textos, importadas: prep.importadas };
     }
   }
-  await processChapter(chapter, { engine: verificado.motor, log });
+  await processChapter(chapter, { engine: verificado.motor, log, idioma });
   const dados = await publicar(cap, work);
   const falas = dados.pages.reduce((n, p) => n + p.units.length, 0);
   progresso({ evento: 'pronto', falas, contagens: dados.counts, avisos: dados.warnings?.length ?? 0 });
@@ -173,7 +175,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   }
   try {
     if (!valor('--capitulo')) throw new Error('Uso: node src/processar-capitulo.js --capitulo <pasta> --motor <local|deepl|gemini|mymemory> [--refazer]');
-    await traduzirCapitulo({ capitulo: valor('--capitulo'), motor: valor('--motor'), refazer: args.includes('--refazer') });
+    if (valor('--origem') && !valido(valor('--origem'))) throw new Error(`Idioma original desconhecido: ${valor('--origem')}. Use en, ja ou ko.`);
+    await traduzirCapitulo({ capitulo: valor('--capitulo'), motor: valor('--motor'), origem: valor('--origem'), refazer: args.includes('--refazer') });
   } catch (err) {
     progresso({ evento: 'erro', mensagem: err.message, abortar: Boolean(err.abortar || err.code) }); // erro de motor (TranslationError tem code) aborta a fila
     console.error(`Erro: ${err.message}\nO que já foi feito fica salvo; rode de novo para continuar.`);

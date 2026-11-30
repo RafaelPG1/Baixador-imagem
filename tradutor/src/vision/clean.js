@@ -8,6 +8,7 @@ import sharp from 'sharp';
 import { cleanFree, cleanForce, inpaint } from './clean-free.js';
 import { apagar, tracos } from './apagar.js';
 import { isWord } from '../ocr/lexicon.js';
+import { fracaoNaEscrita, normalizar } from '../idioma.js';
 
 const median = (a) => { const s = Float64Array.from(a).sort(); return s.length ? s[s.length >> 1] : 0; };
 const lumaOf = (c) => (299 * c[0] + 587 * c[1] + 114 * c[2]) / 1000;
@@ -54,7 +55,9 @@ export const dilate = (m, w, h, r) => morph(m, w, h, r, true);
 export const erode = (m, w, h, r) => morph(m, w, h, r, false);
 
 // Texto solto só é escrito por cima se foi lido como inglês de verdade: 2+ palavras e 80% delas no léxico.
-export function legivel(text = '') {
+// Japonês/coreano (`lang` ≠ 'en'): não há léxico; vale texto quase todo na escrita certa, com 2+ letras e confiança do OCR de 70 ou mais.
+export function legivel(text = '', lang = 'en', confidence = 0) {
+  if (lang !== 'en') return (String(text).match(/\p{L}/gu) ?? []).length >= 2 && fracaoNaEscrita(text, lang) >= 0.8 && confidence >= 70;
   const w = text.match(/[A-Za-z']{2,}/g) ?? [];
   return w.length >= 2 && w.filter((x) => isWord(x.toLowerCase())).length >= 0.8 * w.length;
 }
@@ -276,6 +279,7 @@ function cleanJoint({ A, B, bA, bB, patches }) {
 export async function cleanChapter({ results3, ocrFile, translationFile, outDir, log = console.log }) {
   const results = await readJson(results3);
   const ocr = await readJson(ocrFile);
+  const lang = normalizar(ocr.idioma);
   const translation = await readJson(translationFile);
   const base = path.dirname(results3);
   const ocrById = new Map(ocr.pages.flatMap((p) => p.units).map((u) => [u.id, u]));
@@ -320,7 +324,7 @@ export async function cleanChapter({ results3, ocrFile, translationFile, outDir,
         stats.cleaned++; stats.forced++;
         out.units.push({ id: t.id, mode: 'texto', flag, join: null, reason, box: c.box, bg: c.bg, ink: c.ink, stroke: c.stroke, fontMax: c.fontMax, lines: c.lines, upper: upperRatio(t.source) >= 0.8 });
       };
-      if (o?.kind === 'free_text' && o.balloonId == null && legivel(o.text) && ['ok', 'revisar'].includes(o.status)) {
+      if (o?.kind === 'free_text' && o.balloonId == null && legivel(o.text, lang, o.confidence) && ['ok', 'revisar'].includes(o.status)) {
         // texto solto lido com confiança: escreve no lugar dele (fundo liso) ou sobre a arte (só texto de sobreposição)
         const A = await load(page);
         const patch = A && (patches.get(page.file) ?? patches.set(page.file, new Uint8Array(A.W * A.H * 4)).get(page.file));

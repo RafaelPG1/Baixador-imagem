@@ -10,6 +10,7 @@ import { cleanChapter } from '../vision/clean.js';
 import { detectText } from '../vision/textstage.js';
 import { PIPELINE_VERSION, STAGES, chapterState, manifestFile } from './chapters.js';
 import { writeFileDurable } from '../duravel.js';
+import { PADRAO, normalizar } from '../idioma.js';
 
 const REAL = { detect, refine: detectText, ocr: ocrChapter, translate: translateChapter, translateWeb, view: writeView, clean: cleanChapter };
 
@@ -18,14 +19,17 @@ const REAL = { detect, refine: detectText, ocr: ocrChapter, translate: translate
 // A 4b tem cache próprio por lote, então refazer não traduz de novo o que não mudou.
 // `deps` existe para teste: troca as etapas por falsas.
 // `ate: 'etapa4a'` para depois do OCR (motor "web": as falas são exportadas e a tradução volta de fora).
-export async function processChapter(chapter, { engine, refazer = false, log = console.log, deps = REAL, ate = null } = {}) {
+// `idioma`: idioma original ('en' é o padrão). Só entra no manifest quando não é inglês; se mudar, o OCR em diante é refeito.
+export async function processChapter(chapter, { engine, refazer = false, log = console.log, deps = REAL, ate = null, idioma = PADRAO } = {}) {
+  idioma = normalizar(idioma);
   const st = await chapterState(chapter);
   if (!st.pages.length) throw new Error(`Capítulo "${chapter.id}": nenhuma imagem com número no início do nome em ${chapter.imagesDir}.`);
   const out = chapter.outDir;
   const at = (stage) => path.join(out, stage.dir);
   const file = (stage) => path.join(at(stage), stage.file);
   const [s3, s8, s4a, s4b, s4c, s6, leitor] = STAGES;
-  const manifest = { version: PIPELINE_VERSION, signature: st.signature, stages: st.manifest?.stages ?? {}, stageVersions: st.manifest?.stageVersions ?? {} };
+  const manifest = { version: PIPELINE_VERSION, signature: st.signature, ...(idioma !== PADRAO ? { idioma } : {}), stages: st.manifest?.stages ?? {}, stageVersions: st.manifest?.stageVersions ?? {} };
+  const idiomaMudou = normalizar(st.manifest?.idioma) !== idioma;
   const save = async () => {
     await mkdir(out, { recursive: true });
     await writeFileDurable(manifestFile(chapter), JSON.stringify({ ...manifest, updatedAt: new Date().toISOString() }, null, 2));
@@ -47,7 +51,8 @@ export async function processChapter(chapter, { engine, refazer = false, log = c
 
   await step(s3, () => deps.detect(chapter.imagesDir, at(s3)));
   await step(s8, () => (deps.refine ?? detectText)(file(s3), at(s8), { log }));
-  await step(s4a, () => deps.ocr(file(s8), at(s4a), { log }));
+  if (idiomaMudou) stale = true; // outro idioma: a leitura (4a) e tudo que depende dela não valem mais
+  await step(s4a, () => deps.ocr(file(s8), at(s4a), idioma === PADRAO ? { log } : { log, lang: idioma }));
   if (ate === s4a.id) return { id: chapter.id, pages: st.pages.length, parcial: true };
   await step(s4b, () => (engine === 'web' ? deps.translateWeb ?? translateWeb : deps.translate)(file(s4a), at(s4b), { engine, log }));
   let view;

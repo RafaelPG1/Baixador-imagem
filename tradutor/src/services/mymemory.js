@@ -34,9 +34,9 @@ const decode = (s) =>
   s.replace(/&#(\d+);|&(quot|amp|lt|gt|apos);/g, (_, n, name) => (n ? String.fromCodePoint(Number(n)) : ENTITIES[name]));
 
 export function createMyMemory({ email, fetchFn = fetch } = {}) {
-  async function translateChunk(chunk) {
+  async function translateChunk(chunk, source = 'en') {
     const url = new URL('https://api.mymemory.translated.net/get');
-    url.search = new URLSearchParams({ q: chunk, langpair: 'en|pt-BR', ...(email && { de: email }) });
+    url.search = new URLSearchParams({ q: chunk, langpair: `${source}|pt-BR`, ...(email && { de: email }) });
     let res;
     try {
       res = await fetchFn(url, { signal: AbortSignal.timeout(15_000) });
@@ -56,12 +56,13 @@ export function createMyMemory({ email, fetchFn = fetch } = {}) {
 
   return {
     name: 'MyMemory',
-    async translate(text) {
+    async translate(text, opts = {}) {
+      const source = opts.source ?? 'en';
       const lines = text.split('\n').map((l) => (l.trim() ? chunkLine(l.trim()) : []));
       const flat = lines.flat();
       const done = [];
       for (let i = 0; i < flat.length; i += BATCH) {
-        done.push(...(await Promise.all(flat.slice(i, i + BATCH).map(translateChunk))));
+        done.push(...(await Promise.all(flat.slice(i, i + BATCH).map((c) => translateChunk(c, source)))));
       }
       let at = 0;
       return lines.map((l) => done.slice(at, (at += l.length)).join(' ')).join('\n');

@@ -28,7 +28,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from baixador.biblioteca import acervo as biblioteca
-from baixador.traducao import config, edicoes, executor, legado, web_ia
+from baixador.traducao import config, edicoes, executor, idioma, legado, web_ia
 from baixador.navegador import navegadores
 from baixador.biblioteca import armazenamento, capa as capa_obra, busca, estrutura, exportar, historico, lidos, lixeira, obra as dados_obra, organizacao, verificacao
 from baixador.servidor.base import (
@@ -54,6 +54,7 @@ ESTATICOS = {
     "/estatico/traducoes.js": ("notebook/traducoes.js", JS),
     "/estatico/webia.js": ("notebook/webia.js", JS),
     "/estatico/busca.js": ("notebook/busca.js", JS),
+    "/estatico/idioma.js": ("notebook/idioma.js", JS),
     "/estatico/armazenamento.js": ("notebook/armazenamento.js", JS),
     "/estatico/biblioteca.js": ("notebook/biblioteca.js", JS),
     "/estatico/celular.js": ("notebook/celular.js", JS),
@@ -887,6 +888,20 @@ class Manipulador(BaseHTTPRequestHandler):
                 return self._json(200, {"termos": edicoes.ler_glossario(raiz, obra)})
             except ErroBaixador as erro:
                 return self._negar(404, str(erro))
+        if rota == "idioma":
+            try:
+                return self._json(200, {"idioma": idioma.ler(raiz, obra), "idiomas": idioma.IDIOMAS})
+            except ErroBaixador as erro:
+                return self._negar(404, str(erro))
+        if rota == "idioma/salvar":
+            chave = organizacao._chave(obra)
+            ocupados = tarefa.rels_ativos() | {a["rel"] for a in web_ia.aguardando_da_biblioteca(raiz)}
+            if any(organizacao._chave(r.split("/", 1)[0]) == chave for r in ocupados):   # falas de idiomas diferentes não se misturam: espere terminar ou apague a preparação
+                return self._negar(409, "Esta obra tem capítulos em preparação ou esperando a tradução. Conclua ou apague a preparação deles antes de trocar o idioma.")
+            try:
+                return self._json(200, {"ok": True, "idioma": idioma.gravar(raiz, obra, str(dados.get("idioma", "")))})
+            except ErroBaixador as erro:
+                return self._negar(400, str(erro))
         if rota == "glossario/salvar":
             try:
                 termos = edicoes.gravar_glossario(raiz, obra, dados.get("termos"))

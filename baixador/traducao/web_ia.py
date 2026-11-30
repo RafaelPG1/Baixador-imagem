@@ -27,13 +27,22 @@ from baixador.biblioteca import organizacao as org
 from baixador.biblioteca.capitulo import _subpastas
 from baixador.nucleo import duravel
 from baixador.nucleo.erros import ErroBaixador
-from baixador.traducao import edicoes
+from baixador.traducao import edicoes, idioma as idiomas
 
 LIMITE_PADRAO = 12000                    # caracteres de texto por arquivo quando a exportação é dividida
 LIMITE_MINIMO, LIMITE_MAXIMO = 2000, 100000
 MAX_IMPORTACAO = 8 * 1024 * 1024
 _CODIGO = re.compile(r"^[0-9a-f]{8}$")
 _LINHA = re.compile(r"^\[\s*([0-9A-Fa-f]{8})\s*:\s*([A-Za-z0-9_.-]{1,40})\s*\]\s*(.*)$")
+def texto_introducao(codigo: str = idiomas.PADRAO) -> str:
+    """Instruções enviadas à IA. Em inglês é o texto de sempre; japonês e coreano trocam o idioma e avisam que o texto veio de OCR."""
+    if codigo == idiomas.PADRAO or codigo not in idiomas.IDIOMAS:
+        return INTRODUCAO
+    nome = idiomas.IDIOMAS[codigo]
+    extra = f"7. O texto vem de leitura automática (OCR) do {nome} e pode ter caracteres errados: traduza o que for possível entender, sem apagar nem alterar o identificador.\n"
+    return INTRODUCAO.replace("do inglês", f"do {nome}").replace("texto em inglês", f"texto em {nome}").replace("\n\nTextos a traduzir", "\n" + extra + "\nTextos a traduzir")
+
+
 _ENFEITE = re.compile(r"^[\s>*\-•`_\d.)]*$")          # o que uma IA costuma pôr antes do [id]: marcador de lista, negrito, número
 _DIVISOR = re.compile(r"^(?:`{3}.*|[-=_*#\s]{3,})$")  # cerca de código ou linha divisória: não conta como conteúdo
 
@@ -102,7 +111,8 @@ def _ler_textos(arquivo: Path) -> Optional[Dict[str, Any]]:
     unidades = [u for u in d["unidades"] if isinstance(u, dict) and all(isinstance(u.get(k), str) for k in ("id", "fonte", "hash")) and _LINHA.match(f"[{d['codigo']}:{u['id']}]")]
     if len(unidades) != len(d["unidades"]):
         return None
-    return {"codigo": d["codigo"], "unidades": unidades}
+    lingua = d.get("idioma")
+    return {"codigo": d["codigo"], "unidades": unidades, **({"idioma": lingua} if lingua in idiomas.IDIOMAS and lingua != idiomas.PADRAO else {})}
 
 
 def ler_importadas(pasta: Path, textos: Dict[str, Any]) -> Dict[str, Dict[str, str]]:
@@ -227,6 +237,10 @@ def exportar(raiz: Path, obra: str, rels: Iterable[str], introducao: bool = True
             if partes[-1] and usado + len(item[0]) + 1 > limite:
                 partes.append([]); usado = 0
             partes[-1].append(item); usado += len(item[0]) + 1
+    linguas = {c["textos"].get("idioma", idiomas.PADRAO) for c in caps}
+    if len(linguas) > 1:                                    # falas de idiomas diferentes nunca vão no mesmo pedido
+        raise ValueError("Os capítulos escolhidos foram preparados em idiomas diferentes (" + ", ".join(sorted(idiomas.IDIOMAS.get(x, x) for x in linguas)) + "). Exporte cada idioma separadamente.")
+    lingua = linguas.pop()
     base, saida = _nome_seguro(obra), []
     try:
         gloss = edicoes.bloco_glossario(edicoes.ler_glossario(raiz, caps[0]["rel"].split("/")[0]))
@@ -236,7 +250,7 @@ def exportar(raiz: Path, obra: str, rels: Iterable[str], introducao: bool = True
         corpo = "\n".join(l for l, _ in parte) + "\n"
         cabeca = ""
         if introducao:
-            cabeca = INTRODUCAO.replace("\n\nTextos a traduzir", "\n\n" + gloss + "Textos a traduzir") + ("\n" if len(partes) == 1 else f"\n(Esta é a parte {i} de {len(partes)}; traduza só as linhas desta parte.)\n") + "\n"
+            cabeca = texto_introducao(lingua).replace("\n\nTextos a traduzir", "\n\n" + gloss + "Textos a traduzir") + ("\n" if len(partes) == 1 else f"\n(Esta é a parte {i} de {len(partes)}; traduza só as linhas desta parte.)\n") + "\n"
         nome = f"{base}.txt" if len(partes) == 1 else f"{base}-parte-{i:02d}-de-{len(partes):02d}.txt"
         saida.append({"nome": nome, "conteudo": cabeca + corpo, "textos": len(parte), "capitulos": len({r for _, r in parte}), "caracteres": len(cabeca + corpo)})
     return saida
@@ -276,8 +290,9 @@ def _solto(t: str) -> str:
     return "".join(ch for ch in t.casefold() if ch.isalnum())
 
 
-_INTRO_N = _normal(INTRODUCAO)
-_INTRO_LINHAS = {_normal(l) for l in INTRODUCAO.splitlines() if l.strip()}
+_INTROS = [texto_introducao(k) for k in idiomas.IDIOMAS]          # a introdução de qualquer idioma, colada de volta, é reconhecida
+_INTRO_N = " ".join(_normal(t) for t in _INTROS)
+_INTRO_LINHAS = {_normal(l) for t in _INTROS for l in t.splitlines() if l.strip()}
 _PARTE = re.compile(r"^\(?\s*esta é a parte \d+ de \d+")
 
 
@@ -448,7 +463,12 @@ def exportar_revisao(raiz: Path, obra: str) -> Dict[str, Any]:
     except ErroBaixador:
         gloss = ""
     linhas = [f"[{c['codigo']}:{u['id']}] {' '.join(str(u['source']).split())} ::: {' '.join(str(u.get('translation') or '').split())}" for c in caps for u in c["falas"]]
-    texto = INTRODUCAO_REVISAO.format(glossario=gloss) + "\n" + "\n".join(linhas) + "\n"
+    try:
+        lingua = idiomas.ler(raiz, obra)
+    except ErroBaixador:
+        lingua = idiomas.PADRAO
+    intro = INTRODUCAO_REVISAO if lingua == idiomas.PADRAO else INTRODUCAO_REVISAO.replace("inglês →", f"{idiomas.IDIOMAS[lingua]} →")
+    texto = intro.format(glossario=gloss) + "\n" + "\n".join(linhas) + "\n"
     return {"nome": f"{_nome_seguro(obra)}-revisao.txt", "conteudo": texto, "textos": len(linhas), "capitulos": len(caps)}
 
 
