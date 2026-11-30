@@ -85,8 +85,8 @@
       } catch (_) {}
       try {
         const r = await chamar('/api/web/capitulos', {obra: obra.nome});
-        estado.clear(); linhas = r.capitulos; carregou = true; [...marcados].forEach((m) => { if (!r.capitulos.some((c) => c.rel === m)) marcados.delete(m); });
-        r.capitulos.forEach((c) => { estado.set(c.rel, c); if (c.completo) marcados.delete(c.rel); else if (c.textos && !jaVistos.has(c.rel)) { jaVistos.add(c.rel); marcados.add(c.rel); } });   // importado por completo nunca volta a ser selecionado
+        const primeira = !carregou; estado.clear(); linhas = r.capitulos; carregou = true; [...marcados].forEach((m) => { if (!r.capitulos.some((c) => c.rel === m)) marcados.delete(m); });
+        r.capitulos.forEach((c) => { estado.set(c.rel, c); if (c.completo) marcados.delete(c.rel); else if (c.textos && !jaVistos.has(c.rel)) { jaVistos.add(c.rel); if (primeira) marcados.add(c.rel); } });   // marca sozinho só o que já estava preparado ao abrir; o que fica pronto depois, você marca (não entra no pedido sem querer). Importado por completo nunca volta a ser selecionado
         limite.value = limite.value || r.limite_padrao; desenharLista(); gerarAgora();
       } catch (e) { /* janela fechada ou servidor ocupado: tenta na próxima */ }
     }

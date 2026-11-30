@@ -36,8 +36,8 @@ with sync_playwright() as p:
     pg.evaluate("document.querySelector('dialog').close()")
     # --- limite por rodada
     pg.locator('#bib-tr-btn').click() if pg.locator('#bib-tr-btn').count() else None
-    pg.fill('#bib-limite','2'); pg.dispatch_event('#bib-limite','change')
-    ok("botão global mostra o limite", pg.locator('#trad-pendentes').inner_text()=="Traduzir próximos 2", pg.locator('#trad-pendentes').inner_text())
+    pg.fill('#bib-limite','2')
+    ok("botão global mostra o limite", pg.locator('#trad-pendentes').inner_text().startswith("Traduzir 2 cap"), pg.locator('#trad-pendentes').inner_text())
     ok("limite lembrado", pg.evaluate("localStorage.getItem('bib-limite')")=="2")
     pg.evaluate("document.getElementById('trad-pendentes').click()"); pg.wait_for_timeout(1500)
     ok("request levou limite 2", corpos and json.loads(corpos[-1]).get("limite")==2, str(corpos))
