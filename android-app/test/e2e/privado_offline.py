@@ -1,0 +1,62 @@
+from base import *
+mock.patch("baixador.nucleo.ambiente.ler_env", return_value={"SENHA_PRIVADO": "abc123"}).start()
+for n in (1, 2): cap("Obra Pub", n, 'ok')
+cap("Obra Outra", 1, 'ok')
+with sync_playwright() as p:
+    b, ctx = novo_contexto(p); pg = ctx.new_page(); erros = []; nativos = []
+    pg.on("pageerror", lambda e: erros.append(str(e))); pg.on("dialog", lambda dl: (nativos.append(dl.message), dl.dismiss()))
+    mod = lambda: pg.locator("dialog.dlg[open]")
+    def senha(v):
+        mod().locator("input").fill(v); pg.keyboard.press("Enter"); pg.wait_for_timeout(1200)
+    corpo = lambda: pg.locator("body").inner_text()
+    def baixar(obra, n):
+        pg.evaluate(f"location.hash = '#/online/{obra.replace(' ', '%20')}'"); aguardar(pg, f"Baixar traduzidos ({n})")
+        pg.get_by_text(f"Baixar traduzidos ({n})").click(); pg.get_by_role("button", name=re.compile("Baixar para ler offline")).click(); aguardar(pg, "Concluído", 40000)
+        pg.get_by_role("button", name="Fechar", exact=True).first.click()
+    pg.goto("https://app.test/index.html#/online"); aguardar(pg, "Obra Pub")
+    baixar("Obra Pub", 2); baixar("Obra Outra", 1)
+    # 1ª vez COM internet: a senha é aceita pelo notebook e o celular guarda o hash
+    pg.evaluate("location.hash = '#/ajustes'"); aguardar(pg, "Área privada")
+    ok("antes: avisa que precisa abrir uma vez com internet", "uma vez com internet" in corpo())
+    pg.get_by_role("button", name="Abrir área privada").click(); pg.wait_for_timeout(300); senha("abc123")
+    ok("abriu online e guardou o hash para uso offline", pg.evaluate("!!localStorage.getItem('privado-hash')") and "Abre também sem internet" not in "" and mod().count() == 0)
+    pg.get_by_role("button", name="Fechar área privada").click(); pg.wait_for_timeout(500)
+    ok("hash NÃO guarda a senha em texto", "abc123" not in pg.evaluate("JSON.stringify(localStorage)"))
+    # ---- SEM INTERNET daqui em diante
+    estado["sem_rede"] = True
+    pg.evaluate("location.hash = '#/obra/Obra%20Pub'"); aguardar(pg, "Tornar privada")
+    pg.get_by_role("button", name="Tornar privada").click(); pg.wait_for_timeout(300)
+    ok("offline: pede senha para esconder? (já guardada: só confirma)", mod().count() == 1 and "Tornar “Obra Pub” privada" in mod().inner_text())
+    mod().get_by_role("button", name="Tornar privada").click(); pg.wait_for_timeout(1000)
+    pg.evaluate("location.hash = '#/baixadas'"); pg.wait_for_timeout(700)
+    ok("offline: obra privada some de Baixadas", "Obra Pub" not in corpo() and "Obra Outra" in corpo())
+    pg.evaluate("location.hash = '#/ajustes'"); aguardar(pg, "Área privada")
+    pg.get_by_role("button", name="Abrir área privada").click(); pg.wait_for_timeout(300); senha("errada")
+    ok("offline: senha errada é recusada", "incorreta" in mod().inner_text())
+    senha("abc123")
+    ok("offline: senha certa abre a área", mod().count() == 0 and pg.get_by_role("button", name="Fechar área privada").count() == 1)
+    pg.evaluate("location.hash = '#/baixadas'"); pg.wait_for_timeout(700)
+    ok("offline: com a área aberta a obra privada volta", "Obra Pub" in corpo())
+    pg.evaluate("location.hash = '#/obra/Obra%20Pub'"); aguardar(pg, "Tornar pública")
+    pg.get_by_role("button", name="Tornar pública").click(); pg.wait_for_timeout(800)
+    pg.evaluate("location.hash = '#/ajustes'"); aguardar(pg, "Fechar área privada"); pg.get_by_role("button", name="Fechar área privada").click(); pg.wait_for_timeout(500)
+    pg.evaluate("location.hash = '#/baixadas'"); pg.wait_for_timeout(700)
+    ok("offline: tornada pública, continua visível com a área fechada", "Obra Pub" in corpo())
+    # sem hash guardado e sem internet: explica
+    pg.evaluate("localStorage.removeItem('privado-hash')")
+    pg.evaluate("location.hash = '#/ajustes'"); aguardar(pg, "Área privada")
+    pg.get_by_role("button", name="Abrir área privada").click(); pg.wait_for_timeout(300); senha("abc123")
+    ok("offline sem hash: avisa o que fazer, sem abrir", "uma vez com internet" in mod().inner_text())
+    mod().get_by_role("button").first.click()
+    # volta a ter internet: marcação feita no celular vale também no online
+    estado["sem_rede"] = False; pg.evaluate("location.hash = '#/ajustes'"); aguardar(pg, "Área privada")
+    pg.get_by_role("button", name="Abrir área privada").click(); pg.wait_for_timeout(300); senha("abc123")
+    pg.evaluate("location.hash = '#/obra/Obra%20Pub'"); aguardar(pg, "Tornar privada")
+    pg.get_by_role("button", name="Tornar privada").click(); pg.wait_for_timeout(300); mod().get_by_role("button", name="Tornar privada").click(); pg.wait_for_timeout(800)
+    pg.get_by_role("button", name="Fechar área privada") if False else None
+    pg.evaluate("location.hash = '#/ajustes'"); aguardar(pg, "Fechar área privada"); pg.get_by_role("button", name="Fechar área privada").click(); pg.wait_for_timeout(600)
+    pg.evaluate("location.hash = '#/online'"); pg.wait_for_timeout(300); pg.reload(); aguardar(pg, "Obra Outra")
+    ok("online: obra privada só no celular também some da lista do notebook", "Obra Pub" not in corpo())
+    ok("nenhum alert nativo; sem erros de JS", not nativos and not erros, f"{nativos} {erros}")
+    b.close()
+fim()

@@ -41,6 +41,7 @@ def rota(route, request):
         if estado["falhar_sempre"] or rel in estado["falhar"]:
             estado["falhar"].discard(rel)
             return route.fulfill(status=500, body=b'{"erro":"falha simulada"}', headers={**CORS, "content-type": "application/json"})
+    if estado.get("sem_rede"): return route.abort("internetdisconnected")                      # notebook inalcançável (celular sem rede)
     h = {"Authorization": request.headers.get("authorization", "")}
     if request.headers.get("x-privado"): h["X-Privado"] = request.headers["x-privado"]
     corpo = request.post_data_buffer

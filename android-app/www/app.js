@@ -377,16 +377,80 @@
   }
 
   /* ---------------- tela: obras no notebook (online) ---------------- */
-  /* ---- área privada: a senha (SENHA_PRIVADO no .env do notebook) vira um token só deste aparelho, que expira no notebook.
-     O celular guarda quais obras são privadas (vistas com a área aberta) para escondê-las também nas "Baixadas" enquanto estiver fechada. */
+  /* ---- área privada: funciona também SEM internet. A senha é a do .env do notebook; na 1ª vez que é aceita pelo notebook, o celular guarda só um
+     hash dela (PBKDF2) para conferir offline. Quais obras são privadas é decidido aqui no celular (marcar/desmarcar funciona offline) e também
+     herda as que o notebook marcou. Com internet a área ainda ganha um token (cabeçalho X-Privado) que libera as obras privadas do notebook.
+     Limite: é ocultação, não criptografia; os dados continuam no armazenamento do app. */
+  var PRIV_MIN = 30, errosSenha = 0, bloqueioAte = 0;
   function tokenPriv() { var t = lembrar('privado-token') || ''; return t && Date.now() < Number(lembrar('privado-ate') || 0) ? t : ''; }
   function cabPriv() { var t = tokenPriv(); return t ? { 'X-Privado': t } : {}; }
-  function nomesPrivados() { try { return JSON.parse(lembrar('privado-nomes') || '[]'); } catch (_) { return []; } }
-  function limparPrivado() { guardar('privado-token', ''); guardar('privado-ate', '0'); cacheOnline = null; try { sessionStorage.removeItem('baixador-online'); } catch (_) {} }
+  function areaAberta() { return !!tokenPriv() || Date.now() < Number(lembrar('privado-local-ate') || 0); }
+  function lerLista(chave) { try { return JSON.parse(lembrar(chave) || '[]'); } catch (_) { return []; } }
+  function nomesPrivados() { return lerLista('privado-nomes'); }
+  function ePrivada(nome) { return nomesPrivados().indexOf(nome) >= 0; }
+  function oculta(nome) { return ePrivada(nome) && !areaAberta(); }
+  function limparPrivado() { guardar('privado-token', ''); guardar('privado-ate', '0'); guardar('privado-local-ate', '0'); cacheOnline = null; try { sessionStorage.removeItem('baixador-online'); } catch (_) {} }
+  function b64(buf) { var s = ''; new Uint8Array(buf).forEach(function (x) { s += String.fromCharCode(x); }); return btoa(s); }
+  async function hashSenha(senha, sal) {
+    var C = window.crypto && window.crypto.subtle; if (!C) return null;
+    var chave = await C.importKey('raw', new TextEncoder().encode(senha), 'PBKDF2', false, ['deriveBits']);
+    return b64(await C.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: sal, iterations: 150000 }, chave, 256));
+  }
+  async function guardarSenhaLocal(senha) {
+    var sal = crypto.getRandomValues(new Uint8Array(16)), h = await hashSenha(senha, sal);
+    if (h) guardar('privado-hash', JSON.stringify({ s: b64(sal), h: h }));
+  }
+  /* true/false; null = este celular ainda não guardou a senha (precisa abrir uma vez com internet) */
+  async function conferirSenhaLocal(senha) {
+    var g; try { g = JSON.parse(lembrar('privado-hash') || 'null'); } catch (_) { g = null; } if (!g) return null;
+    var sal = Uint8Array.from(atob(g.s), function (c) { return c.charCodeAt(0); }), h = await hashSenha(senha, sal); return h === g.h;
+  }
+  function abriuAgora() { guardar('privado-local-ate', String(Date.now() + PRIV_MIN * 60000)); cacheOnline = null; try { sessionStorage.removeItem('baixador-online'); } catch (_) {} }
+  /* Pede a senha numa janela que reabre com o motivo, até acertar ou cancelar. Tenta o notebook; sem rede, confere o hash guardado. */
+  async function abrirArea() {
+    var erro = '';
+    for (;;) {
+      if (Date.now() < bloqueioAte) { await Dialogo.avisar('Muitas tentativas. Aguarde um minuto.', { titulo: 'Área privada' }); return false; }
+      var senha = await Dialogo.perguntar(erro || 'Digite a senha da área privada (a do .env do notebook).', { titulo: 'Abrir área privada', rotulo: 'Senha', senha: true, ok: 'Abrir' });
+      if (senha == null) return false;
+      var certa = false;
+      try {
+        var r = await fetchAuth('/api/app/privado/abrir', { metodo: 'POST', corpo: JSON.stringify({ senha: senha }), tentativas: 1 }), j = await r.json();
+        if (j.token) { guardar('privado-token', j.token); guardar('privado-ate', String(Date.now() + j.restante * 1000)); await guardarSenhaLocal(senha); certa = true; } else erro = j.erro || 'Senha incorreta.';
+      } catch (_) {                                                // notebook inalcançável: confere offline
+        var l = await conferirSenhaLocal(senha);
+        if (l === null) { await Dialogo.avisar('Sem conexão com o notebook e este celular ainda não guardou a senha. Abra a área privada uma vez com internet.', { titulo: 'Sem internet' }); return false; }
+        if (l) certa = true; else erro = 'Senha incorreta.';
+      }
+      if (certa) { errosSenha = 0; abriuAgora(); return true; }
+      if (++errosSenha >= 5) { bloqueioAte = Date.now() + 60000; errosSenha = 0; }
+    }
+  }
+  /* Marca/desmarca a obra como privada neste celular. Esconder exige senha já guardada (ou a área aberta); mostrar exige a área aberta. */
+  async function alternarPrivada(nome) {
+    var priv = ePrivada(nome);
+    if ((priv || !lembrar('privado-hash')) && !areaAberta() && !(await abrirArea())) return false;
+    if (!priv && !(await Dialogo.confirmar('Ela some das listas deste celular (online e baixadas) até você abrir a área privada, com ou sem internet.', { titulo: 'Tornar “' + nome + '” privada?', ok: 'Tornar privada' }))) return false;
+    var lista = nomesPrivados().filter(function (n) { return n !== nome; }); if (!priv) lista.push(nome);
+    guardar('privado-nomes', JSON.stringify(lista)); cacheOnline = null; try { sessionStorage.removeItem('baixador-online'); } catch (_) {}
+    return true;
+  }
+  function btnPrivada(nome, depois) {
+    var b = el('button', 'btn', ePrivada(nome) ? 'Tornar pública' : 'Tornar privada'); b.type = 'button';
+    b.addEventListener('click', async function () {
+      try { var estava = ePrivada(nome); if (await alternarPrivada(nome)) { aviso(estava ? 'Obra pública.' : 'Obra privada.'); depois(!estava); } } catch (e) { Dialogo.avisar(mensagemErro(e), { titulo: 'Área privada' }); }
+    });
+    return b;
+  }
   var cacheOnline = null;
   async function carregarOnline() {
     var r = await fetchAuth('/api/biblioteca'); cacheOnline = await r.json();
-    if (tokenPriv()) guardar('privado-nomes', JSON.stringify(cacheOnline.obras.filter(function (o) { return o.privada; }).map(function (o) { return o.nome; })));
+    if (tokenPriv()) {                                      // herda as privadas do notebook, uma vez (desmarcar aqui não é desfeito)
+      var vistos = lerLista('privado-vistos'), nomes = nomesPrivados();
+      cacheOnline.obras.forEach(function (o) { if (o.privada && vistos.indexOf(o.nome) < 0) { vistos.push(o.nome); if (nomes.indexOf(o.nome) < 0) nomes.push(o.nome); } });
+      guardar('privado-vistos', JSON.stringify(vistos)); guardar('privado-nomes', JSON.stringify(nomes));
+    }
+    cacheOnline.obras = cacheOnline.obras.filter(function (o) { return !oculta(o.nome); });
     try { sessionStorage.setItem('baixador-online', JSON.stringify(cacheOnline)); } catch (_) {}
     return cacheOnline;
   }
@@ -662,7 +726,7 @@
     var ferr = el('div', 'ferramentas'), contador = el('span', 'nota');
     var bSel = el('button', 'btn', 'Selecionar'); bSel.type = 'button';
     var bVis = el('button', 'btn', 'Marcar visíveis'); bVis.type = 'button'; bVis.hidden = true;
-    var gSel = el('div', 'topo-acoes'); gSel.append(bVis, bSel); ferr.append(contador, gSel);
+    var gSel = el('div', 'topo-acoes'); gSel.append(bVis, bSel); ferr.append(contador, gSel, btnPrivada(nome, function (priv) { if (priv && !areaAberta()) location.hash = '#/online'; else rotear(); }));
     var ul = el('ul', 'lista'); ul.style.setProperty('--cor', corObra(nome));
 
     function naFila(rel) { return !!lote && lote.itens.some(function (i) { return i.rel === rel && i.modo !== 'zip' && i.st === 'pendente'; }); }
@@ -781,7 +845,7 @@
   async function telaBaixadas(eu) {
     var tela = $('tela'); marcarAba('baixadas');
     var obras = await todos('obras'), caps = await todos('caps'); if (!vivo(eu)) return;
-    var ocultas = tokenPriv() ? [] : nomesPrivados();
+    var ocultas = areaAberta() ? [] : nomesPrivados();
     obras = obras.filter(function (o) { return ocultas.indexOf(o.nome) < 0; }); caps = caps.filter(function (c) { return ocultas.indexOf(c.obra) < 0; });
     tela.replaceChildren();
     if (!obras.length) {
@@ -857,7 +921,7 @@
       barra.append(el('span', 'nota', n + ' selecionado' + (n === 1 ? '' : 's')), bt, bx, bc);
     }
     desenhar();
-    tela.append(voltarPara('#/baixadas', 'Baixadas'), cab, seg, barra, ul, el('div', 'linha')); tela.lastChild.style.marginTop = '16px'; tela.lastChild.append(excluir);
+    tela.append(voltarPara('#/baixadas', 'Baixadas'), cab, seg, barra, ul, el('div', 'linha')); tela.lastChild.style.marginTop = '16px'; tela.lastChild.append(btnPrivada(nome, function (priv) { if (priv && !areaAberta()) location.hash = '#/baixadas'; else rotear(); }), excluir);
   }
 
   /* ---------------- atualização do app (o notebook busca o APK novo no GitHub e entrega; o Android pede a confirmação) ---------------- */
@@ -957,18 +1021,14 @@
 
     var bPriv = el('section', 'bloco'); bPriv.append(el('h2', '', 'Área privada'));
     var stPriv = el('p', 'nota'), btPriv = el('button', 'btn', 'Abrir área privada'); btPriv.type = 'button';
-    function pintarPriv() { var a = !!tokenPriv(); btPriv.textContent = a ? 'Fechar área privada' : 'Abrir área privada'; stPriv.textContent = a ? 'Aberta. Fecha sozinha em até 30 minutos.' : 'Fechada: obras privadas do notebook (e as baixadas delas) ficam ocultas.'; }
+    function pintarPriv() {
+      var a = areaAberta(); btPriv.textContent = a ? 'Fechar área privada' : 'Abrir área privada';
+      stPriv.textContent = a ? 'Aberta. Fecha sozinha em até ' + PRIV_MIN + ' minutos.' : 'Fechada: as obras privadas ficam ocultas' + (lembrar('privado-hash') ? '. Abre também sem internet.' : '. Abra uma vez com internet para também abrir sem ela.');
+    }
     btPriv.addEventListener('click', async function () {
       try {
-        if (tokenPriv()) { try { await fetchAuth('/api/app/privado/fechar', { metodo: 'POST', corpo: '{}', tentativas: 1 }); } catch (_) {} limparPrivado(); pintarPriv(); return aviso('Área privada fechada.'); }
-        var erro = '';
-        for (;;) {                                              // senha errada: a janela reabre com o motivo, até acertar ou cancelar
-          var senha = await Dialogo.perguntar(erro || 'Digite a senha definida no .env do notebook.', { titulo: 'Abrir área privada', rotulo: 'Senha', senha: true, ok: 'Abrir' });
-          if (senha == null) return;
-          var r = await fetchAuth('/api/app/privado/abrir', { metodo: 'POST', corpo: JSON.stringify({ senha: senha }), tentativas: 1 }), j = await r.json();
-          if (r.ok && j.token) { guardar('privado-token', j.token); guardar('privado-ate', String(Date.now() + j.restante * 1000)); cacheOnline = null; try { sessionStorage.removeItem('baixador-online'); } catch (_) {} pintarPriv(); return aviso('Área privada aberta.'); }
-          erro = j.erro || 'Não foi possível abrir.';
-        }
+        if (areaAberta()) { if (tokenPriv()) { try { await fetchAuth('/api/app/privado/fechar', { metodo: 'POST', corpo: '{}', tentativas: 1 }); } catch (_) {} } limparPrivado(); pintarPriv(); return aviso('Área privada fechada.'); }
+        if (await abrirArea()) { pintarPriv(); aviso('Área privada aberta.'); }
       } catch (e) { Dialogo.avisar(mensagemErro(e), { titulo: 'Área privada' }); }
     });
     pintarPriv(); bPriv.append(stPriv, btPriv);
