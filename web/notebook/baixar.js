@@ -228,7 +228,7 @@ $('procurar').addEventListener('click', async () => {
 });
 $('proximo-cap').addEventListener('click', async () => {
   mensagem('');
-  if (itensManual.length && !confirm('Passar para o próximo capítulo zera a lista de imagens encontradas (o que não foi baixado se perde). Continuar?')) return;
+  if (itensManual.length && !await Dialogo.confirmar('Passar para o próximo capítulo zera a lista de imagens encontradas.\nO que não foi baixado se perde.', {titulo: 'Próximo capítulo', ok: 'Continuar'})) return;
   $('proximo-cap').disabled = true;
   try { await chamar('/api/manual/proximo'); } catch (e) { mensagem(e.message); }
   atualizarJa();
@@ -240,7 +240,7 @@ $('limpar-tudo').addEventListener('click', async () => {
   const naoSalvas = itensManual.filter((i) => !i.salva && !i.erro).length;
   const aviso1 = (naoSalvas ? `Há ${naoSalvas} imagem(ns) encontrada(s) que ainda não foi(ram) salva(s): serão descartadas. ` : '')
     + (ativo ? 'O navegador aberto será fechado. ' : '') + 'O que já está salvo na biblioteca não é apagado.';
-  if ((naoSalvas || ativo) && !confirm(`Limpar tudo?\n\n${aviso1}`)) return;
+  if ((naoSalvas || ativo) && !await Dialogo.confirmar(aviso1, {titulo: 'Limpar tudo?', ok: 'Limpar', perigo: true})) return;
   $('limpar-tudo').disabled = true;
   try {
     if (ativo) {

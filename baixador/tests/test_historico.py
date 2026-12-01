@@ -54,9 +54,8 @@ class Historico(unittest.TestCase):
         self.assertIn("O/C2", lidos.todos())
         historico.mesclar({"lidos": {"O/C1": {"v": False, "t": agora + 1000}}})
         self.assertNotIn("O/C1", lidos.todos())
-        self.assertTrue(historico.definir_estado("Obra", "lendo", agora))
-        r = historico.mesclar({"estados": {"Obra": {"e": "quero", "t": agora - 1}, "Outra": {"e": "concluida", "t": agora}, "X": {"e": "lixo", "t": agora}}})
-        self.assertEqual((r["estados"]["Obra"]["e"], r["estados"]["Outra"]["e"], "X" in r["estados"]), ("lendo", "concluida", False))
+        r = historico.mesclar({"estados": {"Obra": {"e": "lendo", "t": agora}}})                       # app antigo: o campo é ignorado
+        self.assertNotIn("estados", r)
 
     def test_relogio_no_futuro_nao_trava_o_item(self):
         historico.mesclar({"posicoes": {"O/C1": {"p": 1, "n": 5, "f": 0, "t": 99999999999999}}})
@@ -105,7 +104,7 @@ class SincroniaCelular(unittest.TestCase):
         self.assertEqual(self.post("/api/biblioteca", {})[0], 405)               # o resto continua somente leitura
         self.assertEqual(self.post("/api/app/sincronia", b"{nao json")[0], 400)
         self.assertEqual(self.post("/api/app/sincronia", b"x" * 300000)[0], 400)
-        st, corpo = self.post("/api/app/sincronia", {"posicoes": {"O/C1": {"p": 2, "n": 8, "f": 0.4, "t": agora}}, "estados": {"O": {"e": "lendo", "t": agora}}})
+        st, corpo = self.post("/api/app/sincronia", {"posicoes": {"O/C1": {"p": 2, "n": 8, "f": 0.4, "t": agora}}})
         r = json.loads(corpo)
-        self.assertEqual((st, r["posicoes"]["O/C1"]["p"], r["estados"]["O"]["e"], r["ultima"]["rel"]), (200, 2, "lendo", "O/C1"))
+        self.assertEqual((st, r["posicoes"]["O/C1"]["p"], "estados" in r, r["ultima"]["rel"]), (200, 2, False, "O/C1"))
         self.assertEqual(historico.ler()["posicoes"]["O/C1"]["p"], 2)             # ficou no notebook

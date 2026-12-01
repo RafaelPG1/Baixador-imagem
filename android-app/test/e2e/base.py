@@ -23,7 +23,7 @@ def cap(obra, n, estado, paginas=3):
 s = ServidorCelular(raiz, K, 0, "127.0.0.1"); threading.Thread(target=s.serve_forever, daemon=True).start()
 BASE = f"http://127.0.0.1:{s.porta}"
 reqs = []; log_reqs = []; estado = {"atraso": 0.0, "falhar": set(), "falhar_sempre": False}
-CORS = {"access-control-allow-origin": "*", "access-control-allow-headers": "authorization,content-type", "access-control-allow-methods": "GET,POST,OPTIONS"}
+CORS = {"access-control-allow-origin": "*", "access-control-allow-headers": "authorization,content-type,x-privado", "access-control-allow-methods": "GET,POST,OPTIONS"}
 def rota(route, request):
     u = request.url
     if u.startswith("https://app.test/"):
@@ -42,6 +42,7 @@ def rota(route, request):
             estado["falhar"].discard(rel)
             return route.fulfill(status=500, body=b'{"erro":"falha simulada"}', headers={**CORS, "content-type": "application/json"})
     h = {"Authorization": request.headers.get("authorization", "")}
+    if request.headers.get("x-privado"): h["X-Privado"] = request.headers["x-privado"]
     corpo = request.post_data_buffer
     if corpo is not None: h["Content-Type"] = "application/json"
     rq = urllib.request.Request(BASE + path, data=corpo, method=request.method, headers=h)

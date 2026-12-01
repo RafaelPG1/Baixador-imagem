@@ -173,7 +173,8 @@
   }
   var TRANSITORIOS = { TIMEOUT: 1, REDE: 1, RECUSADA: 1, BAD_GATEWAY: 1, FETCH: 1 };
   async function umaTentativa(c, caminho, o) {
-    var S = o.metodo === 'POST' ? null : nativoRede(), cab = { Authorization: 'Bearer ' + c.chave };   // o HTTP nativo só faz GET: o POST da sincronia vai por fetch
+    var S = o.metodo === 'POST' ? null : nativoRede(), cab = { Authorization: 'Bearer ' + c.chave };
+    var tp = tokenPriv(); if (tp) cab['X-Privado'] = tp;                            // área privada aberta neste aparelho   // o HTTP nativo só faz GET: o POST da sincronia vai por fetch
     if (o.metodo === 'POST') cab['Content-Type'] = 'application/json';
     if (S) {
       try {
@@ -238,7 +239,7 @@
     if (S && c && S.baixarParaCache) {                           // nativo: grava em arquivo e o WebView lê de lá (nada inteiro na memória do JS)
       if (aoProgredir) progressoNativo = aoProgredir; garantirOuvinte(S); var caminhoArq = null;
       try {
-        var dl = await S.baixarParaCache({ url: c.base + caminho, headers: { Authorization: 'Bearer ' + c.chave }, id: caminho });
+        var dl = await S.baixarParaCache({ url: c.base + caminho, headers: Object.assign({ Authorization: 'Bearer ' + c.chave }, cabPriv()), id: caminho });
         caminhoArq = dl.caminho;
         var rr = await fetch(window.Capacitor.convertFileSrc('file://' + caminhoArq));
         if (!rr.ok) throw new Error('Não consegui ler o download guardado.');
@@ -376,9 +377,16 @@
   }
 
   /* ---------------- tela: obras no notebook (online) ---------------- */
+  /* ---- área privada: a senha (SENHA_PRIVADO no .env do notebook) vira um token só deste aparelho, que expira no notebook.
+     O celular guarda quais obras são privadas (vistas com a área aberta) para escondê-las também nas "Baixadas" enquanto estiver fechada. */
+  function tokenPriv() { var t = lembrar('privado-token') || ''; return t && Date.now() < Number(lembrar('privado-ate') || 0) ? t : ''; }
+  function cabPriv() { var t = tokenPriv(); return t ? { 'X-Privado': t } : {}; }
+  function nomesPrivados() { try { return JSON.parse(lembrar('privado-nomes') || '[]'); } catch (_) { return []; } }
+  function limparPrivado() { guardar('privado-token', ''); guardar('privado-ate', '0'); cacheOnline = null; try { sessionStorage.removeItem('baixador-online'); } catch (_) {} }
   var cacheOnline = null;
   async function carregarOnline() {
     var r = await fetchAuth('/api/biblioteca'); cacheOnline = await r.json();
+    if (tokenPriv()) guardar('privado-nomes', JSON.stringify(cacheOnline.obras.filter(function (o) { return o.privada; }).map(function (o) { return o.nome; })));
     try { sessionStorage.setItem('baixador-online', JSON.stringify(cacheOnline)); } catch (_) {}
     return cacheOnline;
   }
@@ -609,19 +617,13 @@
       var cont = el('a', 'btn principal grande', 'Continuar lendo: ' + uObra.nome + ' — ' + (uCap.rotulo || uCap.rel) + ' (página ' + u.p + ' de ' + u.n + ')'); cont.href = 'leitor.html?c=' + enc(uCap.rel); cont.style.display = 'block'; cont.style.marginTop = '12px';
       tela.append(cont);
     }
-    var fEst = el('select', 'filtro-estado'); fEst.setAttribute('aria-label', 'Filtrar obras por estado'); fEst.style.marginTop = '12px';
-    [['', 'Todas as obras'], ['lendo', 'Lendo'], ['quero', 'Quero ler'], ['concluida', 'Concluídas'], ['sem', 'Sem estado']].forEach(function (x) { var op = el('option', '', x[1]); op.value = x[0]; fEst.append(op); });
-    fEst.value = lembrar('filtro-estado') || '';
-    tela.append(fEst);
     var grade = el('div', 'capas'); grade.style.marginTop = '14px';
-    fEst.addEventListener('change', function () { guardar('filtro-estado', fEst.value); rotear(); });
-    dados.obras.filter(function (o) { var e = H.estadoDaObra(o.nome); return !fEst.value || (fEst.value === 'sem' ? !e : e === fEst.value); }).forEach(function (o) {
+    dados.obras.forEach(function (o) {
       var meus = locais.filter(function (c) { return c.obra === o.nome; }).length;
       var feitos = o.capitulos.filter(function (c) { return TR.estado(c) === 'concluido'; }).length;
       var a = el('a', 'capa'); a.href = '#/online/' + enc(o.nome);
       var img = capaObra(o.nome);
-      var est = H.estadoDaObra(o.nome);
-      a.append(img, el('span', 'capa-nome', o.nome), el('span', 'capa-sub', (est ? window.Sincronia.ROTULOS[est] + ' · ' : '') + o.capitulos.length + ' cap. · ' + feitos + ' traduzido' + (feitos === 1 ? '' : 's') + (meus ? ' · ' + meus + ' no celular' : '')));
+      a.append(img, el('span', 'capa-nome', o.nome), el('span', 'capa-sub', o.capitulos.length + ' cap. · ' + feitos + ' traduzido' + (feitos === 1 ? '' : 's') + (meus ? ' · ' + meus + ' no celular' : '')));
       grade.append(a);
       if (o.pasta && o.capa) {                                // capa, carregada depois (não trava a lista)
         fetchAuth('/api/capa?p=' + enc(o.pasta) + '&v=' + (o.capa_v || 0), { binario: true, tentativas: 1 }).then(function (r) { return r.blob(); }).then(function (b) {
@@ -648,10 +650,7 @@
     tela.replaceChildren();
 
     var cab = el('div', 'obra-cab'), info = el('div'), resumo = el('p', 'nota');
-    var selE = el('select', 'filtro-estado'); selE.setAttribute('aria-label', 'Estado da obra');
-    ['', 'quero', 'lendo', 'concluida'].forEach(function (v) { var op = el('option', '', v ? window.Sincronia.ROTULOS[v] : 'Estado: —'); op.value = v; selE.append(op); });
-    selE.value = H.estadoDaObra(nome); selE.addEventListener('change', function () { H.definirEstado(nome, selE.value); sincronizar(true); });
-    var capa = capaObra(nome); info.append(el('h1', '', nome), resumo, selE); cab.append(capa, info);
+    var capa = capaObra(nome); info.append(el('h1', '', nome), resumo); cab.append(capa, info);
     tela.append(voltarPara('#/', 'Obras'), cab);
     if (obra.pasta && obra.capa) fetchAuth('/api/capa?p=' + enc(obra.pasta) + '&v=' + (obra.capa_v || 0), { binario: true, tentativas: 1 }).then(function (r) { return r.blob(); }).then(function (b) {
       if (!vivo(eu)) return; var i = el('img'); i.alt = ''; i.src = url(b); capa.replaceChildren(i);
@@ -769,7 +768,7 @@
       garantirOuvinte(SZ);
       progressoNativo = prg;
       if (sinal) sinal.addEventListener('abort', function () { try { SZ.cancelar({ id: c.rel }); } catch (_) {} });   // cancelar na tela também cancela o download nativo
-      try { await SZ.salvar({ url: conf.base + '/api/app/exportar?rel=' + enc(c.rel) + SUFIXO_COMPACTO(), headers: { Authorization: 'Bearer ' + conf.chave }, pasta: obra.nome, nome: nome, id: c.rel }); }
+      try { await SZ.salvar({ url: conf.base + '/api/app/exportar?rel=' + enc(c.rel) + SUFIXO_COMPACTO(), headers: Object.assign({ Authorization: 'Bearer ' + conf.chave }, cabPriv()), pasta: obra.nome, nome: nome, id: c.rel }); }
       finally { progressoNativo = null; }
       return;
     }
@@ -782,6 +781,8 @@
   async function telaBaixadas(eu) {
     var tela = $('tela'); marcarAba('baixadas');
     var obras = await todos('obras'), caps = await todos('caps'); if (!vivo(eu)) return;
+    var ocultas = tokenPriv() ? [] : nomesPrivados();
+    obras = obras.filter(function (o) { return ocultas.indexOf(o.nome) < 0; }); caps = caps.filter(function (c) { return ocultas.indexOf(c.obra) < 0; });
     tela.replaceChildren();
     if (!obras.length) {
       tela.append(vazio('Nada baixado ainda', 'Na aba Notebook, abra uma obra, marque os capítulos e toque em “Baixar para ler offline”.'));
@@ -806,20 +807,26 @@
     if (!caps.length) { location.hash = '#/baixadas'; return; }
     var excluir = el('button', 'btn perigo', 'Excluir obra'); excluir.type = 'button';
     excluir.addEventListener('click', async function () {
-      if (!confirm('Excluir “' + nome + '” do celular? Só as cópias baixadas são apagadas; o notebook não é afetado.')) return;
+      if (!(await Dialogo.confirmar('Só as cópias baixadas são apagadas; o notebook não é afetado.', { titulo: 'Excluir “' + nome + '” do celular?', ok: 'Excluir', perigo: true }))) return;
       for (var i = 0; i < caps.length; i++) await apagarCapitulo(caps[i].id);
       await limparObrasVazias(); aviso('Obra excluída do celular.'); location.hash = '#/baixadas';
     });
     var cab = el('div', 'obra-cab'), info = el('div'), nTr = caps.filter(function (c) { return c.traduzido; }).length;
     var obraSalva = (await todos('obras')).find(function (o) { return o.nome === nome; });
     info.append(el('h1', '', nome), el('p', 'nota', caps.length + ' capítulos · ' + nTr + ' traduzido' + (nTr === 1 ? '' : 's') + ' no celular')); cab.append(capaObra(nome, obraSalva && obraSalva.capa), info);
-    var filtro = 'todos', ul = el('ul', 'lista'); ul.style.setProperty('--cor', corObra(nome));
+    var filtro = 'todos', sel = null, ul = el('ul', 'lista'), barra = el('div', 'ferramentas'); ul.style.setProperty('--cor', corObra(nome));
     var seg = segmentos([{ id: 'todos', texto: 'Todos ' + caps.length }, { id: 'trad', texto: 'Traduzidos ' + nTr }], filtro, function (f) { filtro = f; desenhar(); });
     function desenhar() {
       ul.replaceChildren();
       var vis = caps.filter(function (c) { return filtro === 'todos' || c.traduzido; });
       if (!vis.length) ul.append(vazio('Nenhum capítulo traduzido', 'Baixe capítulos traduzidos na aba Notebook.'));
+      desenharBarra(vis);
       vis.forEach(function (c) {
+        if (sel) {                                              // modo seleção: marcar capítulos para excluir juntos
+          var li0 = el('li', 'item'), lb = el('label', 'cap'), cx = el('input'); cx.type = 'checkbox'; cx.checked = sel.has(c.id); cx.style.cssText = 'width:22px;height:22px;flex:none;margin-right:12px';
+          cx.addEventListener('change', function () { if (cx.checked) sel.add(c.id); else sel.delete(c.id); desenharBarra(vis); });
+          lb.style.cssText = 'display:flex;align-items:center'; var tx = el('span', 'cap-t', c.rotulo || c.id); lb.append(cx, tx); li0.append(lb); ul.append(li0); return;
+        }
         var li = el('li', 'item'); var a = el('a', 'cap'); a.href = 'leitor.html?c=' + enc(c.id);
         var pos = lembrar('pos:' + c.id), s = el('span', 'cap-s');
         s.append(el('span', '', c.paginas + ' pág.'), !c.traduzido ? chip('Só original') : c.traducaoCompleta === false ? chip('Tradução parcial', 'aviso') : chip('Traduzido', 'ok'));
@@ -827,14 +834,30 @@
         a.append(el('span', 'cap-t', c.rotulo || c.id), s);
         var x = el('button', 'acao perigo'); x.type = 'button'; x.append(icone('lixo')); x.setAttribute('aria-label', 'Excluir ' + (c.rotulo || c.id)); x.title = 'Excluir este capítulo do celular';
         x.addEventListener('click', async function () {
-          if (!confirm('Excluir “' + (c.rotulo || c.id) + '” do celular?')) return;
+          if (!(await Dialogo.confirmar('A cópia baixada será apagada; o notebook não é afetado.', { titulo: 'Excluir “' + (c.rotulo || c.id) + '”?', ok: 'Excluir', perigo: true }))) return;
           await apagarCapitulo(c.id); await limparObrasVazias(); aviso('Capítulo excluído.'); rotear();
         });
         li.append(a, x); ul.append(li);
       });
     }
+    function desenharBarra(vis) {
+      barra.replaceChildren();
+      if (!sel) { var b0 = el('button', 'btn', 'Selecionar capítulos'); b0.type = 'button'; b0.addEventListener('click', function () { sel = new Set(); desenhar(); }); barra.append(b0); return; }
+      var n = sel.size, todos = vis.length > 0 && vis.every(function (c) { return sel.has(c.id); });
+      var bt = el('button', 'btn', todos ? 'Limpar' : 'Selecionar todos'); bt.type = 'button'; bt.addEventListener('click', function () { if (todos) vis.forEach(function (c) { sel.delete(c.id); }); else vis.forEach(function (c) { sel.add(c.id); }); desenhar(); });
+      var bx = el('button', 'btn perigo', n ? 'Excluir ' + n : 'Excluir'); bx.type = 'button'; bx.disabled = !n;
+      bx.addEventListener('click', async function () {
+        var ids = Array.from(sel), nomes = caps.filter(function (c) { return sel.has(c.id); }).map(function (c) { return c.rotulo || c.id; });
+        var resumo = nomes.length > 8 ? nomes.slice(0, 8).join(', ') + ' … e mais ' + (nomes.length - 8) : nomes.join(', ');
+        if (!(await Dialogo.confirmar(resumo + '\nSó as cópias baixadas são apagadas; os outros capítulos e o notebook não são afetados.', { titulo: 'Excluir ' + ids.length + (ids.length === 1 ? ' capítulo' : ' capítulos') + ' do celular?', ok: 'Excluir', perigo: true }))) return;
+        for (var i = 0; i < ids.length; i++) await apagarCapitulo(ids[i]);
+        await limparObrasVazias(); aviso(ids.length + (ids.length === 1 ? ' capítulo excluído.' : ' capítulos excluídos.')); rotear();
+      });
+      var bc = el('button', 'btn', 'Cancelar'); bc.type = 'button'; bc.addEventListener('click', function () { sel = null; desenhar(); });
+      barra.append(el('span', 'nota', n + ' selecionado' + (n === 1 ? '' : 's')), bt, bx, bc);
+    }
     desenhar();
-    tela.append(voltarPara('#/baixadas', 'Baixadas'), cab, seg, el('div', 'ferramentas'), ul, el('div', 'linha')); tela.lastChild.style.marginTop = '16px'; tela.lastChild.append(excluir);
+    tela.append(voltarPara('#/baixadas', 'Baixadas'), cab, seg, barra, ul, el('div', 'linha')); tela.lastChild.style.marginTop = '16px'; tela.lastChild.append(excluir);
   }
 
   /* ---------------- atualização do app (o notebook busca o APK novo no GitHub e entrega; o Android pede a confirmação) ---------------- */
@@ -906,7 +929,7 @@
         catch (e) { res.className = 'msg'; res.textContent = mensagemErro(e); } finally { testar.disabled = false; }
       });
       var desc = el('button', 'btn perigo', 'Desconectar'); desc.type = 'button';
-      desc.addEventListener('click', function () { if (!confirm('Desconectar deste notebook? As obras já baixadas continuam no celular.')) return; esquecerCfg(); cacheOnline = null; try { sessionStorage.removeItem('baixador-online'); } catch (_) {} setEstado(false, ''); aviso('Desconectado.'); rotear(); });
+      desc.addEventListener('click', async function () { if (!(await Dialogo.confirmar('As obras já baixadas continuam no celular.', { titulo: 'Desconectar deste notebook?', ok: 'Desconectar' }))) return; esquecerCfg(); cacheOnline = null; try { sessionStorage.removeItem('baixador-online'); } catch (_) {} setEstado(false, ''); aviso('Desconectado.'); rotear(); });
       linha.append(testar, desc);
     }
     var par = el('a', 'btn' + (c ? '' : ' principal'), c ? 'Parear de novo' : 'Conectar'); par.href = '#/conectar'; linha.append(par);
@@ -926,18 +949,35 @@
     imp.addEventListener('click', function () { $('arquivos').click(); });
     var apagar = el('button', 'btn perigo', 'Apagar todas as baixadas'); apagar.type = 'button';
     apagar.addEventListener('click', async function () {
-      if (!confirm('Apagar TODAS as obras baixadas deste celular? O notebook não é afetado.')) return;
+      if (!(await Dialogo.confirmar('O notebook não é afetado.', { titulo: 'Apagar TODAS as obras baixadas deste celular?', ok: 'Apagar tudo', perigo: true }))) return;
       var d = await bd(), t = d.transaction(['obras', 'caps', 'imgs'], 'readwrite');
       ['obras', 'caps', 'imgs'].forEach(function (n) { t.objectStore(n).clear(); }); await concluida(t); aviso('Tudo apagado.'); rotear();
     });
     l2.append(imp, apagar); bDados.append(el('p', 'nota', 'Os ZIPs salvos em Download/Baixador não são apagados por aqui.'), l2);
 
+    var bPriv = el('section', 'bloco'); bPriv.append(el('h2', '', 'Área privada'));
+    var stPriv = el('p', 'nota'), btPriv = el('button', 'btn', 'Abrir área privada'); btPriv.type = 'button';
+    function pintarPriv() { var a = !!tokenPriv(); btPriv.textContent = a ? 'Fechar área privada' : 'Abrir área privada'; stPriv.textContent = a ? 'Aberta. Fecha sozinha em até 30 minutos.' : 'Fechada: obras privadas do notebook (e as baixadas delas) ficam ocultas.'; }
+    btPriv.addEventListener('click', async function () {
+      try {
+        if (tokenPriv()) { try { await fetchAuth('/api/app/privado/fechar', { metodo: 'POST', corpo: '{}', tentativas: 1 }); } catch (_) {} limparPrivado(); pintarPriv(); return aviso('Área privada fechada.'); }
+        var erro = '';
+        for (;;) {                                              // senha errada: a janela reabre com o motivo, até acertar ou cancelar
+          var senha = await Dialogo.perguntar(erro || 'Digite a senha definida no .env do notebook.', { titulo: 'Abrir área privada', rotulo: 'Senha', senha: true, ok: 'Abrir' });
+          if (senha == null) return;
+          var r = await fetchAuth('/api/app/privado/abrir', { metodo: 'POST', corpo: JSON.stringify({ senha: senha }), tentativas: 1 }), j = await r.json();
+          if (r.ok && j.token) { guardar('privado-token', j.token); guardar('privado-ate', String(Date.now() + j.restante * 1000)); cacheOnline = null; try { sessionStorage.removeItem('baixador-online'); } catch (_) {} pintarPriv(); return aviso('Área privada aberta.'); }
+          erro = j.erro || 'Não foi possível abrir.';
+        }
+      } catch (e) { Dialogo.avisar(mensagemErro(e), { titulo: 'Área privada' }); }
+    });
+    pintarPriv(); bPriv.append(stPriv, btPriv);
     var bSobre = el('section', 'bloco'); bSobre.append(el('h2', '', 'Sobre'));
     bSobre.append(el('p', 'nota', 'Versão ' + (window.APP_VERSAO === '__VERSAO__' ? 'de desenvolvimento' : window.APP_VERSAO) + '.'));
     var SZi = plugin('SalvarZip');
     if (SZi && SZi.infoApp) { var linhaApp = el('p', 'nota', ''); bSobre.append(linhaApp); SZi.infoApp().then(function (i) { linhaApp.textContent = 'Pacote ' + i.pacote + ' · versionCode ' + i.versionCode + ' · chave de assinatura ' + (i.assinatura || 'desconhecida') + '.'; }, function () {}); }
     bSobre.append(el('p', 'nota', 'Fora de casa: deixe o Tailscale ligado no celular e o notebook ligado, conectado e sem suspender.'));
-    if (vivo(eu)) tela.append(bConexao, blocoAtualizacao(), bArm, bComp, bDados, bSobre);
+    if (vivo(eu)) tela.append(bConexao, blocoAtualizacao(), bPriv, bArm, bComp, bDados, bSobre);
   }
 
   /* ---------------- rotas ---------------- */

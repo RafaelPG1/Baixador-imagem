@@ -1,17 +1,15 @@
-"""Histórico de leitura do notebook, sincronizável com o celular/app: posição em cada capítulo, capítulos lidos e estado das obras.
+"""Histórico de leitura do notebook, sincronizável com o celular/app: posição em cada capítulo, capítulos lidos e ficha das obras.
 
 Arquivo `dados/historico.json`. Cada item leva o instante da última mudança (`t`, ms): na sincronização, o mais novo vence por item,
 então um aparelho com dados velhos nunca sobrescreve o que foi feito depois em outro.
 - posicoes: {Obra/Cap: {p: página, n: total de páginas, f: fração da página (0–1), t}}
 - lidos:    {Obra/Cap: {v: bool, t}}   (o conjunto de `lidos.json` continua sendo o que a biblioteca consulta)
-- estados:  {Obra: {e: "quero"|"lendo"|"concluida"|"", t}}   (estado da OBRA; não confundir com lido/não lido do capítulo)
 - obras:    {id: ficha da obra} — histórico das obras, INDEPENDENTE da biblioteca (excluir a obra do disco não toca aqui). Não é sincronizado.
     id (chave do nome, fixa), nome, url (página da obra), site, encontrado/baixado/traduzido/lido (números de capítulo),
     pos {n: capítulo, p: página, t: de páginas, f: fração}, conhecidos {número: url do capítulo},
     t_lido, t_atualizado, t_descoberta (ms), situacao "andamento"|"concluida"|"pausada" (+ t_situacao).
   Regras: números só sobem (encontrado/baixado/traduzido), o mais novo vence (leitura e situação), campo vazio nunca apaga o cheio, e
   terminar de ler os capítulos disponíveis NUNCA muda a situação: só a pessoa marca "concluida" (`definir_situacao`).
-  Não confundir com `estados` acima (quero ler/lendo/concluída = a leitura da pessoa, não o andamento da obra no site).
 """
 
 from __future__ import annotations
@@ -27,7 +25,6 @@ from baixador import configuracao
 from baixador.biblioteca import lidos
 
 ARQUIVO = configuracao.DADOS / "historico.json"
-ESTADOS = ("", "quero", "lendo", "concluida")
 SITUACOES = ("andamento", "concluida", "pausada")
 MAX_POSICOES = 2000
 _TRAVA = threading.RLock()
@@ -51,7 +48,7 @@ def _rel_ok(rel: Any) -> bool:
 
 
 def _vazio() -> Dict[str, Dict[str, Any]]:
-    return {"posicoes": {}, "lidos": {}, "estados": {}, "obras": {}}
+    return {"posicoes": {}, "lidos": {}, "obras": {}}
 
 
 def ler() -> Dict[str, Dict[str, Any]]:
@@ -112,18 +109,6 @@ def marcar_lido(rel: str, lido: bool, t: Any = None) -> None:
         _gravar(d)
 
 
-def definir_estado(obra: str, estado: str, t: Any = None) -> bool:
-    if not (isinstance(obra, str) and 0 < len(obra) <= 200 and "/" not in obra and not obra.startswith(".")) or estado not in ESTADOS:
-        return False
-    with _TRAVA:
-        d = ler()
-        if d["estados"].get(obra, {}).get("e", "") == estado:
-            return False
-        d["estados"][obra] = {"e": estado, "t": _t(t) or _agora()}
-        _gravar(d)
-        return True
-
-
 def ultima(d: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
     """Capítulo em que a pessoa parou por último (posição mais recente que ainda não chegou ao fim)."""
     d = d or ler()
@@ -138,7 +123,7 @@ def resumo() -> Dict[str, Any]:
     d = ler()
     lidos_atuais = lidos.todos()
     marcas = {rel: {"v": rel in lidos_atuais, "t": d["lidos"].get(rel, {}).get("t", 0)} for rel in set(lidos_atuais) | set(d["lidos"])}
-    return {"posicoes": d["posicoes"], "lidos": marcas, "estados": d["estados"], "ultima": ultima(d), "obras": {i: _para_sincronia(f) for i, f in d["obras"].items()}}
+    return {"posicoes": d["posicoes"], "lidos": marcas, "ultima": ultima(d), "obras": {i: _para_sincronia(f) for i, f in d["obras"].items()}}
 
 
 def mesclar(cliente: Any, resolver: Any = None) -> Dict[str, Any]:
@@ -164,10 +149,6 @@ def mesclar(cliente: Any, resolver: Any = None) -> Dict[str, Any]:
                 d["lidos"][rel] = {"v": lido, "t": t}
                 if (rel in atuais) != lido:
                     lidos.marcar(rel, lido)
-                mudou = True
-        for obra, v in (cliente.get("estados") or {}).items() if isinstance(cliente.get("estados"), dict) else []:
-            if isinstance(v, dict) and v.get("e") in ESTADOS and _t(v.get("t")) > d["estados"].get(obra, {}).get("t", 0) and "/" not in str(obra) and 0 < len(str(obra)) <= 200:
-                d["estados"][obra] = {"e": v["e"], "t": _t(v.get("t"))}
                 mudou = True
         fichas = cliente.get("obras")
         for v in fichas.values() if isinstance(fichas, dict) else []:

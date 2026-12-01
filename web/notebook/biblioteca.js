@@ -1,5 +1,5 @@
 /* Aba "Biblioteca": obras como linhas, capítulos como estações; ler, traduzir e organizar (só no notebook). */
-let hist = {posicoes: {}, estados: {}, ultima: null}, tamanhos = {}, bib = {obras: [], versao: ''}, obraAberta = new URLSearchParams(location.search).get('obra'), escolhido = null, tradLog = 0, tradRodando = false, prontosVistos = 0;
+let hist = {posicoes: {}, ultima: null}, tamanhos = {}, bib = {obras: [], versao: ''}, obraAberta = new URLSearchParams(location.search).get('obra'), escolhido = null, tradLog = 0, tradRodando = false, prontosVistos = 0;
 const urlLeitor = (rel) => `/leitor?c=${encodeURIComponent(rel)}&t=${encodeURIComponent(T)}`;
 const corDe = (o) => String(o.cor);
 const urlCapa = (o) => rota('/api/capa', `&p=${encodeURIComponent(o.pasta)}&v=${o.capa_v}`);
@@ -21,10 +21,7 @@ async function acao(caminho, corpo, ok) {
 }
 
 function lerCapitulo(c) { window.open(urlLeitor(c.rel), '_blank', 'noopener'); }
-const ESTADO_OBRA = {'': 'Sem estado', quero: 'Quero ler', lendo: 'Lendo', concluida: 'Concluída'};      // da OBRA; "lido" é do capítulo e é outra coisa
-const estadoDaObra = (o) => (hist.estados[o.nome] || {}).e || '';
-async function definirEstado(o, e) { try { await chamar('/api/historico/estado', {obra: o.nome, estado: e, t: Date.now()}); hist.estados[o.nome] = {e, t: Date.now()}; desenhar(); } catch (x) { aviso(x.message); } }
-function carregarHistorico() { return ler('/api/historico').then((h) => { if (JSON.stringify([h.estados, h.ultima]) !== JSON.stringify([hist.estados, hist.ultima])) { hist = h; desenhar(); } else hist = h; }).catch(() => {}); }
+function carregarHistorico() { return ler('/api/historico').then((h) => { if (JSON.stringify(h.ultima) !== JSON.stringify(hist.ultima)) { hist = h; desenhar(); } else hist = h; }).catch(() => {}); }
 function blocoContinuar() {
   const u = hist.ultima; if (!u) return null;
   const o = bib.obras.find((x) => x.capitulos.some((c) => c.rel === u.rel)); const c = o && o.capitulos.find((x) => x.rel === u.rel);
@@ -138,7 +135,7 @@ function nomeCap(c) { return c.numero != null && c.numero !== '' ? 'Cap. ' + c.n
 async function excluirCapitulos(o, caps) {
   const lista = caps.map(nomeCap), mostra = lista.length > 40 ? lista.slice(0, 40).join(', ') + ` … e mais ${lista.length - 40}` : lista.join(', ');
   const trad = caps.filter((c) => c.traduzido).length;
-  if (!confirm(`Excluir ${caps.length === 1 ? 'este capítulo' : caps.length + ' capítulos'} de “${o.nome}”?\n\n${mostra}\n\nEles vão para a Lixeira (Mais ações → Lixeira), com imagens${trad ? ' e traduções' : ''}, e podem ser restaurados por 14 dias. Os outros capítulos e a obra ficam.`)) return;
+  if (!await Dialogo.confirmar(`Excluir ${caps.length === 1 ? 'este capítulo' : caps.length + ' capítulos'} de “${o.nome}”?\n\n${mostra}\n\nEles vão para a Lixeira (Mais ações → Lixeira), com imagens${trad ? ' e traduções' : ''}, e podem ser restaurados por 14 dias. Os outros capítulos e a obra ficam.`, {titulo: 'Excluir capítulos', ok: 'Excluir', perigo: true})) return;
   const r = await acao('/api/biblioteca/capitulos/excluir', {obra: o.nome, rels: caps.map((c) => c.rel)}, (x) => `${x.apagados.length} capítulo(s) movido(s) para a Lixeira.` + (x.erros.length ? ` Falhou: ${x.erros.join('; ')}` : ''));
   if (r) { modoSel = null; escolhido = null; ultimoPainel = ''; carregar(); }
 }
@@ -154,7 +151,7 @@ function desenharBarraSelecao(o, elegiveis) {
     const rels = [...modoSel.sel];
     if (del) { await excluirCapitulos(o, o.capitulos.filter((c) => modoSel.sel.has(c.rel))); return; }
     if (ex) { modoSel = null; baixarExportacao(rels.map((r) => '&rel=' + encodeURIComponent(r)).join('')); desenhar(); return; }
-    if (!confirm(`Retraduzir ${n} capítulo(s) de “${o.nome}”?\n\nCada tradução atual só é substituída quando a nova terminar; se a nova falhar ou for cancelada, a atual continua valendo.`)) return;
+    if (!await Dialogo.confirmar(`Retraduzir ${n} capítulo(s) de “${o.nome}”?\n\nCada tradução atual só é substituída quando a nova terminar; se a nova falhar ou for cancelada, a atual continua valendo.`, {titulo: 'Retraduzir', ok: 'Retraduzir'})) return;
     modoSel = null;
     await traduzir({rels}); desenhar();
   });
@@ -246,8 +243,8 @@ function desenharDetalhe() {
   const principais = el('div', 'bib-linha-acoes');
   const lerB = comIcone('ler', 'Ler', 'principal'); lerB.addEventListener('click', () => lerCapitulo(cap)); principais.append(lerB);
   const trad = comIcone('traduzir', cap.traduzido ? 'Traduzir de novo' : 'Traduzir', '');
-  trad.addEventListener('click', () => {
-    if (cap.traduzido && !confirm(`Traduzir de novo “${cap.rotulo}”? A tradução atual só é substituída quando a nova terminar; se a nova falhar ou for cancelada, a atual continua valendo.`)) return;
+  trad.addEventListener('click', async () => {
+    if (cap.traduzido && !await Dialogo.confirmar(`Traduzir de novo “${cap.rotulo}”? A tradução atual só é substituída quando a nova terminar; se a nova falhar ou for cancelada, a atual continua valendo.`, {titulo: 'Traduzir de novo', ok: 'Traduzir'})) return;
     traduzir({rel: cap.rel});
   });
   principais.append(trad);
@@ -259,7 +256,7 @@ function desenharDetalhe() {
   if (cap.traduzido) {
     const ex = comIcone('lixo', 'Excluir tradução', 'perigo'); ex.classList.add('largo');
     ex.addEventListener('click', async () => {
-      if (!confirm(`Excluir a tradução de “${cap.rotulo}”?\n\nSó a tradução é apagada; as imagens originais ficam. Isto não pode ser desfeito.`)) return;
+      if (!await Dialogo.confirmar(`Excluir a tradução de “${cap.rotulo}”?\n\nSó a tradução é apagada; as imagens originais ficam. Isto não pode ser desfeito.`, {titulo: 'Excluir tradução', ok: 'Excluir', perigo: true})) return;
       const r = await acao('/api/traducao/excluir', {rel: cap.rel}, () => 'Tradução excluída.');
       if (r) carregar();
     });
@@ -287,7 +284,7 @@ function desenharDetalhe() {
   const renomear = botao('Renomear a obra inteira', '', async () => {
     const novo = iObra.value.trim();
     if (!novo || novo === obra.nome) { aviso('Escreva o novo nome no campo “Obra”.'); return; }
-    if (!confirm(`Renomear a obra “${obra.nome}” para “${novo}”? Todos os ${obra.capitulos.length} capítulos serão movidos (se “${novo}” já existir, as duas se juntam).`)) return;
+    if (!await Dialogo.confirmar(`Renomear a obra “${obra.nome}” para “${novo}”? Todos os ${obra.capitulos.length} capítulos serão movidos (se “${novo}” já existir, as duas se juntam).`, {titulo: 'Renomear obra', ok: 'Renomear'})) return;
     const r = await acao('/api/biblioteca/obra', {obra: obra.nome, novo}, (x) => `${x.capitulos} capítulo(s) movido(s).`);
     if (r) { escolhido = null; obraAberta = novo; history.replaceState(null, '', urlDaObra(novo)); carregar(); }
   });
@@ -318,10 +315,8 @@ function desenharObra(o) {
   const prog = el('div', 'bib-progresso'); const tr = el('div', 'capa-trilho'); const barra = el('i'); barra.style.width = (o.capitulos.length ? Math.round(feitas / o.capitulos.length * 100) : 0) + '%'; tr.append(barra);
   prog.append(tr);
   const acoes = el('div', 'obra-hero-acoes');
-  const selE = el('select', 'bib-estado'); selE.setAttribute('aria-label', 'Estado da obra'); Object.entries(ESTADO_OBRA).forEach(([v, t]) => { const op = el('option', '', v ? t : 'Estado: —'); op.value = v; selE.append(op); }); selE.value = estadoDaObra(o); selE.addEventListener('change', () => definirEstado(o, selE.value));
   acoes.append(comIcone('ler', 'Ler', 'principal'));
   acoes.firstChild.addEventListener('click', () => lerObra(o));
-  acoes.append(selE);
   const faltam = o.capitulos.filter((c) => !c.traduzido && !naFila(c)).length;       // pendentes de verdade: sem tradução e fora da fila
   if (faltam) {
     const rotuloTrad = () => { const l = limiteRodada(); return l && l < faltam ? `Traduzir próximos ${l} (de ${faltam} pendentes)` : `Traduzir ${faltam} pendente${faltam === 1 ? '' : 's'}`; };
@@ -345,12 +340,12 @@ function desenharObra(o) {
   if (o.pasta) {
     const temCapa = !!o.capa;
     pn.append(itemMenu('imagem', temCapa ? 'Atualizar capa' : 'Baixar capa', '', async () => {
-      if (temCapa && !confirm(`Trocar a capa de “${o.nome}” pela que está na página da obra?`)) return;
+      if (temCapa && !await Dialogo.confirmar(`Trocar a capa de “${o.nome}” pela que está na página da obra?`, {titulo: 'Trocar a capa', ok: 'Trocar'})) return;
       const r = await acao('/api/capa/baixar', {pasta: o.pasta, substituir: temCapa, ...Baixar.configuracaoNavegador()}, (x) => x.mensagem);
       if (r) carregar();
     }));
     pn.append(itemMenu('nome', 'Renomear obra', '', async () => {
-      const novo = (prompt(`Novo nome para “${o.nome}”.\nSe já existir uma obra com esse nome, as duas serão juntadas.`, o.nome) || '').trim();
+      const novo = ((await Dialogo.perguntar(`Se já existir uma obra com esse nome, as duas serão juntadas.`, {titulo: `Renomear “${o.nome}”`, rotulo: 'Novo nome', valor: o.nome, ok: 'Renomear'})) || '').trim();
       if (!novo || novo === o.nome) return;
       const r = await acao('/api/biblioteca/obra', {obra: o.nome, novo}, (x) => `Obra renomeada (${x.capitulos} capítulo(s) atualizados).`);
       if (r) { escolhido = null; obraAberta = novo; history.replaceState(null, '', urlDaObra(novo)); carregar(); }
@@ -363,9 +358,13 @@ function desenharObra(o) {
   }
   if (o.capitulos.length) pn.append(itemMenu('traduzir', 'Tradução com IA na web…', '', () => WebIA.abrir(o)));
   if (o.capitulos.length) pn.append(itemMenu('nome', 'Idioma original…', '', () => IdiomaObra.abrir(o)));
+  if (o.pasta) pn.append(itemMenu('nome', o.privada ? 'Tornar pública' : 'Tornar privada', '', async () => {
+    if (!o.privada && !await Dialogo.confirmar(`Tornar “${o.nome}” privada?\n\nEla some da biblioteca, da busca, da fila e do celular até você abrir o modo privado (senha no .env).`, {titulo: 'Tornar privada', ok: 'Tornar privada'})) return;
+    try { await Privado.marcar(o, !o.privada); if (!o.privada) { escolhido = null; obraAberta = null; history.replaceState(null, '', urlDaObra('')); } } catch (e) { aviso(e.message); }
+  }));
   if (o.capitulos.length) pn.append(itemMenu('baixar', 'Exportar para o app…', '', () => { escolhido = null; modoSel = {tipo: 'exportar', sel: new Set()}; desenhar(); }));
   if (feitas) pn.append(itemMenu('lixo', `Excluir ${feitas === 1 ? 'a tradução' : feitas + ' traduções'}`, 'perigo', async () => {
-    if (!confirm(`Excluir ${feitas === 1 ? 'a tradução' : 'as ' + feitas + ' traduções'} de “${o.nome}”?\n\nAs imagens originais ficam. Isto não pode ser desfeito.`)) return;
+    if (!await Dialogo.confirmar(`Excluir ${feitas === 1 ? 'a tradução' : 'as ' + feitas + ' traduções'} de “${o.nome}”?\n\nAs imagens originais ficam. Isto não pode ser desfeito.`, {titulo: 'Excluir traduções', ok: 'Excluir', perigo: true})) return;
     const r = await acao('/api/traducao/excluir', {obra: o.nome}, (x) => `${x.traducoes} tradução(ões) excluída(s).`);
     if (r) carregar();
   }));
@@ -373,7 +372,7 @@ function desenharObra(o) {
   if (o.pasta) {
     pn.append(el('hr'));
     pn.append(itemMenu('lixo', 'Excluir obra', 'perigo', async () => {
-      if (!confirm(`Excluir a obra “${o.nome}”?\n\nOs ${o.capitulos.length} capítulo(s), as traduções e a capa vão para a Lixeira e podem ser restaurados por 14 dias. Outras obras não são afetadas.`)) return;
+      if (!await Dialogo.confirmar(`Excluir a obra “${o.nome}”?\n\nOs ${o.capitulos.length} capítulo(s), as traduções e a capa vão para a Lixeira e podem ser restaurados por 14 dias. Outras obras não são afetadas.`, {titulo: 'Excluir obra', ok: 'Excluir', perigo: true})) return;
       const r = await acao('/api/biblioteca/obra/excluir', {obra: o.nome}, (x) => `Obra movida para a Lixeira (${x.capitulos} capítulo(s)).`);
       if (r) { obraAberta = null; escolhido = null; history.replaceState(null, '', urlDaObra(null)); carregar(); }
     }));
@@ -392,8 +391,7 @@ function cartaoObra(o) {
   const meta = el('span', 'capa-meta');
   const nome = b.querySelector('.capa-nome'); nome.remove(); b.title = o.nome;
   const tr = el('span', 'capa-trilho'); const barra = el('i'); barra.style.width = (n ? Math.round(feitas / n * 100) : 0) + '%'; tr.append(barra);
-  const est = estadoDaObra(o); if (est) b.title = `${o.nome} — ${ESTADO_OBRA[est]}`;
-  meta.append(nome, ...(est ? [el('span', 'capa-estado', ESTADO_OBRA[est])] : []), el('span', 'capa-sub', `${n} capítulo${n === 1 ? '' : 's'}${feitas ? ' · ' + feitas + ' traduzido' + (feitas === 1 ? '' : 's') : ''}${tamanhos[o.nome] ? ' · ' + tamanhoLegivel(tamanhos[o.nome]) : ''}`), tr);
+  meta.append(nome, el('span', 'capa-sub', `${n} capítulo${n === 1 ? '' : 's'}${feitas ? ' · ' + feitas + ' traduzido' + (feitas === 1 ? '' : 's') : ''}${tamanhos[o.nome] ? ' · ' + tamanhoLegivel(tamanhos[o.nome]) : ''}${o.privada ? ' · privada' : ''}`), tr);
   b.append(meta);
   return b;
 }
@@ -410,7 +408,6 @@ function desenhar() {
   const focoId = document.activeElement && /^bib-(busca-cap|sel-)/.test(document.activeElement.id) ? document.activeElement.id : '';
   $('bib-conta').textContent = bib.obras.length ? (obra ? '' : `${bib.obras.length} obra${bib.obras.length === 1 ? '' : 's'}`) : '';
   $('bib-filtro').closest('.bib-busca').hidden = !!obra || !bib.obras.length;
-  $('bib-estado').hidden = !!obra || !bib.obras.length;
   if (!bib.obras.length) {
     const v = el('div', 'vazio'); v.append(el('strong', '', 'A biblioteca está vazia'), el('span', '', 'Baixe um capítulo na aba “Baixar imagens”: a obra aparece aqui com a capa e o nome.'));
     v.append(botao('Ir para Baixar imagens', '', () => irPara('baixar')));
@@ -418,17 +415,16 @@ function desenhar() {
   } else if (obra) {
     caixa.className = 'linhas'; caixa.replaceChildren(desenharObra(obra));
   } else {
-    const sel = $('bib-estado').value, visiveis = bib.obras.filter((o) => (!filtro || norm(o.nome).includes(norm(filtro))) && (!sel || (sel === 'sem' ? !estadoDaObra(o) : estadoDaObra(o) === sel)));
+    const visiveis = bib.obras.filter((o) => !filtro || norm(o.nome).includes(norm(filtro)));
     caixa.className = visiveis.length ? 'capas' : 'linhas';
-    const continuar = !filtro && !sel && blocoContinuar();
-    caixa.replaceChildren(...(continuar ? [continuar] : []), ...(visiveis.length ? visiveis.map(cartaoObra) : [el('p', 'bib-vazio-filtro', filtro ? `Nenhuma obra com “${filtro}”.` : 'Nenhuma obra neste estado.')]));
+    const continuar = !filtro && blocoContinuar();
+    caixa.replaceChildren(...(continuar ? [continuar] : []), ...(visiveis.length ? visiveis.map(cartaoObra) : [el('p', 'bib-vazio-filtro', `Nenhuma obra com “${filtro}”.`)]));
   }
   devolverRolagens(rol);
   if (focoId) { const i = $(focoId); if (i) { i.focus({preventScroll: true}); i.setSelectionRange(i.value.length, i.value.length); } }
   desenharDetalhe();
   if (focoRel) { const b = document.querySelector(`.cap-item[data-rel="${CSS.escape(focoRel)}"]`); if (b) b.focus({preventScroll: true}); }
 }
-$('bib-estado').addEventListener('change', desenhar);
 $('bib-filtro').addEventListener('input', () => { filtro = $('bib-filtro').value.trim(); desenhar(); });
 
 async function carregar() {
@@ -545,8 +541,8 @@ Motor.carregar();
 $('excluir-tudo').addEventListener('click', async () => {
   const n = bib.obras.length;
   if (!n) { aviso('A biblioteca já está vazia.'); return; }
-  if (!confirm(`ATENÇÃO: isto apaga TODA a biblioteca.\n\nAs ${n} obra(s), todos os capítulos, traduções e capas vão para a Lixeira e podem ser restaurados por 14 dias.\n\nContinuar?`)) return;
-  if ((prompt('Para confirmar, digite APAGAR TUDO (em maiúsculas):') || '').trim() !== 'APAGAR TUDO') { aviso('Nada foi apagado.'); return; }
+  if (!await Dialogo.confirmar(`ATENÇÃO: isto apaga TODA a biblioteca.\n\nAs ${n} obra(s), todos os capítulos, traduções e capas vão para a Lixeira e podem ser restaurados por 14 dias.\n\nContinuar?`, {titulo: 'Apagar toda a biblioteca', ok: 'Continuar', perigo: true})) return;
+  if (((await Dialogo.perguntar('Para confirmar, digite APAGAR TUDO (em maiúsculas).', {titulo: 'Confirmar exclusão total', rotulo: 'Digite APAGAR TUDO', ok: 'Apagar tudo', perigo: true})) || '').trim() !== 'APAGAR TUDO') { aviso('Nada foi apagado.'); return; }
   const r = await acao('/api/biblioteca/excluir-tudo', {confirmacao: 'APAGAR TUDO'}, (x) => `${x.obras} obra(s) e ${x.capitulos} capítulo(s) movidos para a Lixeira.`);
   if (r) { obraAberta = null; escolhido = null; history.replaceState(null, '', urlDaObra(null)); carregar(); }
 });

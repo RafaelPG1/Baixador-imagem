@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlsplit
 
-from baixador.biblioteca import capa, lidos, lixeira, obra as dados_obra, organizacao as org
+from baixador.biblioteca import capa, lidos, lixeira, obra as dados_obra, organizacao as org, privado
 from baixador.nucleo.erros import ErroBaixador
 from baixador.biblioteca.capitulo import NOME_IMG, NOME_TRADUCAO, _varrer
 
@@ -51,8 +51,19 @@ def _ultima_url(raiz: Path, caps: List[Dict[str, Any]]) -> str:
 _cache_listar: Dict[str, Any] = {"chave": None, "valor": None}
 
 
-def listar(raiz: Path) -> Dict[str, Any]:
-    """Todas as obras (ver `_listar`). Refeita só quando a impressão digital da biblioteca (`versao`) ou o conjunto de lidos muda: a aba
+def listar(raiz: Path, liberado: Optional[bool] = None) -> Dict[str, Any]:
+    """Obras visíveis: as privadas só aparecem com o modo privado aberto (`liberado`: decisão de quem chama; o celular passa a sessão do seu aparelho)."""
+    tudo = listar_tudo(raiz)
+    marcadas = privado.pastas(raiz)
+    if not marcadas:
+        return tudo
+    abertas = privado._liberado(liberado)
+    obras = [{**o, "privada": True} if o["pasta"] in marcadas else o for o in tudo["obras"] if abertas or o["pasta"] not in marcadas]
+    return {**tudo, "obras": obras}
+
+
+def listar_tudo(raiz: Path) -> Dict[str, Any]:
+    """Todas as obras (ver `_listar`), privadas incluídas. Refeita só quando a impressão digital da biblioteca (`versao`) ou o conjunto de lidos muda: a aba
     Traduções e o celular consultam isto a cada poucos segundos, e varrer centenas de capítulos custava ~140 ms por consulta.
     O resultado é compartilhado: quem chama só lê."""
     chave = (str(raiz), versao(raiz), lidos.todos())

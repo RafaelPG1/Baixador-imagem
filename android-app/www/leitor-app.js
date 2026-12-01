@@ -10,6 +10,7 @@
   var enc = encodeURIComponent;
   function lembrar(k) { try { return localStorage.getItem(k); } catch (_) { return null; } }
   function guardar(k, v) { try { localStorage.setItem(k, v); } catch (_) {} }
+  function cabPriv() { var t = lembrar('privado-token') || '', h = {}; if (t && Date.now() < Number(lembrar('privado-ate') || 0)) h['X-Privado'] = t; return h; }   // área privada aberta no app
   function cfg() { try { var c = JSON.parse(lembrar(CHAVE_CFG) || 'null'); return c && c.base && c.chave ? c : null; } catch (_) { return null; } }
 
   /* histórico: o leitor (leitor.js) manda a posição ao notebook enquanto a pessoa lê; aqui só entra a chave */
@@ -41,14 +42,14 @@
     var S = !semNativo && window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.SalvarZip;
     if (S) {
       try {
-        var r = await S.requisitar({ url: c.base + caminho, headers: { Authorization: 'Bearer ' + c.chave }, limite: limite || 20000, binario: true });
+        var r = await S.requisitar({ url: c.base + caminho, headers: Object.assign({ Authorization: 'Bearer ' + c.chave }, cabPriv()), limite: limite || 20000, binario: true });
         var bin = atob(r.corpo || ''), v = new Uint8Array(bin.length); for (var i = 0; i < bin.length; i++) v[i] = bin.charCodeAt(i);
         var corpo = r.status === 204 || r.status === 304 ? null : v;
         return new Response(corpo, { status: r.status, headers: { 'Content-Type': r.tipo || 'application/octet-stream' } });
       } catch (e) { if (!(e && e.code === 'UNIMPLEMENTED')) throw e; semNativo = true; }
     }
     var ctl = new AbortController(), fim = setTimeout(function () { ctl.abort(); }, limite || 20000);
-    try { return await nativoFetch(c.base + caminho, { headers: { Authorization: 'Bearer ' + c.chave }, signal: ctl.signal, cache: 'no-store' }); }
+    try { return await nativoFetch(c.base + caminho, { headers: Object.assign({ Authorization: 'Bearer ' + c.chave }, cabPriv()), signal: ctl.signal, cache: 'no-store' }); }
     finally { clearTimeout(fim); }
   }
   async function doNotebook(caminho, limite) {

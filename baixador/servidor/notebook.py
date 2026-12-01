@@ -30,7 +30,7 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 from baixador.biblioteca import acervo as biblioteca
 from baixador.traducao import config, edicoes, executor, idioma, legado, web_ia
 from baixador.navegador import navegadores
-from baixador.biblioteca import armazenamento, capa as capa_obra, busca, estrutura, exportar, historico, lidos, lixeira, obra as dados_obra, organizacao, verificacao
+from baixador.biblioteca import armazenamento, privado, capa as capa_obra, busca, estrutura, exportar, historico, lidos, lixeira, obra as dados_obra, organizacao, verificacao
 from baixador.servidor.base import (
     CSS, ESTATICOS_LEITOR, ESTATICOS_VERIFICACAO, JS, ServidorSilencioso, ler_capa, ler_web, pagina_leitor, web_em_cache,
 )
@@ -47,6 +47,7 @@ from baixador.traducao.executor import ErroTraducao, TarefaTraducao
 PAGINA = "notebook/app.html"
 ESTATICOS = {
     "/estatico/base.css": ("compartilhado/base.css", CSS),
+    "/estatico/dialogo.js": ("compartilhado/dialogo.js", JS),
     "/estatico/diagrama.js": ("compartilhado/diagrama.js", JS),
     "/estatico/qrcode.js": ("compartilhado/qrcode.js", JS),
     "/estatico/comum.js": ("notebook/comum.js", JS),
@@ -55,6 +56,7 @@ ESTATICOS = {
     "/estatico/webia.js": ("notebook/webia.js", JS),
     "/estatico/busca.js": ("notebook/busca.js", JS),
     "/estatico/idioma.js": ("notebook/idioma.js", JS),
+    "/estatico/privado.js": ("notebook/privado.js", JS),
     "/estatico/armazenamento.js": ("notebook/armazenamento.js", JS),
     "/estatico/biblioteca.js": ("notebook/biblioteca.js", JS),
     "/estatico/celular.js": ("notebook/celular.js", JS),
@@ -125,7 +127,29 @@ class Manipulador(BaseHTTPRequestHandler):
             pass  # o navegador fechou a aba no meio da resposta
 
     def _json(self, status: int, objeto: Any) -> None:
+        objeto = privado.limpar(self.server.raiz, objeto)  # type: ignore[attr-defined]   # obra privada oculta não aparece em nenhuma resposta
         self._enviar(status, "application/json; charset=utf-8", json.dumps(objeto).encode("utf-8"))
+
+    def _rotas_privado(self, caminho: str, dados: Dict[str, Any], raiz: Path) -> bool:
+        """`/api/privado[/abrir|/fechar|/marcar]`. True se tratou a rota."""
+        if caminho == "/api/privado":
+            self._json(200, {"configurado": privado.configurado(), "aberto": privado.aberto(), "restante": privado.restante()})
+        elif caminho == "/api/privado/abrir":
+            ok, motivo = privado.abrir(str(dados.get("senha", ""))[:200])
+            self._json(200 if ok else 403, {"ok": True, "restante": privado.restante()} if ok else {"erro": motivo})
+        elif caminho == "/api/privado/fechar":
+            privado.fechar()
+            self._json(200, {"ok": True})
+        elif caminho == "/api/privado/marcar":             # {pasta, privado}: esconder exige senha configurada; mostrar exige o modo aberto
+            quer = bool(dados.get("privado", True))
+            if (quer and not privado.configurado()) or (not quer and not privado.aberto()):
+                return self._negar(403, "Defina SENHA_PRIVADO no .env." if quer else "Abra o modo privado primeiro.") or True
+            if not privado.marcar(raiz, str(dados.get("pasta", "")), quer):
+                return self._negar(404, "Obra não encontrada.") or True
+            self._json(200, {"ok": True})
+        else:
+            return False
+        return True
 
     def _negar(self, status: int = 403, mensagem: str = "Acesso negado.") -> None:
         self._json(status, {"erro": mensagem})
@@ -202,6 +226,8 @@ class Manipulador(BaseHTTPRequestHandler):
             return self._negar()
         token, veio_na_url = autorizado
         alvo = self._pasta_do_leitor(partes.path)
+        if alvo is not None and privado.menciona(self.server.raiz, [unquote("/".join(partes.path.split("/")[3:]))]):  # type: ignore[attr-defined]
+            alvo = None
         if alvo is None or not alvo.is_file() or alvo.suffix.lower() not in TIPOS_LEITOR or alvo.name.startswith("."):
             return self._negar(404, "Arquivo não encontrado.")
         try:
@@ -275,6 +301,10 @@ class Manipulador(BaseHTTPRequestHandler):
         caminho = partes.path
         manual: SessaoManual = self.server.manual  # type: ignore[attr-defined]
         raiz: Path = self.server.raiz  # type: ignore[attr-defined]
+        if caminho.startswith("/api/privado") and self._rotas_privado(caminho, {}, raiz):
+            return
+        if privado.pedido_oculto(raiz, {k: (v if k in ("rel", "rels") else v[0]) for k, v in consulta.items() if k != "r"}):
+            return self._negar(404, "Não encontrado.")
 
         if caminho == "/":
             try:
@@ -419,6 +449,11 @@ class Manipulador(BaseHTTPRequestHandler):
         manual: SessaoManual = self.server.manual  # type: ignore[attr-defined]
         raiz: Path = self.server.raiz  # type: ignore[attr-defined]
         caminho = partes.path
+        if caminho.startswith("/api/privado"):
+            if self._rotas_privado(caminho, dados, raiz):
+                return
+        elif privado.pedido_oculto(raiz, dados):
+            return self._negar(404, "Não encontrado.")
 
         if caminho == "/api/lidos":                            # marca/desmarca um capítulo como lido
             rel = dados.get("rel")
@@ -439,13 +474,6 @@ class Manipulador(BaseHTTPRequestHandler):
             if gravou:                                         # o progresso da obra acompanha a leitura, sem ação manual
                 historico.anotar_capitulo(pasta_do_capitulo(raiz, rel), lido=True, pos={"p": dados.get("p"), "t": dados.get("n"), "f": dados.get("f")}, t=dados.get("t"))
             return self._json(200, {"ok": True, "gravou": gravou})
-
-        if caminho == "/api/historico/estado":                 # quero ler / lendo / concluída (da OBRA)
-            obra, estado = str(dados.get("obra", "")), str(dados.get("estado", ""))
-            if not obra or "/" in obra or obra.startswith(".") or not (raiz / obra).is_dir() or estado not in historico.ESTADOS:
-                return self._negar(400, "Obra ou estado inválido.")
-            historico.definir_estado(obra, estado, dados.get("t"))
-            return self._json(200, {"ok": True})
 
         if caminho == "/api/verificacao/iniciar":                # só descobre: nada é baixado nem traduzido
             nomes = dados.get("obras")

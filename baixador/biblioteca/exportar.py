@@ -87,12 +87,12 @@ def gerar_zip(raiz: Path, caps: List[Dict[str, Any]], saida: BinaryIO, compacto:
 MAX_CAPITULOS = 500
 
 
-def selecionar(raiz: Path, rels: List[str], obra: str = "") -> List[Tuple[str, Dict[str, Any]]]:
+def selecionar(raiz: Path, rels: List[str], obra: str = "", liberado: Optional[bool] = None) -> List[Tuple[str, Dict[str, Any]]]:
     """Capítulos da biblioteca pedidos por caminho (`rels`) ou por obra inteira, em ordem estável: [(nome da obra, capítulo)]."""
     pedidos = {r[:300] for r in rels}
     obra = obra[:120]
     todos = [
-        (o["nome"], c) for o in acervo.listar(raiz)["obras"]
+        (o["nome"], c) for o in acervo.listar(raiz, liberado)["obras"]
         if not obra or organizacao._chave(o["nome"]) == organizacao._chave(obra)
         for c in o["capitulos"] if (not pedidos or c["rel"] in pedidos)
     ]
@@ -100,10 +100,10 @@ def selecionar(raiz: Path, rels: List[str], obra: str = "") -> List[Tuple[str, D
     return todos[:MAX_CAPITULOS]
 
 
-def zip_temporario(raiz: Path, rels: List[str], obra: str = "", compacto: bool = False) -> Optional[Tuple[BinaryIO, int, str]]:
+def zip_temporario(raiz: Path, rels: List[str], obra: str = "", compacto: bool = False, liberado: Optional[bool] = None) -> Optional[Tuple[BinaryIO, int, str]]:
     """Monta o ZIP num arquivo temporário (não na memória). Devolve (arquivo posicionado no início, tamanho, nome sugerido)
     ou None se não houver nada para exportar. Quem recebe o arquivo deve fechá-lo."""
-    todos = selecionar(raiz, rels, obra)
+    todos = selecionar(raiz, rels, obra, liberado)
     if not todos:
         return None
     arquivo = tempfile.TemporaryFile()

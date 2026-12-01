@@ -8,7 +8,7 @@ function el(tag, classe, texto) { const e = document.createElement(tag); if (cla
 let _t = null;
 function aviso(t) { const x = $('toast'); x.textContent = t; x.hidden = false; clearTimeout(_t); _t = setTimeout(() => { x.hidden = true; }, 3000); }
 
-const H = Sincronia.criar(localStorage);                       // histórico local (posição, lido, estado da obra), sincronizado com o notebook
+const H = Sincronia.criar(localStorage);                       // histórico local (posição e lido), sincronizado com o notebook
 const enviarSync = (corpo) => fetch('/api/app/sincronia', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(corpo)}).then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))));
 const sincronizar = H.automatico(enviarSync, () => { if (dados.versao) desenhar(); });   // sem botões: ao abrir, ao voltar à página, ao reconectar e a cada 20 s
 H.aoMudarEstado((e) => { const x = $('sync-hist'); if (x) x.textContent = Sincronia.TEXTO_ESTADO[e]; });
@@ -56,7 +56,6 @@ function cartaoObra(o) {
   const nome = b.querySelector('.capa-nome'); nome.remove();
   const tr = el('span', 'capa-trilho'); const barra = el('i'); barra.style.width = (n ? Math.round(feitas / n * 100) : 0) + '%'; tr.append(barra);
   meta.append(nome, el('span', 'capa-sub', `${n} capítulo${n === 1 ? '' : 's'}${feitas ? ' · ' + feitas + ' traduzido' + (feitas === 1 ? '' : 's') : ''}`), tr);
-  const est = H.estadoDaObra(o.nome); if (est) meta.insertBefore(el('span', 'capa-estado', Sincronia.ROTULOS[est]), meta.children[1]);
   b.append(meta);
   return b;
 }
@@ -77,10 +76,7 @@ function desenharObra(o) {
   const ler = el('button', 'btn principal'); ler.type = 'button'; ler.innerHTML = ic('ler');
   ler.append(el('span', '', ultimo && o.capitulos.some((c) => c.rel === ultimo) ? 'Continuar' : 'Ler'));
   ler.addEventListener('click', () => abrir(o, continuar(o)));
-  const selE = el('select', 'bib-estado'); selE.setAttribute('aria-label', 'Estado da obra');
-  Object.entries(Sincronia.ROTULOS).forEach(([v, t]) => { const op = el('option', '', v ? t : 'Estado: —'); op.value = v; selE.append(op); });
-  selE.value = H.estadoDaObra(o.nome); selE.addEventListener('change', () => { H.definirEstado(o.nome, selE.value); sincronizar(true); });
-  const acoes = el('div', 'obra-hero-acoes'); acoes.append(ler, selE);
+  const acoes = el('div', 'obra-hero-acoes'); acoes.append(ler);
   hero.append(capa, nome, res, prog, acoes);
   ficha.append(volta, hero);
 
@@ -132,15 +128,14 @@ function desenhar() {
   } else if (obra) {
     caixa.className = 'linhas'; caixa.replaceChildren(desenharObra(obra));
   } else {
-    const sel = $('bib-estado').value, visiveis = dados.obras.filter((o) => (!filtro || norm(o.nome).includes(norm(filtro))) && (!sel || (sel === 'sem' ? !H.estadoDaObra(o.nome) : H.estadoDaObra(o.nome) === sel)));
+    const visiveis = dados.obras.filter((o) => !filtro || norm(o.nome).includes(norm(filtro)));
     caixa.className = visiveis.length ? 'capas' : 'linhas';
-    const continuar = !filtro && !sel && blocoContinuar();
-    caixa.replaceChildren(...(continuar ? [continuar] : []), ...(visiveis.length ? visiveis.map(cartaoObra) : [el('p', 'bib-vazio-filtro', filtro ? `Nenhuma obra com “${filtro}”.` : 'Nenhuma obra neste estado.')]));
+    const continuar = !filtro && blocoContinuar();
+    caixa.replaceChildren(...(continuar ? [continuar] : []), ...(visiveis.length ? visiveis.map(cartaoObra) : [el('p', 'bib-vazio-filtro', `Nenhuma obra com “${filtro}”.`)]));
   }
   devolverRolagens(rol);
   if (focoBusca) { const i = $('bib-busca-cap'); if (i) { i.focus({preventScroll: true}); i.setSelectionRange(i.value.length, i.value.length); } }
 }
-$('bib-estado').addEventListener('change', desenhar);
 $('bib-filtro').addEventListener('input', () => { filtro = $('bib-filtro').value.trim(); desenhar(); });
 
 function chip(texto, classe) { $('sync').textContent = texto; $('sync').className = 'chip ' + classe; }

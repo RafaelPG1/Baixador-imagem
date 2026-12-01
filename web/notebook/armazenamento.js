@@ -39,14 +39,14 @@ const Armazenamento = (() => {
         lixeira(sec);
       });
       const del = btn('Apagar de vez', 'pequeno', async () => {
-        if (!confirm('Apagar de vez? Isto não pode ser desfeito.')) return;
+        if (!await Dialogo.confirmar('Apagar de vez este item da lixeira?\nIsto não pode ser desfeito.', {titulo: 'Apagar de vez', ok: 'Apagar', perigo: true})) return;
         try { await chamar('/api/lixeira/apagar', {id: m.id}); } catch (e) { aviso(e.message); }
         lixeira(sec);
       });
       caixa.append(info, rest, del); return caixa;
     });
     const esv = btn('Esvaziar lixeira', 'pequeno', async () => {
-      if (!confirm(`Apagar de vez os ${r.itens.length} item(ns) da lixeira? Isto não pode ser desfeito.`)) return;
+      if (!await Dialogo.confirmar(`Apagar de vez os ${r.itens.length} item(ns) da lixeira?\nIsto não pode ser desfeito.`, {titulo: 'Esvaziar lixeira', ok: 'Esvaziar', perigo: true})) return;
       try { await chamar('/api/lixeira/esvaziar', {}); } catch (e) { aviso(e.message); }
       lixeira(sec);
     });

@@ -29,7 +29,7 @@ from typing import Any, Dict, List, Optional
 from urllib.parse import parse_qs, quote, unquote, urlencode, urlsplit
 
 from baixador.biblioteca import acervo as biblioteca
-from baixador.biblioteca import exportar, historico
+from baixador.biblioteca import exportar, historico, privado
 from baixador.biblioteca.capitulo import dados_do_capitulo, pasta_do_capitulo
 from baixador.servidor.base import CSS, ESTATICOS_LEITOR, JS, TIPOS_IMAGEM, ServidorSilencioso, ler_capa, ler_web, pagina_leitor
 
@@ -155,6 +155,7 @@ class _Manipulador(BaseHTTPRequestHandler):
             self.send_header("Access-Control-Expose-Headers", "Content-Disposition, Content-Length")
 
     def _json(self, status: int, objeto: Any) -> None:
+        objeto = privado.limpar(self.server.raiz, objeto, liberado=self._priv())  # type: ignore[attr-defined]   # o celular nunca mostra obra privada
         self._enviar(status, "application/json; charset=utf-8", json.dumps(objeto).encode("utf-8"))
 
     def _pagina_erro(self, status: int, texto: str) -> None:
@@ -172,13 +173,45 @@ class _Manipulador(BaseHTTPRequestHandler):
 
     do_PUT = do_DELETE = do_PATCH = _recusar  # type: ignore[assignment]
 
+    def _priv(self) -> bool:
+        """Este aparelho abriu a área privada? (token do cabeçalho X-Privado, dado por /api/app/privado/abrir)."""
+        return privado.token_valido(self.headers.get("X-Privado", ""))
+
+    def _corpo_json(self) -> Optional[Dict[str, Any]]:
+        try:
+            tamanho = int(self.headers.get("Content-Length", "0"))
+            if not 0 < tamanho <= 1048576:
+                raise ValueError
+            dados = json.loads(self.rfile.read(tamanho))
+            if not isinstance(dados, dict):
+                raise ValueError
+            return dados
+        except (ValueError, OSError):
+            self.close_connection = True
+            self._json(400, {"erro": "Pedido inválido."})
+            return None
+
+    def _privado(self, caminho: str, dados: Dict[str, Any]) -> None:
+        """/api/app/privado[/abrir|/fechar]: senha do .env → token só deste aparelho; o notebook aberto não abre o celular."""
+        token = self.headers.get("X-Privado", "")
+        if caminho.endswith("/abrir"):
+            novo, motivo = privado.abrir_celular(str(dados.get("senha", ""))[:200])
+            return self._json(200, {"ok": True, "token": novo, "restante": privado.restante_token(novo)}) if novo else self._json(200, {"ok": False, "erro": motivo})   # 200: o app trata 401/403 como "chave/endereço recusado"
+        if caminho.endswith("/fechar"):
+            privado.fechar_celular(token)
+            return self._json(200, {"ok": True})
+        self._json(200, {"configurado": privado.configurado(), "aberto": privado.token_valido(token), "restante": privado.restante_token(token)})
+
     def do_POST(self) -> None:
-        """Única escrita aceita: /api/app/sincronia (histórico de leitura do aparelho). Exige a chave; não toca em nenhum arquivo da biblioteca."""
+        """Escritas aceitas: /api/app/sincronia (histórico de leitura do aparelho) e /api/app/privado/{abrir,fechar}. Exigem a chave; não tocam em arquivo da biblioteca."""
         partes = urlsplit(self.path)
-        if partes.path != "/api/app/sincronia":
+        if partes.path not in ("/api/app/sincronia", "/api/app/privado/abrir", "/api/app/privado/fechar"):
             return self._recusar()
         if self._liberado(parse_qs(partes.query)) is None:
             return
+        if partes.path.startswith("/api/app/privado"):
+            dados = self._corpo_json()
+            return None if dados is None else self._privado(partes.path, dados)
         try:
             tamanho = int(self.headers.get("Content-Length", "0"))
             if not 0 < tamanho <= 1048576:
@@ -200,7 +233,7 @@ class _Manipulador(BaseHTTPRequestHandler):
             self.send_header("Access-Control-Allow-Origin", origem)
             self.send_header("Vary", "Origin")
             self.send_header("Access-Control-Allow-Methods", "GET, HEAD, POST")
-            self.send_header("Access-Control-Allow-Headers", "Authorization, Content-Type")
+            self.send_header("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Privado")
             self.send_header("Access-Control-Max-Age", "600")
             self.send_header("Content-Length", "0")
             self.end_headers()
@@ -267,6 +300,10 @@ class _Manipulador(BaseHTTPRequestHandler):
             self.close_connection = True
             return self._enviar(303, "text/plain; charset=utf-8", b"", extras={**extras, "Location": destino})
 
+        if caminho == "/api/app/privado":
+            return self._privado(caminho, {})
+        if privado.pedido_oculto(servidor.raiz, {k: (v if k in ("rel", "rels") else v[0]) for k, v in consulta.items() if v}, liberado=self._priv()):
+            return self._json(404, {"erro": "Não encontrado."})
         if caminho == "/":
             return self._enviar(200, "text/html; charset=utf-8", ler_web("celular/leitura.html"))
         if caminho in ESTATICOS:
@@ -290,7 +327,7 @@ class _Manipulador(BaseHTTPRequestHandler):
             rels, obra = consulta.get("rel", []), (consulta.get("obra") or [""])[0]
             if not (rels or obra):
                 return self._json(400, {"erro": "Escolha capítulos (rel=) ou uma obra (obra=)."})
-            pronto = exportar.zip_temporario(servidor.raiz, rels, obra, (consulta.get("compacto") or [""])[0] == "1")
+            pronto = exportar.zip_temporario(servidor.raiz, rels, obra, (consulta.get("compacto") or [""])[0] == "1", self._priv())
             if pronto is None:
                 return self._json(404, {"erro": "Nenhum capítulo encontrado."})
             arquivo, tamanho, nome = pronto
@@ -313,7 +350,7 @@ class _Manipulador(BaseHTTPRequestHandler):
             except OSError:
                 return self._json(404, {"erro": "APK indisponível."})
         if caminho == "/api/biblioteca":
-            return self._json(200, biblioteca.listar(servidor.raiz))
+            return self._json(200, biblioteca.listar(servidor.raiz, liberado=self._priv()))
         if caminho == "/api/versao":
             return self._json(200, {"versao": biblioteca.versao(servidor.raiz)})
         if caminho.startswith("/ler/"):
@@ -328,6 +365,8 @@ class _Manipulador(BaseHTTPRequestHandler):
         except (OSError, ValueError, RuntimeError):
             return self._json(404, {"erro": "Arquivo não encontrado."})
         tipo = TIPOS.get(alvo.suffix.lower())
+        if privado.menciona(raiz, [str(alvo.relative_to(raiz)) if alvo.is_relative_to(raiz) else ""], liberado=self._priv()):
+            return self._json(404, {"erro": "Arquivo não encontrado."})
         if (
             tipo is None or not alvo.is_file() or alvo.name.startswith(".")
             or alvo == raiz or not alvo.is_relative_to(raiz)

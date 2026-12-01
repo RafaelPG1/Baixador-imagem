@@ -5,15 +5,15 @@ import { createRequire } from 'node:module';
 const S = createRequire(import.meta.url)('../../web/compartilhado/sincronia.js');
 const mem = () => { const m = new Map(); return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)), removeItem: (k) => m.delete(k), get length() { return m.size; }, key: (i) => [...m.keys()][i] }; };
 
-test('mais novo vence nos dois sentidos (posição, estado e lido)', () => {
+test('mais novo vence nos dois sentidos (posição e lido)', () => {
   const st = mem(), h = S.criar(st);
-  h.gravar({ posicoes: { 'O/1': { p: 5, n: 9, f: 0.2, t: 2000 } }, lidos: { 'O/1': { v: true, t: 2000 } }, estados: { O: { e: 'lendo', t: 2000 } } });
+  h.gravar({ posicoes: { 'O/1': { p: 5, n: 9, f: 0.2, t: 2000 } }, lidos: { 'O/1': { v: true, t: 2000 } } });
   st.setItem('lido:O/1', '1');
-  h.mesclar({ posicoes: { 'O/1': { p: 1, n: 9, f: 0, t: 1000 }, 'O/2': { p: 3, n: 4, f: 0.5, t: 500 } }, lidos: { 'O/1': { v: false, t: 1500 } }, estados: { O: { e: 'quero', t: 1999 } } });
+  h.mesclar({ posicoes: { 'O/1': { p: 1, n: 9, f: 0, t: 1000 }, 'O/2': { p: 3, n: 4, f: 0.5, t: 500 } }, lidos: { 'O/1': { v: false, t: 1500 } } });
   const r = h.ler();
   assert.equal(r.posicoes['O/1'].p, 5);            // dado velho do notebook não sobrescreve
   assert.equal(r.posicoes['O/2'].p, 3);            // item novo entra
-  assert.equal(r.estados.O.e, 'lendo');
+  assert.equal('estados' in r, false);              // o estado da obra (quero ler/lendo/concluída) foi removido do sistema
   assert.equal(st.getItem('lido:O/1'), '1');
   h.mesclar({ lidos: { 'O/1': { v: false, t: 3000 } } });
   assert.equal(st.getItem('lido:O/1'), null);      // decisão mais nova vale e a lista (lido:) acompanha
@@ -36,14 +36,13 @@ test('última leitura ignora capítulo terminado; sincronizar não roda em paral
   assert.equal(n, 1);
 });
 
-test('estado inválido é recusado', () => {
-  const h = S.criar(mem()); h.definirEstado('O', 'lixo'); assert.equal(h.estadoDaObra('O'), '');
-  h.definirEstado('O', 'lendo'); assert.equal(h.estadoDaObra('O'), 'lendo');
+test('o estado da obra não existe mais na API de sincronia', () => {
+  const h = S.criar(mem()); assert.equal(h.definirEstado, undefined); assert.equal(h.estadoDaObra, undefined); assert.equal(S.ROTULOS, undefined);
 });
 
 test('fichas das obras: cópia mais nova entra, velha não sobrescreve, nada some', () => {
   const h = S.criar(mem());
-  h.gravar({ posicoes: {}, lidos: {}, estados: {}, obras: { a: { nome: 'A', baixado: '5', t_atualizado: 2000 } } });
+  h.gravar({ posicoes: {}, lidos: {}, obras: { a: { nome: 'A', baixado: '5', t_atualizado: 2000 } } });
   h.mesclar({ obras: { a: { nome: 'A', baixado: '1', t_atualizado: 1000 }, b: { nome: 'B', t_atualizado: 10 }, c: 'lixo' } });
   const o = h.ler().obras;
   assert.equal(o.a.baixado, '5');                  // a velha do notebook não sobrescreve
@@ -57,7 +56,7 @@ test('fichas das obras: cópia mais nova entra, velha não sobrescreve, nada som
 test('indicador: sincronizando → sincronizado; falha → aguardando; resposta quebrada não grava', async () => {
   const st = mem(), h = S.criar(st), vistos = [];
   h.aoMudarEstado((e) => vistos.push(e));
-  await h.sincronizar(async () => ({ posicoes: {}, lidos: {}, estados: {}, obras: {} }), true);
+  await h.sincronizar(async () => ({ posicoes: {}, lidos: {}, obras: {} }), true);
   assert.deepEqual(vistos, ['aguardando', 'sincronizando', 'sincronizado']);
   const antes = st.getItem('baixador.hist');
   await assert.rejects(h.sincronizar(async () => { throw new Error('sem rede'); }, true));
@@ -68,7 +67,7 @@ test('indicador: sincronizando → sincronizado; falha → aguardando; resposta 
 
 test('sincronizações simultâneas viram uma só (sem duplicar envio)', async () => {
   const h = S.criar(mem()); let envios = 0;
-  const enviar = async () => { envios++; await new Promise((r) => setTimeout(r, 20)); return { posicoes: {}, lidos: {}, estados: {}, obras: {} }; };
+  const enviar = async () => { envios++; await new Promise((r) => setTimeout(r, 20)); return { posicoes: {}, lidos: {}, obras: {} }; };
   await Promise.all([h.sincronizar(enviar, true), h.sincronizar(enviar, true), h.sincronizar(enviar, true)]);
   assert.equal(envios, 1);
 });

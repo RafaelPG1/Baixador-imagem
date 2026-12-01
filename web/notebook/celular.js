@@ -43,8 +43,8 @@ $('cel-lembrar').addEventListener('change', () => {
   if (celular.ligado) celularChamar('/api/celular/ligar', {lembrar: $('cel-lembrar').checked});
   else celularChamar('/api/celular/desligar', {lembrar: $('cel-lembrar').checked});
 });
-$('cel-trocar').addEventListener('click', () => {
-  if (confirm('Trocar a chave? O QR code atual e os celulares já autorizados deixam de funcionar; será preciso ler o novo QR.')) celularChamar('/api/celular/trocar-chave');
+$('cel-trocar').addEventListener('click', async () => {
+  if (await Dialogo.confirmar('O QR code atual e os celulares já autorizados deixam de funcionar.\nSerá preciso ler o novo QR.', {titulo: 'Trocar a chave?', ok: 'Trocar', perigo: true})) celularChamar('/api/celular/trocar-chave');
 });
 $('cel-copiar').addEventListener('click', async () => {
   try { await navigator.clipboard.writeText(celular.url); aviso('Endereço copiado.'); } catch (_) { aviso('Selecione o endereço e copie com Ctrl+C.'); }
