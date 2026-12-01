@@ -109,7 +109,29 @@ def _listar(raiz: Path) -> Dict[str, Any]:
             "faltando": _faltando([c["numero"] for c in caps]),
             "quando": g["quando"],
         })
+    usadas = {o["pasta"] for o in obras if o["pasta"]}
+    for o in sorted(_obras_sem_capitulos(Path(raiz), usadas, {org._chave(g["nome"]) for g in grupos.values()}), key=lambda x: -x["quando"]):
+        obras.append(o)
     return {"obras": obras, "versao": versao(raiz)}
+
+
+def _obras_sem_capitulos(raiz: Path, usadas: set, nomes: set) -> List[Dict[str, Any]]:
+    """Obras que só têm o `obra.json` (e a capa): os capítulos foram apagados porque acabaram, e a obra espera os próximos. Continuam na lista
+    (com `capitulos` vazio) para a verificação ver o que saiu depois do último capítulo que a pessoa teve (guardado em `registros.json`)."""
+    achadas = []
+    for sub in _subpastas(raiz):
+        if sub.name in usadas or not (sub / dados_obra.NOME_ARQUIVO).is_file() or _varrer_pasta_tem_capitulos(sub) or any(Path(n).stem.lower() != "capa" for n in listar_imagens_em(sub)):
+            continue
+        nome = str(dados_obra.ler(sub).get("nome") or sub.name)
+        if org._chave(nome) in nomes:
+            continue                                              # a mesma obra já aparece por outra pasta
+        arq = capa.achar(sub)
+        achadas.append({
+            "nome": nome, "cor": _indice_de_cor(nome), "capitulos": [], "pasta": sub.name, "url": dados_obra.url_principal(sub), "ultima_url": "",
+            "capa": arq.name if arq else None, "capa_v": int(_mtime(arq)) if arq else 0, "traduzidos": 0, "faltando": [],
+            "quando": _mtime(sub / dados_obra.NOME_ARQUIVO) / 1e9, "vazia": True,
+        })
+    return achadas
 
 
 # ----------------------------------------------------------------------------- versão (sincronização)
@@ -430,7 +452,15 @@ def excluir_obra(raiz: Path, nome: str) -> Dict[str, Any]:
         raise ErroBaixador("Informe a obra.")
     caps = [c for c in _varrer(raiz) if org._chave(c["obra"] or "Sem obra") == chave]
     if not caps:
-        raise ErroBaixador("Obra não encontrada.")
+        vazia = next((o for o in listar_tudo(raiz)["obras"] if o.get("vazia") and org._chave(o["nome"]) == chave), None)   # só obra.json/capa: vai para a lixeira
+        pasta = raiz / vazia["pasta"] if vazia else None
+        if not pasta or not _dentro(raiz, pasta) or pasta.is_symlink():
+            raise ErroBaixador("Obra não encontrada.")
+        id_ = lixeira.enviar(raiz, [], nome, "obra", [e for e in pasta.iterdir() if e.is_file() and not e.name.startswith(".")])
+        if not any(f.is_file() for f in pasta.rglob("*")):
+            _apagar_arvore(pasta)
+        esquecer_versao()
+        return {"capitulos": 0, "pastas": [], "lixeira": id_}
     for c in caps:
         if not _dentro(raiz, c["pasta"]) or c["pasta"].is_symlink():
             raise ErroBaixador("Uma das pastas da obra está fora da biblioteca. Nada foi apagado.")
@@ -479,6 +509,9 @@ def excluir_capitulos(raiz: Path, obra: str, rels: List[str]) -> Dict[str, Any]:
     apagados: List[str] = []
     erros: List[str] = []
     try:
+        from baixador.biblioteca import verificacao
+
+        verificacao.lembrar_ultimo(raiz, alvos[0]["obra"] or obra)         # se acabarem todos, a obra continua na lista lembrando até onde foi
         id_ = lixeira.enviar(raiz, [c["pasta"] for c in alvos], alvos[0]["obra"] or obra, "capitulos")   # lixeira: dá para restaurar em 14 dias
         apagados = [c["rel"] for c in alvos]
     except OSError as erro:

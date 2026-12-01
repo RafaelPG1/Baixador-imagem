@@ -224,36 +224,46 @@
     if (toque && agora - toque.quando < 320 && Math.abs(t.clientX - toque.x) < 30 && Math.abs(t.clientY - toque.y) < 30 && Math.abs(window.scrollY - toque.sy) < 2) { toque = null; mostrarOuEsconder(); }
     else toque = { quando: agora, x: t.clientX, y: t.clientY, sy: window.scrollY };
   }, { passive: true });
-  /* ---------- zoom com dois dedos: abrir os dedos aumenta (até 4x), fechar volta; perto de 1x encaixa no tamanho padrão ---------- */
-  var zoom = 1, larguraBase = 0, pinca = null, ZOOM_MAX = 4;
+  /* ---------- zoom com dois dedos: abrir os dedos aumenta (até 4x), fechar volta; perto de 1x encaixa no tamanho padrão ----------
+     Como visualizadores de imagem: o ponto entre os dedos fica parado e o zoom cresce a partir dele. Vertical = rolagem da página;
+     horizontal = deslocamento próprio (margem negativa em `panX`), sem depender da rolagem lateral do navegador. Com zoom, um dedo só também arrasta de lado. */
+  var zoom = 1, larguraBase = 0, panX = 0, pinca = null, arrasto = null, ZOOM_MAX = 4;
   function distancia(t) { return Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY); }
+  function largTela() { return document.documentElement.clientWidth; }
+  function posicionar() { principal.style.margin = zoom === 1 ? '' : '0 0 0 ' + (-panX) + 'px'; }
   function aplicarZoom(z, mx, my) {
     var r = principal.getBoundingClientRect(), fx = (mx - r.left) / r.width, fy = (my - r.top) / r.height;
     zoom = z;
     principal.style.width = z === 1 ? '' : Math.round(larguraBase * z) + 'px';
-    principal.style.margin = z === 1 ? '' : '0';
-    document.body.style.overflowX = z === 1 ? '' : 'auto';
-    var n = principal.getBoundingClientRect();
-    window.scrollBy(n.left + fx * n.width - mx, n.top + fy * n.height - my);   // o ponto sob os dedos fica no lugar
+    var nl = larguraBase * z;
+    panX = z === 1 ? 0 : Math.min(Math.max(0, fx * nl - mx), Math.max(0, nl - largTela()));   // o ponto sob os dedos fica no lugar
+    posicionar();
+    window.scrollBy(0, principal.getBoundingClientRect().top + fy * principal.getBoundingClientRect().height - my);
   }
   principal.addEventListener('touchstart', function (e) {
+    arrasto = e.touches.length === 1 ? { x: e.touches[0].clientX } : null;
     if (e.touches.length !== 2) { pinca = null; return; }
     if (zoom === 1) larguraBase = principal.offsetWidth;
     pinca = { d: distancia(e.touches), z: zoom };
   }, { passive: true });
   principal.addEventListener('touchmove', function (e) {
-    if (!pinca || e.touches.length !== 2) return;
-    if (e.cancelable) e.preventDefault();
-    var t = e.touches, z = Math.min(ZOOM_MAX, Math.max(1, pinca.z * distancia(t) / pinca.d));
-    if (z !== zoom) aplicarZoom(z, (t[0].clientX + t[1].clientX) / 2, (t[0].clientY + t[1].clientY) / 2);
+    var t = e.touches;
+    if (pinca && t.length === 2) {
+      if (e.cancelable) e.preventDefault();
+      var z = Math.min(ZOOM_MAX, Math.max(1, pinca.z * distancia(t) / pinca.d));
+      if (z !== zoom) aplicarZoom(z, (t[0].clientX + t[1].clientX) / 2, (t[0].clientY + t[1].clientY) / 2);
+    } else if (arrasto && t.length === 1 && zoom > 1) {
+      panX = Math.min(Math.max(0, panX - (t[0].clientX - arrasto.x)), larguraBase * zoom - largTela()); arrasto.x = t[0].clientX; posicionar();
+    }
   }, { passive: false });
   principal.addEventListener('touchend', function (e) {
+    if (e.touches.length === 1) arrasto = { x: e.touches[0].clientX };          // soltou um dos dois dedos: o que sobrou continua arrastando
     if (!pinca || e.touches.length >= 2) return;
     pinca = null;
-    if (zoom < 1.08) aplicarZoom(1, innerWidth / 2, innerHeight / 2);          // quase no padrão: volta ao padrão
+    if (zoom < 1.08) aplicarZoom(1, largTela() / 2, innerHeight / 2);          // quase no padrão: volta ao padrão
   }, { passive: true });
   var larguraTela = innerWidth;
-  window.addEventListener('resize', function () { if (innerWidth === larguraTela) return; larguraTela = innerWidth; if (zoom !== 1) aplicarZoom(1, innerWidth / 2, innerHeight / 2); });   // girar a tela volta ao padrão (a barra de endereço mexe só na altura)
+  window.addEventListener('resize', function () { if (innerWidth === larguraTela) return; larguraTela = innerWidth; if (zoom !== 1) aplicarZoom(1, largTela() / 2, innerHeight / 2); });   // girar a tela volta ao padrão (a barra de endereço mexe só na altura)
   botaoLista.addEventListener('click', function () {
     var abrir = painel.hidden; painel.hidden = !abrir; botaoLista.setAttribute('aria-expanded', abrir ? 'true' : 'false');
     if (abrir) { var atual = painel.querySelector('[aria-current=true]'); if (atual) atual.scrollIntoView({ block: 'center' }); }

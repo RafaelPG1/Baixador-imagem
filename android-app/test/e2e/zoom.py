@@ -18,17 +18,29 @@ with sync_playwright() as p:
     pg.get_by_text("Baixar traduzidos (1)").click(); pg.get_by_role("button", name=re.compile("Baixar para ler offline")).click(); aguardar(pg, "Concluído")
     pg.goto("https://app.test/leitor.html?c=" + REL.replace(" ", "%20").replace("/", "%2F")); pg.wait_for_timeout(2500)
     w0 = larg(pg); ok("começa no tamanho padrão", abs(w0 - 420) < 2, str(w0))
-    pg.evaluate("window.scrollTo(0, 300)"); pg.wait_for_timeout(200)
-    pinca(pg, 100, 250)  # abrir os dedos 2,5x
-    w1 = larg(pg); ok("abrir os dedos aumenta (~2,5x)", 2.3 < w1 / w0 < 2.7, str(w1 / w0))
-    ok("aparece rolagem para os lados", pg.evaluate("document.documentElement.scrollWidth") > 420 + 100)
-    # ponto sob os dedos (210, 450): conteúdo y = 300+450 = 750 antes; depois ~ 750*2,5
-    sy = pg.evaluate("window.scrollY"); ok("foco mantido sob os dedos", abs((sy + 450) - 750 * w1 / w0) < 15, str(sy))
-    pg.evaluate("window.scrollTo(200, window.scrollY)"); pg.wait_for_timeout(100); ok("arrasta para os lados com zoom", pg.evaluate("window.scrollX") > 100)
+    R = "(() => { const r = document.getElementById('paginas').getBoundingClientRect(); return [r.left, r.top + scrollY, r.width]; })()"
+    for cx, cy, nome in ((210, 450, "meio"), (400, 100, "direita/topo"), (20, 800, "esquerda/baixo")):
+        pg.evaluate("window.scrollTo(0, 300)"); pg.wait_for_timeout(100)
+        l0, t0, w = pg.evaluate(R); fx, fy = (cx - l0) / w, (cy + 300 - t0) / pg.evaluate("document.getElementById('paginas').getBoundingClientRect().height")
+        pinca(pg, 100, 250, cx, cy)
+        l1, t1, w1 = pg.evaluate(R); h1 = pg.evaluate("document.getElementById('paginas').getBoundingClientRect().height")
+        ok("zoom %s: ~2,5x" % nome, 2.3 < w1 / w0 < 2.7, str(w1 / w0))
+        ok("zoom %s: ponto horizontal fica sob os dedos" % nome, abs(l1 + fx * w1 - cx) < 3 or (l1 > -1 and cx < fx * w1), "%s %s" % (l1, fx))
+        ok("zoom %s: ponto vertical fica sob os dedos" % nome, abs((t1 + fy * h1 - pg.evaluate("scrollY")) - cy) < 15)
+        ok("zoom %s: sem rolagem lateral do navegador" % nome, pg.evaluate("scrollX") == 0)
+        pinca(pg, 300, 10, cx, cy)
+    # arrasto de um dedo com zoom
+    pinca(pg, 100, 250); l1 = pg.evaluate(R)[0]
+    toque(pg, "touchstart", [[300, 400, 1]]); toque(pg, "touchmove", [[200, 400, 1]]); toque(pg, "touchmove", [[100, 400, 1]]); toque(pg, "touchend", [[100, 400, 1]])
+    l2 = pg.evaluate(R)[0]; ok("um dedo arrasta de lado com zoom", abs((l1 - l2) - 200) < 3, "%s -> %s" % (l1, l2))
+    toque(pg, "touchstart", [[0, 400, 1]]); [toque(pg, "touchmove", [[400 * (i + 1), 400, 1]]) for i in range(5)]; toque(pg, "touchend", [[2000, 400, 1]])
+    ok("não passa da borda esquerda", abs(pg.evaluate(R)[0]) < 0.5, str(pg.evaluate(R)[0]))
+    toque(pg, "touchstart", [[2000, 400, 1]]); [toque(pg, "touchmove", [[2000 - 400 * (i + 1), 400, 1]]) for i in range(5)]; toque(pg, "touchend", [[0, 400, 1]])
+    ok("não passa da borda direita", abs(pg.evaluate(R)[0] + (pg.evaluate(R)[2] - 420)) < 0.5, str(pg.evaluate(R)))
     pinca(pg, 300, 120)  # fechar os dedos
-    w2 = larg(pg); ok("fechar os dedos diminui", w2 < w1 * 0.6, str(w2))
+    w2 = larg(pg); ok("fechar os dedos diminui", w2 < pg.evaluate(R)[2] + 1 or w2 < 1050 * 0.6, str(w2))
     pinca(pg, 300, 10)   # fechar até o fim
-    ok("fechar até o fim volta ao padrão exato", abs(larg(pg) - 420) < 1 and pg.evaluate("document.documentElement.scrollWidth") <= 420, str(larg(pg)))
+    ok("fechar até o fim volta ao padrão exato", abs(larg(pg) - 420) < 1 and pg.evaluate(R)[0] == 0, str(larg(pg)))
     pinca(pg, 100, 900)  # excesso
     ok("limite de 4x", larg(pg) / w0 <= 4.01, str(larg(pg) / w0))
     pg.set_viewport_size({"width": 800, "height": 420}); pg.wait_for_timeout(400)

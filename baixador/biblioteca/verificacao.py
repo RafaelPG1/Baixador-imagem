@@ -127,6 +127,17 @@ def _numeros_da_biblioteca(o: Dict[str, Any]) -> set:
     return {c["numero"] for c in o["capitulos"] if c["numero"] is not None}
 
 
+def _topo(raiz: Path, o: Dict[str, Any]) -> float:
+    """Maior número que a pessoa já teve: o da biblioteca ou, sem capítulos (apagados por terem acabado), o último guardado em registros.json."""
+    topo = max((float(n) for n in _numeros_da_biblioteca(o)), default=-1.0)
+    if not o["capitulos"]:
+        try:
+            topo = max(topo, float((_ler_registros(raiz).get(o["nome"]) or {}).get("ultimo", {}).get("numero")))
+        except (TypeError, ValueError):
+            pass
+    return topo
+
+
 def _url_de_amostra(raiz: Path, o: Dict[str, Any], ficha: Optional[Dict[str, Any]]) -> str:
     """Endereço de UM capítulo desta obra: é dele que se descobre como o site escreve os endereços dos capítulos."""
     for u in (ficha or {}).get("conhecidos", {}).values():
@@ -136,7 +147,7 @@ def _url_de_amostra(raiz: Path, o: Dict[str, Any], ficha: Optional[Dict[str, Any
         u = str(organizacao.ler_meta(Path(raiz) / c["rel"], copiar=False).get("url") or "")
         if u and cs.modelo_url(u):
             return u
-    return ""
+    return _ultimo_da_biblioteca(raiz, o, ficha)[1] if not o["capitulos"] else ""   # sem capítulos: o endereço do último que a pessoa teve (registros.json)
 
 
 def _ultimo_da_biblioteca(raiz: Path, o: Dict[str, Any], ficha: Optional[Dict[str, Any]]) -> Tuple[str, str]:
@@ -150,6 +161,8 @@ def _ultimo_da_biblioteca(raiz: Path, o: Dict[str, Any], ficha: Optional[Dict[st
         u = str(organizacao.ler_meta(Path(raiz) / c["rel"], copiar=False).get("url") or conhecidos.get(c["numero"]) or "")
         if u and cs.modelo_url(u):
             return c["numero"], u
+    if not o["capitulos"] and isinstance(reg.get("ultimo"), dict) and reg["ultimo"].get("numero") and reg.get("site"):   # obra sem capítulos (acabaram e foram apagados): vale o último que a pessoa teve
+        return str(reg["ultimo"]["numero"]), str(reg["site"]) + str(reg["ultimo"].get("url") or "")
     return "", ""
 
 
@@ -201,6 +214,21 @@ def _apagar_registro(raiz: Path, nome: str) -> None:
         os.replace(tmp, arq)
     except OSError:
         pass
+
+
+def lembrar_ultimo(raiz: Path, nome: str) -> None:
+    """Grava em registros.json o último capítulo que a obra tem AGORA. Chamado antes de apagar capítulos: se todos forem apagados (a obra acabou), a
+    próxima verificação sabe até onde a pessoa já foi e não oferece de novo o que ela já baixou."""
+    try:
+        o = next((x for x in acervo.listar_tudo(Path(raiz))["obras"] if x["nome"] == nome), None)
+        if not o or not o["capitulos"] or not o.get("pasta"):
+            return
+        reg = _ler_registros(raiz).get(nome) or {}
+        url = (str(reg["site"]) + str(reg["obra"])) if reg.get("site") and reg.get("obra") else (dados_obra.url_principal(Path(raiz) / o["pasta"]) or dados_obra.url_dos_capitulos(Path(raiz) / o["pasta"]) or "")
+        if url:
+            _registrar(raiz, nome, url, *_ultimo_da_biblioteca(raiz, o, historico.ficha(nome, url)))
+    except Exception:
+        pass                                                # atalho: não poder lembrar nunca impede apagar
 
 
 def _item(i: "cs.Item") -> Dict[str, str]:
@@ -255,7 +283,7 @@ def _verificar_obra(raiz: Path, o: Dict[str, Any], buscar: Callable[[str, int], 
     conhecidos = set((ficha or {}).get("conhecidos", {})) | na_biblioteca
     primeira = not (ficha or {}).get("t_descoberta") and not sonda      # a sonda só vê o que veio DEPOIS do último capítulo: sempre é novo
     if sonda:                                               # lista do navegador: novo = qualquer capítulo acima do último da biblioteca (vale para todos os grupos)
-        topo = max((float(n) for n in na_biblioteca), default=-1.0)
+        topo = _topo(raiz, o)
         achados = [i for i in indice.itens if float(i.numero) > topo]
     else:
         achados = [i for i in indice.itens if i.numero not in conhecidos] if not primeira else []

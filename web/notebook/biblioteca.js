@@ -31,6 +31,7 @@ function blocoContinuar() {
   return b;
 }
 function lerObra(o) {
+  if (!o.capitulos.length) return;                                              // obra sem capítulos (esperando os novos): nada para ler
   // 1º) o capítulo que você selecionou nesta obra; 2º) o primeiro liberado (traduzido) ainda não lido; 3º) o último liberado; 4º) o último baixado.
   const sel = escolhido && o.capitulos.find((c) => c.rel === escolhido);
   const liberados = o.capitulos.filter((c) => c.traduzido);

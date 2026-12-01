@@ -135,8 +135,8 @@ figure.mini figcaption { font-size: .75rem; padding: 6px 8px; word-break: break-
 figure.mini .abaixo { display: block; width: 100%; border: 0; border-top: 1px solid var(--borda); background: none; color: var(--texto); font: inherit; font-size: .75rem; min-height: 32px; cursor: pointer; }
 .etiqueta { display: inline-block; font-size: .7rem; font-weight: 700; padding: 1px 7px; margin-left: 6px; border-radius: 4px; background: var(--realce); color: var(--texto); }
 .etiqueta.ok { background: var(--fundo-ok); color: var(--ok); }
-#ampliada { position: fixed; inset: 0; background: rgb(0 0 0 / .85); display: grid; place-items: center; padding: 24px; z-index: 50; cursor: zoom-out; }
-#ampliada img { max-width: 100%; max-height: 100%; border-radius: 6px; background: #fff2; }
+#ampliada { position: fixed; inset: 0; background: rgb(0 0 0 / .85); overflow: auto; padding: 24px; z-index: 50; cursor: zoom-out; overscroll-behavior: contain; }   /* página muito alta (tira de webtoon): rola dentro da janela */
+#ampliada img { display: block; margin: 0 auto; max-width: 100%; height: auto; border-radius: 6px; background: #fff2; }
 
 /* ---- página da obra */
 .linhas { display: grid; gap: 0; border-top: 1px solid var(--borda); }

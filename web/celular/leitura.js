@@ -76,7 +76,7 @@ function desenharObra(o) {
   const ler = el('button', 'btn principal'); ler.type = 'button'; ler.innerHTML = ic('ler');
   ler.append(el('span', '', ultimo && o.capitulos.some((c) => c.rel === ultimo) ? 'Continuar' : 'Ler'));
   ler.addEventListener('click', () => abrir(o, continuar(o)));
-  const acoes = el('div', 'obra-hero-acoes'); acoes.append(ler);
+  const acoes = el('div', 'obra-hero-acoes'); if (o.capitulos.length) acoes.append(ler);   // sem capítulos (esperando os novos): sem botão de ler
   hero.append(capa, nome, res, prog, acoes);
   ficha.append(volta, hero);
 
