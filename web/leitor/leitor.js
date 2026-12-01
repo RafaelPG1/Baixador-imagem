@@ -224,6 +224,36 @@
     if (toque && agora - toque.quando < 320 && Math.abs(t.clientX - toque.x) < 30 && Math.abs(t.clientY - toque.y) < 30 && Math.abs(window.scrollY - toque.sy) < 2) { toque = null; mostrarOuEsconder(); }
     else toque = { quando: agora, x: t.clientX, y: t.clientY, sy: window.scrollY };
   }, { passive: true });
+  /* ---------- zoom com dois dedos: abrir os dedos aumenta (até 4x), fechar volta; perto de 1x encaixa no tamanho padrão ---------- */
+  var zoom = 1, larguraBase = 0, pinca = null, ZOOM_MAX = 4;
+  function distancia(t) { return Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY); }
+  function aplicarZoom(z, mx, my) {
+    var r = principal.getBoundingClientRect(), fx = (mx - r.left) / r.width, fy = (my - r.top) / r.height;
+    zoom = z;
+    principal.style.width = z === 1 ? '' : Math.round(larguraBase * z) + 'px';
+    principal.style.margin = z === 1 ? '' : '0';
+    document.body.style.overflowX = z === 1 ? '' : 'auto';
+    var n = principal.getBoundingClientRect();
+    window.scrollBy(n.left + fx * n.width - mx, n.top + fy * n.height - my);   // o ponto sob os dedos fica no lugar
+  }
+  principal.addEventListener('touchstart', function (e) {
+    if (e.touches.length !== 2) { pinca = null; return; }
+    if (zoom === 1) larguraBase = principal.offsetWidth;
+    pinca = { d: distancia(e.touches), z: zoom };
+  }, { passive: true });
+  principal.addEventListener('touchmove', function (e) {
+    if (!pinca || e.touches.length !== 2) return;
+    if (e.cancelable) e.preventDefault();
+    var t = e.touches, z = Math.min(ZOOM_MAX, Math.max(1, pinca.z * distancia(t) / pinca.d));
+    if (z !== zoom) aplicarZoom(z, (t[0].clientX + t[1].clientX) / 2, (t[0].clientY + t[1].clientY) / 2);
+  }, { passive: false });
+  principal.addEventListener('touchend', function (e) {
+    if (!pinca || e.touches.length >= 2) return;
+    pinca = null;
+    if (zoom < 1.08) aplicarZoom(1, innerWidth / 2, innerHeight / 2);          // quase no padrão: volta ao padrão
+  }, { passive: true });
+  var larguraTela = innerWidth;
+  window.addEventListener('resize', function () { if (innerWidth === larguraTela) return; larguraTela = innerWidth; if (zoom !== 1) aplicarZoom(1, innerWidth / 2, innerHeight / 2); });   // girar a tela volta ao padrão (a barra de endereço mexe só na altura)
   botaoLista.addEventListener('click', function () {
     var abrir = painel.hidden; painel.hidden = !abrir; botaoLista.setAttribute('aria-expanded', abrir ? 'true' : 'false');
     if (abrir) { var atual = painel.querySelector('[aria-current=true]'); if (atual) atual.scrollIntoView({ block: 'center' }); }

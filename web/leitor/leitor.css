@@ -18,7 +18,7 @@ figure .patch { position: absolute; inset: 0; width: 100%; height: 100%; pointer
 
 /* ---- controles flutuantes (escondidos até dar dois cliques na leitura) e barra de progresso lateral */
 body { overflow-x: hidden; }                       /* texto que passa da caixa (tamanho mínimo) nunca cria rolagem para os lados */
-main { touch-action: pan-y pinch-zoom; }          /* só rola na vertical; sem zoom de toque duplo (esse gesto abre os botões) */
+main { touch-action: pan-x pan-y; }              /* rola e (com zoom) arrasta; o zoom de dois dedos é do leitor.js; sem zoom de toque duplo (esse gesto abre os botões) */
 figure { -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
 #flutuantes[hidden], #painel-lista[hidden] { display: none; }
 .fl { position: fixed; z-index: 20; color: #e7ebf1; background: rgba(33, 37, 44, .94); border: 1px solid rgba(255,255,255,.12);
