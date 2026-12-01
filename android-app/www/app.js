@@ -847,7 +847,7 @@
     var obras = await todos('obras'), caps = await todos('caps'); if (!vivo(eu)) return;
     var ocultas = areaAberta() ? [] : nomesPrivados();
     obras = obras.filter(function (o) { return ocultas.indexOf(o.nome) < 0; }); caps = caps.filter(function (c) { return ocultas.indexOf(c.obra) < 0; });
-    tela.replaceChildren();
+    tela.replaceChildren(); avisoAtualizacao(eu, tela);
     if (!obras.length) {
       tela.append(vazio('Nada baixado ainda', 'Na aba Notebook, abra uma obra, marque os capítulos e toque em “Baixar para ler offline”.'));
       return;
@@ -927,28 +927,63 @@
   /* ---------------- atualização do app (o notebook busca o APK novo no GitHub e entrega; o Android pede a confirmação) ---------------- */
   var atualizacaoNova = null;                                   // {versao, nome, tamanho} quando há APK mais novo que este
   function versaoInstalada() { var m = /(\d+)\s*$/.exec(String(window.APP_VERSAO || '')); return m ? parseInt(m[1], 10) : null; }
+  /* O app consulta o GitHub direto (repositório público; o nome vem do build: window.APP_REPO) e só recorre ao notebook se o GitHub
+     não responder ou o app não souber o repositório (versão de desenvolvimento, ou repositório privado → 404). */
+  function repoDoApp() { var r = String(window.APP_REPO || ''); return /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/.test(r) ? r : ''; }
+  async function consultarGithub() {
+    var repo = repoDoApp(); if (!repo) return null;
+    var ctl = new AbortController(), t = setTimeout(function () { ctl.abort(); }, 15000);
+    try {
+      var r = await fetch('https://api.github.com/repos/' + repo + '/releases/tags/apk-latest', { headers: { Accept: 'application/vnd.github+json' }, signal: ctl.signal, cache: 'no-store' });
+      if (!r.ok) return null;
+      var d = await r.json(), asset = (d.assets || []).filter(function (a) { return a.name === 'BaixadorLeitor.apk'; })[0], m = /(\d+)\s*$/.exec(String(d.name || '').trim());
+      var url = asset && String(asset.browser_download_url || '');
+      if (!asset || !m || url.indexOf('https://github.com/' + repo + '/releases/download/') !== 0) return { disponivel: false, motivo: 'A release do GitHub não tem o APK esperado.' };
+      return { disponivel: true, versao: parseInt(m[1], 10), nome: String(d.name), tamanho: Number(asset.size) || 0, direto: url };
+    } catch (_) { return null; } finally { clearTimeout(t); }
+  }
   async function verificarAtualizacao() {
-    var r = await fetchAuth('/api/app/atualizacao', { limite: 45000 }), j = await r.json(), atual = versaoInstalada();
+    var j = await consultarGithub(), atual = versaoInstalada();
+    if (!j) {
+      if (!cfg()) return { novo: false, motivo: 'Não consegui consultar o GitHub (sem internet?). Conecte ao notebook para procurar por ele.' };
+      var r = await fetchAuth('/api/app/atualizacao', { limite: 45000 }); j = await r.json();
+    }
     if (!j.disponivel) return { novo: false, motivo: j.motivo || 'Sem informação de atualização.' };
     var novo = atual !== null && j.versao > atual;
     atualizacaoNova = novo ? j : null;
     return { novo: novo, info: j, atual: atual };
   }
   async function instalarAtualizacao(aoProgredir) {
-    var SZ = plugin('SalvarZip'), conf = cfg();
+    var SZ = plugin('SalvarZip'), conf = cfg() || {};
     if (!SZ || !SZ.instalarApk) throw new Error('A instalação só funciona no app instalado no celular.');
     garantirOuvinte(SZ); progressoNativo = aoProgredir;
-    try { await SZ.instalarApk({ url: conf.base + '/api/app/apk', headers: { Authorization: 'Bearer ' + conf.chave }, id: 'apk' }); }
+    try {
+      if (atualizacaoNova && atualizacaoNova.direto) await SZ.instalarApk({ url: atualizacaoNova.direto, headers: {}, id: 'apk' });   // direto do GitHub (público)
+      else await SZ.instalarApk({ url: conf.base + '/api/app/apk', headers: { Authorization: 'Bearer ' + conf.chave }, id: 'apk' });
+    }
     catch (e) {
       if (e && (e.message === 'permissao' || e === 'permissao')) throw new Error('Libere “Instalar apps desconhecidos” para o Baixador Leitor na tela que abriu, volte ao app e toque em Baixar e instalar de novo.');
       if (e && e.code === 'ASSINATURA') throw new Error(e.message + '\n\nPara atualizar sem apagar nada, o APK precisa ser assinado com a MESMA chave do app instalado: no GitHub, cadastre em KEYSTORE_BASE64 a chave original (o arquivo chave-apk.base64.txt guardado) e compile de novo. Se essa chave foi perdida, o Android só aceita o app novo depois de desinstalar o atual (as obras baixadas no celular se perdem; as do notebook continuam).');
       throw e;
     } finally { progressoNativo = null; }
   }
+  var atualizando = { ativo: false, rec: 0, tot: 0, msg: '', ok: false, pintar: null };
+  function emAjustes() { return /^#\/ajustes/.test(location.hash); }
+  async function iniciarInstalacao() {
+    if (atualizando.ativo) return;                                          // um download por vez (o nativo apaga o APK anterior ao começar)
+    var direto = atualizacaoNova && atualizacaoNova.direto;
+    Object.assign(atualizando, { ativo: true, rec: 0, tot: 0, ok: false, msg: direto ? 'Baixando o APK do GitHub…' : 'O notebook está buscando o APK no GitHub (só na primeira vez) e enviando ao celular…' });
+    if (atualizando.pintar) atualizando.pintar();
+    try {
+      await instalarAtualizacao(function (rec, tot) { atualizando.rec = rec; atualizando.tot = tot; atualizando.msg = 'Baixando… ' + (tot ? Math.round(rec / tot * 100) + '%' : mb(rec)); if (atualizando.pintar) atualizando.pintar(); });
+      atualizando.ok = true; atualizando.msg = 'Pronto: confirme “Atualizar” na tela do Android. Suas obras baixadas continuam no celular.';
+    } catch (e) { atualizando.ok = false; atualizando.msg = mensagemErro(e); }
+    finally { atualizando.ativo = false; if (atualizando.pintar) atualizando.pintar(); if (!emAjustes()) aviso(atualizando.msg); }   // fora de Ajustes: avisa o resultado
+  }
   function blocoAtualizacao() {
     var b = el('section', 'bloco'); b.append(el('h2', '', 'Atualização do app'));
     var inst = versaoInstalada();
-    b.append(el('p', 'nota', 'Versão instalada: ' + (inst === null ? 'de desenvolvimento' : window.APP_VERSAO) + '. Para ter uma versão nova: compile no GitHub (Actions → Compilar APK) e depois toque aqui. O notebook precisa estar ligado e com internet.'));
+    b.append(el('p', 'nota', 'Versão instalada: ' + (inst === null ? 'de desenvolvimento' : window.APP_VERSAO) + '. Para ter uma versão nova: compile no GitHub (Actions → Compilar APK) e depois toque aqui. O app consulta o GitHub direto (só precisa de internet); o notebook só é usado se o GitHub não responder.'));
     var res = el('p', 'msg'); res.setAttribute('role', 'status');
     var linha = el('div', 'linha'), procurar = el('button', 'btn', 'Procurar atualização'); procurar.type = 'button';
     var instalar = el('button', 'btn principal', 'Baixar e instalar'); instalar.type = 'button'; instalar.hidden = true;
@@ -956,8 +991,8 @@
     function mostrarNova(j) { instalar.hidden = false; instalar.textContent = 'Baixar e instalar a versão ' + j.versao + (j.tamanho ? ' (' + mb(j.tamanho) + ')' : ''); res.className = 'msg ok'; res.textContent = 'Há uma versão nova: ' + (j.nome || j.versao) + '.'; }
     if (atualizacaoNova) mostrarNova(atualizacaoNova);
     procurar.addEventListener('click', async function () {
-      if (!cfg()) { res.className = 'msg'; res.textContent = 'Conecte ao notebook primeiro.'; return; }
-      procurar.disabled = true; instalar.hidden = true; res.className = 'msg'; res.textContent = 'Perguntando ao notebook (ele consulta o GitHub)…';
+      if (!cfg() && !repoDoApp()) { res.className = 'msg'; res.textContent = 'Conecte ao notebook primeiro.'; return; }
+      procurar.disabled = true; instalar.hidden = true; res.className = 'msg'; res.textContent = 'Consultando o GitHub…';
       try {
         var r = await verificarAtualizacao();
         if (r.novo) mostrarNova(r.info);
@@ -965,13 +1000,14 @@
         else { res.className = 'msg ok'; res.textContent = r.atual === null ? 'Versão de desenvolvimento: não dá para comparar. Última no GitHub: ' + r.info.nome + '.' : 'Você já está na versão mais recente (' + r.info.nome + ').'; }
       } catch (e) { res.className = 'msg'; res.textContent = mensagemErro(e); } finally { procurar.disabled = false; }
     });
-    instalar.addEventListener('click', async function () {
-      procurar.disabled = instalar.disabled = true; prog.hidden = false; prog.value = 0; res.className = 'msg'; res.textContent = 'O notebook está buscando o APK no GitHub (só na primeira vez) e enviando ao celular…';
-      try {
-        await instalarAtualizacao(function (rec, tot) { prog.max = tot || 1; prog.value = tot ? rec : 0; res.textContent = 'Baixando… ' + (tot ? Math.round(rec / tot * 100) + '%' : mb(rec)); });
-        res.className = 'msg ok'; res.textContent = 'Pronto: confirme “Atualizar” na tela do Android. Suas obras baixadas continuam no celular.';
-      } catch (e) { res.className = 'msg'; res.textContent = mensagemErro(e); } finally { procurar.disabled = instalar.disabled = false; prog.hidden = true; }
-    });
+    /* A instalação vive fora desta tela (estado em `atualizando`): sair de Ajustes não interrompe o download, e ao voltar o progresso reaparece. */
+    function pintar() {
+      var ativo = atualizando.ativo; procurar.disabled = instalar.disabled = ativo; prog.hidden = !ativo;
+      if (ativo) { prog.max = atualizando.tot || 1; prog.value = atualizando.tot ? atualizando.rec : 0; instalar.hidden = false; }
+      if (atualizando.msg) { res.className = 'msg' + (atualizando.ok ? ' ok' : ''); res.textContent = atualizando.msg; }
+    }
+    atualizando.pintar = pintar; if (atualizando.ativo || atualizando.msg) pintar();
+    instalar.addEventListener('click', function () { iniciarInstalacao(); });
     linha.append(procurar, instalar); b.append(res, prog, linha);
     return b;
   }

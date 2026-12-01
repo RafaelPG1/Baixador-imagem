@@ -85,7 +85,7 @@ public class SalvarZipPlugin extends Plugin {
                         }
                         int status = conexao.getResponseCode();
                         if (status != 200) {
-                            call.reject("O notebook respondeu " + status + ".");
+                            call.reject("O servidor respondeu " + status + ".");
                             return;
                         }
                         long total = conexao.getContentLengthLong();
@@ -248,7 +248,7 @@ public class SalvarZipPlugin extends Plugin {
                         }
                         int status = conexao.getResponseCode();
                         if (status != 200) {
-                            call.reject("O notebook respondeu " + status + ".");
+                            call.reject("O servidor respondeu " + status + ".");
                             return;
                         }
                         long total = conexao.getContentLengthLong();

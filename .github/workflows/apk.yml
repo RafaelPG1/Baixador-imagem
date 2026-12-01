@@ -49,6 +49,9 @@ jobs:
       - name: Versão no app
         run: sed -i "s/__VERSAO__/1.0.${{ github.run_number }}/" www/index.html
 
+      - name: Repositório no app (o app consulta as releases dele direto; público)
+        run: sed -i "s#__REPO__#${{ github.repository }}#" www/index.html
+
       - name: Gerar o projeto Android
         run: |
           npx cap add android
