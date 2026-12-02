@@ -117,7 +117,7 @@ test('fitFlexible: texto absurdo ainda devolve algo desenhável (vaza no tamanho
 });
 
 // ---- Etapa 6 completa: nenhuma fala com tradução fica só em tooltip
-test('cleanChapter: balão sem par, sem balão, sem tinta e texto sobre a arte são escritos à força; só "erro" fica sem escrita', async () => {
+test('cleanChapter: só fala de balão é escrita à força; sem balão, balão inexistente, emenda sem par e texto sobre a arte ficam intactos (tooltip)', async () => {
   const dir = await mkdtemp(path.join(tmpdir(), 'force-'));
   const rgb = page([255, 255, 255]);
   paint(rgb, 20, 20, 120, 12, [0, 0, 0]);                                 // u1: texto preto sem balão detectado
@@ -144,20 +144,18 @@ test('cleanChapter: balão sem par, sem balão, sem tinta e texto sobre a arte s
   const outDir = path.join(dir, 'etapa6');
   const doc = await cleanChapter({ results3: files.r, ocrFile: files.o, translationFile: files.t, outDir, log() {} });
   const by = Object.fromEntries(doc.pages[0].units.map((u) => [u.id, u]));
-  for (const id of ['u1', 'u2', 'u3', 'u4', 'u5']) {
-    assert.equal(by[id].mode, 'texto', `${id}: ${JSON.stringify(by[id])}`);
-    assert.ok(by[id].box.length === 4 && by[id].fontMax >= 10, id);
-  }
-  assert.deepEqual(['u1', 'u2', 'u3', 'u4', 'u5'].map((id) => by[id].reason), ['fora-de-balao', 'sem-balao', 'emenda', 'sem-tinta', 'sem-tinta']);
-  assert.equal(by.u5.ink, '#ffffff'); // fundo médio-escuro: letra clara
+  // Regra nova: só se apaga dentro de balão (+5 px). Fora dele, sem balão ou fora do balão ao qual diz pertencer, o original fica e só há tooltip.
+  assert.deepEqual(['u1', 'u2', 'u3', 'u5'].map((id) => [by[id].mode, by[id].reason]), [['tooltip', 'fora-de-balao'], ['tooltip', 'sem-balao'], ['tooltip', 'emenda'], ['tooltip', 'fora-de-balao']]);
+  assert.equal(by.u4.mode, 'texto'); // dentro do balão, sem tinta achada: limpeza forçada, limitada à caixa do texto lido
+  assert.equal(by.u4.reason, 'sem-tinta');
   assert.equal(by.u6.mode, 'tooltip');
   assert.equal(by.u6.reason, 'erro');
-  assert.equal(doc.stats.forced, 5);
+  assert.equal(doc.stats.forced, 1);
   assert.ok((await stat(path.join(outDir, 'limpeza', '001.png'))).size > 0);
   const png = await sharp(path.join(outDir, 'limpeza', '001.png')).raw().toBuffer({ resolveWithObject: true });
   const a = (x, y) => png.data[(y * W + x) * 4 + 3];
-  assert.equal(a(60, 26), 255, 'u1 apagado');
-  assert.equal(a(60, 106), 255, 'u3 apagado');
-  assert.equal(a(250, 46), 255, 'u5 apagado');
+  assert.equal(a(60, 26), 0, 'u1 (sem balão) fica intacto');
+  assert.equal(a(60, 106), 0, 'u3 (fora do balão) fica intacto');
+  assert.equal(a(250, 46), 0, 'u5 (texto sobre a arte) fica intacto');
   assert.equal(a(380, 280), 0, 'o resto da página fica intacto');
 });

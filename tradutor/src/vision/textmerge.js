@@ -1,12 +1,14 @@
 // Etapa 8: junta as caixas do detector de texto (textdet.js) com os textos que a Etapa 3 já achou. Regras:
 //  - caixa já coberta por um texto da Etapa 3 (≥60% da área) → descartada (sem duplicar);
 //  - caixa que contém ou cobre em parte um texto existente → esse texto cresce até a caixa (mantém id, tipo e balão);
-//  - caixa sem nada embaixo → texto novo: dentro de um balão detectado vira fala desse balão (a unidade do balão passa a ter
-//    todas as linhas); muito alta vira efeito sonoro; o resto é texto solto.
+//  - caixa sem nada embaixo → texto novo SÓ se estiver dentro de um balão detectado (ou a até 5 px do contorno): vira fala desse balão;
+//    fora disso é descartada (arte: roupa, cabelo, cenário). Não há mais texto solto nem efeito sonoro vindo do detector.
 // Não decide o que é fala: o OCR e a limpeza das etapas seguintes recusam o que não é texto legível.
+import { balaoDoTexto, inPolygon } from './regiao.js';
+
 const MIN_SCORE = 0.5; // igual ao BOX_THRESH do detector
 const MIN_SIDE = 10;
-const SFX_HEIGHT = 60; // linha de fala tem 20–40 px; letra de efeito sonoro, bem mais
+const MIN_SIDE_BALAO = 6; // texto pequeno (reticências, '!', '?') só vale dentro de um balão (ou a até 5 px dele); fora disso continua valendo o mínimo de 10
 const SOLID = ['free_text', 'balloon_text', 'narration', 'sfx'];
 
 const area = (b) => b[2] * b[3];
@@ -15,14 +17,7 @@ const union = (boxes) => {
   const x0 = Math.min(...boxes.map((b) => b[0])), y0 = Math.min(...boxes.map((b) => b[1]));
   return [x0, y0, Math.max(...boxes.map((b) => b[0] + b[2])) - x0, Math.max(...boxes.map((b) => b[1] + b[3])) - y0];
 };
-export function inPolygon([px, py], poly) {
-  let inside = false;
-  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-    const [xi, yi] = poly[i], [xj, yj] = poly[j];
-    if (yi > py !== yj > py && px < ((xj - xi) * (py - yi)) / (yj - yi) + xi) inside = !inside;
-  }
-  return inside;
-}
+export { inPolygon };
 // Balão cortado ou de contorno irregular pode não conter a linha no polígono. Vale se a caixa está dentro do balão e é uma linha
 // colada, alinhada, a um texto que o balão já tem (espinho do contorno não fica alinhado a uma fala).
 export function alignedLine(balloon, texts, box) {
@@ -49,7 +44,8 @@ export function mergeDetections(page, dets) {
   }
   for (const d of [...dets].sort((a, b) => a.bbox[1] - b.bbox[1] || a.bbox[0] - b.bbox[0])) {
     const [, , w, h] = d.bbox;
-    if (d.score < MIN_SCORE || w < MIN_SIDE || h < MIN_SIDE || w * h < 200) { stats.discarded++; continue; }
+    const pequena = w < MIN_SIDE || h < MIN_SIDE || w * h < 200;
+    if (d.score < MIN_SCORE || (pequena && (w < MIN_SIDE_BALAO || h < MIN_SIDE_BALAO || !balaoDoTexto(page.balloons, d.bbox, { W: page.width, H: page.height })))) { stats.discarded++; continue; }
     const a = area(d.bbox);
     const host = texts.find((t) => inter(d.bbox, t.bbox) / a >= 0.6);
     if (host) { // já achada; mas a caixa do detector é mais justa nas pontas (o 'S' de "THAT'S" ficava 3 px fora): acerta a coordenada
@@ -73,11 +69,12 @@ export function mergeDetections(page, dets) {
       continue;
     }
     const c = [d.bbox[0] + w / 2, d.bbox[1] + h / 2];
-    const balloon = page.balloons.find((b) => inPolygon(c, b.polygon)) ?? page.balloons.find((b) => alignedLine(b, texts, d.bbox));
-    const kind = balloon ? (balloon.kind === 'narration' ? 'narration' : 'balloon_text') : h >= SFX_HEIGHT ? 'sfx' : 'free_text';
+    const balloon = page.balloons.find((b) => inPolygon(c, b.polygon)) ?? page.balloons.find((b) => alignedLine(b, texts, d.bbox)) ?? balaoDoTexto(page.balloons, d.bbox, { W: page.width, H: page.height });
+    if (!balloon) { stats.outside = (stats.outside ?? 0) + 1; stats.discarded++; continue; } // fora de qualquer balão (+5 px): arte, não fala
+    const kind = balloon.kind === 'narration' ? 'narration' : 'balloon_text';
     texts.push({ id: nextId++, kind, certainty: 'média', orientation: 'horizontal', bbox: d.bbox, ...(balloon ? { balloonId: balloon.id } : {}), detector: 'det', score: d.score });
     stats.added++;
-    if (balloon) stats.inBalloon++;
+    stats.inBalloon++;
   }
   return { texts, stats };
 }

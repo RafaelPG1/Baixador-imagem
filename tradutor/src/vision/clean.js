@@ -5,11 +5,13 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { progresso } from '../progresso.js';
 import sharp from 'sharp';
-import { cleanFree, cleanForce, inpaint } from './clean-free.js';
+import { cleanForce, inpaint } from './clean-free.js';
 import { apagar, tracos } from './apagar.js';
 import { isWord } from '../ocr/lexicon.js';
 import { fracaoNaEscrita, normalizar } from '../idioma.js';
+import { MARGEM, balaoDoTexto } from './regiao.js';
 
+const LIMITE_APAGADO = 0.5; // fração do miolo do balão; acima disso a limpeza é recusada (não calibrado com páginas reais)
 const median = (a) => { const s = Float64Array.from(a).sort(); return s.length ? s[s.length >> 1] : 0; };
 const lumaOf = (c) => (299 * c[0] + 587 * c[1] + 114 * c[2]) / 1000;
 const hex = ([r, g, b]) => `#${[r, g, b].map((v) => Math.round(v).toString(16).padStart(2, '0')).join('')}`;
@@ -169,10 +171,11 @@ export function cleanUnit({ rgb, W, H, polygon, polygons = [polygon], bbox, patc
   else if (Math.abs(lumaOf(corCont) - med) > 40) { for (const i of idxFaixa) if (Math.max(...rgbR(i).map((v, c) => Math.abs(v - corCont[c]))) < 45) protegido[i] = 1; }
   // texto que passou do polígono: tinta fora do balão, junto da caixa lida, também é do texto
   const seed = Uint8Array.from(ink);
+  const regiaoOk = dilate(filled, rw, rh, MARGEM);
   const fora = tracos(luma, rw, rh);
   for (let y = ty0; y < ty1; y++) for (let x = tx0; x < tx1; x++) {
     const i = y * rw + x;
-    if (!filled[i] && fora[i]) seed[i] = 1;
+    if (!filled[i] && fora[i] && regiaoOk[i]) seed[i] = 1; // texto que passou do polígono: só até MARGEM px
     else if (faixa[i] && !protegido[i] && (darkInk ? luma[i] < med - 70 : luma[i] > med + 70)) seed[i] = 1; // ponta de letra na faixa do contorno que não tem a cor dele
   }
   const zone = new Uint8Array(rw * rh), margem = Math.max(6, Math.round(0.18 * Math.min(bbox[2], bbox[3])));
@@ -181,7 +184,9 @@ export function cleanUnit({ rgb, W, H, polygon, polygons = [polygon], bbox, patc
   // é traço também, e crescer por ele o roeria até virar fio.
   const miolo5 = erode(filled, rw, rh, 5);
   const anel = dilate(filled, rw, rh, 5).map((v, i) => (v && !miolo5[i] ? 1 : 0));
-  const permitido = new Uint8Array(rw * rh).fill(1);
+  // Região permitida = dentro do balão + MARGEM px do contorno. Fora dela nada é apagado, mesmo que pareça traço de letra (arte).
+  const permitido = Uint8Array.from(dilate(filled, rw, rh, MARGEM));
+  if (edgeRect) for (let y = edgeRect[1]; y < edgeRect[3]; y++) for (let x = edgeRect[0]; x < edgeRect[2]; x++) permitido[y * rw + x] = 1;
   {
     const sp = [...seed.keys()].filter((i) => seed[i] && interior[i]);
     const corT = sp.length ? [0, 1, 2].map((c) => median(sp.map((i) => rgbR(i)[c]))) : null;
@@ -200,6 +205,10 @@ export function cleanUnit({ rgb, W, H, polygon, polygons = [polygon], bbox, patc
   let nVao = 0;
   for (let i = 0; i < vao.length; i++) if (fecho[i] && !protegido[i] && ap.mask[i]) { vao[i] = 1; nVao++; }
   const contorno = nVao ? inpaint(reg, rw, rh, Uint8Array.from(protegido, (v) => (v ? 0 : 1))) : null;
+  // Dúvida (fora de balão cortado na borda, cujo miolo é pequeno): se o apagado passa de metade do miolo do balão, não é só texto (arte, fundo todo "traço"): nada é pintado e o original fica.
+  let nInterior = 0, nApagado = 0;
+  for (let i = 0; i < interior.length; i++) { if (interior[i]) nInterior++; if (ap.mask[i]) nApagado++; }
+  if (!edgeRect && nApagado > LIMITE_APAGADO * nInterior) return { empty: true, duvida: true };
   let covered = 0;
   for (let y = 0; y < rh; y++) for (let x = 0; x < rw; x++) {
     const i = y * rw + x;
@@ -324,32 +333,22 @@ export async function cleanChapter({ results3, ocrFile, translationFile, outDir,
       const tooltip = (reason) => { stats.tooltip++; out.units.push({ id: t.id, mode: 'tooltip', flag, reason }); };
       if (t.status === 'copiado') { out.units.push({ id: t.id, mode: 'nenhum', flag }); continue; }
       if (t.status === 'erro' || !t.translation) { tooltip('erro'); continue; }
-      // Toda fala com tradução aparece na imagem. Se a limpeza "bonita" não se aplica (balão cortado sem par, texto fora de
-      // balão, balão sem tinta achada...), escreve mesmo assim sobre a região lida (cleanForce); o leitor deixa o texto vazar.
-      const force = async (reason) => {
-        const A = await load(page);
-        const patch = A && (patches.get(page.file) ?? patches.set(page.file, new Uint8Array(A.W * A.H * 4)).get(page.file));
-        const c = A && o?.bbox && cleanForce({ rgb: A.rgb, W: A.W, H: A.H, bbox: o.bbox, patch, lineHint: String(o.text ?? '').split('\n').filter(Boolean).length || 1 });
-        if (!c || c.empty) return tooltip(reason);
+      // Só se apaga dentro de balão (+ margem): a região lida tem de pertencer a um balão detectado. Fora disso, ou na dúvida, o original fica
+      // como está e a tradução aparece só no tooltip. A limpeza "à força" (cleanForce) vale só para fala de balão cuja limpeza fina falhou,
+      // e nunca sai da caixa do texto lido.
+      const force = async (reason, balloon) => {
+        const A = balloon && o?.bbox && await load(page);
+        if (!A || !balaoDoTexto([balloon], o.bbox, { W: A.W, H: A.H })) return tooltip(reason);
+        const patch = patches.get(page.file) ?? patches.set(page.file, new Uint8Array(A.W * A.H * 4)).get(page.file);
+        const c = cleanForce({ rgb: A.rgb, W: A.W, H: A.H, bbox: o.bbox, patch, lineHint: String(o.text ?? '').split('\n').filter(Boolean).length || 1 });
+        if (c.empty) return tooltip(reason);
         stats.cleaned++; stats.forced++;
         out.units.push({ id: t.id, mode: 'texto', flag, join: null, reason, box: c.box, bg: c.bg, ink: c.ink, stroke: c.stroke, fontMax: c.fontMax, lines: c.lines, upper: upperRatio(t.source) >= 0.8 });
       };
-      if (o?.kind === 'free_text' && o.balloonId == null && legivel(o.text, lang, o.confidence) && ['ok', 'revisar'].includes(o.status)) {
-        // texto solto lido com confiança: escreve no lugar dele (fundo liso) ou sobre a arte (só texto de sobreposição)
-        const A = await load(page);
-        const patch = A && (patches.get(page.file) ?? patches.set(page.file, new Uint8Array(A.W * A.H * 4)).get(page.file));
-        const c = A && cleanFree({ rgb: A.rgb, W: A.W, H: A.H, bbox: o.bbox, patch });
-        if (c && !c.empty) {
-          stats.cleaned++; stats.free = (stats.free ?? 0) + 1;
-          out.units.push({ id: t.id, mode: 'texto', flag, join: null, box: c.box, bg: c.bg, ink: c.ink, stroke: c.stroke, fontMax: c.fontMax, lines: c.lines, upper: upperRatio(t.source) >= 0.8 });
-          continue;
-        }
-        await force(c?.reason ?? 'fora-de-balao'); continue;
-      }
-      if (!o || !['balloon', 'narration'].includes(o.kind) || o.balloonId == null) { await force('fora-de-balao'); continue; }
+      if (!o || !['balloon', 'narration'].includes(o.kind) || o.balloonId == null) { tooltip('fora-de-balao'); continue; }
       const balloon = page.balloons.find((b) => b.id === o.balloonId);
       const A = await load(page);
-      if (!balloon || !A) { await force('sem-balao'); continue; }
+      if (!balloon || !A) { tooltip('sem-balao'); continue; }
       let c, join = null;
       if (o.joinedWith) {
         // balão cortado: a outra metade tem de ser o balão da página seguinte, com a mesma largura
@@ -357,14 +356,14 @@ export async function cleanChapter({ results3, ocrFile, translationFile, outDir,
         const bId = o.joinedWith.balloonId ?? next?.texts?.find((x) => x.id === o.joinedWith.textId)?.balloonId;
         const bB = next?.number === o.joinedWith.page && (o.joinedWith.polygon ? { id: bId, polygon: o.joinedWith.polygon, bbox: o.joinedWith.bbox } : next.balloons.find((b) => b.id === bId));
         const B = bB && (await load(next));
-        if (!B || B.W !== A.W) { await force('emenda'); continue; }
+        if (!B || B.W !== A.W) { await force('emenda', balloon); continue; }
         c = cleanJoint({ A, B, bA: balloon, bB, patches });
         join = { file: next.file, balloonId: bB.id };
       } else {
         const patch = patches.get(page.file) ?? patches.set(page.file, new Uint8Array(A.W * A.H * 4)).get(page.file);
         c = cleanUnit({ rgb: A.rgb, W: A.W, H: A.H, polygon: balloon.polygon, bbox: o.bbox, patch });
       }
-      if (c.empty) { await force('sem-tinta'); continue; }
+      if (c.empty) { if (c.duvida) tooltip('duvida'); else await force('sem-tinta', balloon); continue; }
       stats.cleaned++;
       if (join) stats.joined++;
       out.units.push({ id: t.id, mode: o.kind === 'narration' ? 'narracao' : 'balao', flag, join, box: c.box, perfil: c.perfil, bg: c.bg, ink: c.ink, fontMax: c.fontMax, lines: c.lines, upper: upperRatio(t.source) >= 0.8 });

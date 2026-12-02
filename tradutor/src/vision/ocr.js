@@ -12,6 +12,7 @@ import { adivinhar, fracaoNaEscrita } from '../idioma.js';
 import { components, loadCv } from './detect.js';
 import { erode, fillPolygon } from './clean.js';
 import { progresso } from '../progresso.js';
+import { balaoDoTexto } from './regiao.js';
 
 const PAD = 3; // margem em volta do texto: mais que isso traz contorno do balão e piora a leitura (CER 11% → 6%)
 const MAX_WIDTH = 2400;
@@ -111,7 +112,14 @@ const insideReadBalloon = (p, t) => {
 
 // Unidades de leitura de uma página: uma por balão (todas as falas dentro dele, juntas) e uma por texto solto/efeito.
 // Texto cortado pela emenda (continues "next"/"prev") vira uma unidade só, lida numa imagem costurada.
-export function buildUnits(pages) {
+// `stats.fora` conta os textos soltos/efeitos descartados por estarem fora de qualquer balão (+5 px): arte, não fala.
+export function buildUnits(pages, stats = {}) {
+  pages = pages.map((p) => ({ ...p, texts: p.texts.flatMap((t) => {
+    if (t.balloonId || t.continues || !['free_text', 'sfx'].includes(t.kind)) return [t]; // texto cortado na emenda continua: a outra metade pode estar no balão
+    const b = balaoDoTexto(p.balloons, t.bbox, { W: p.width, H: p.height });
+    if (!b) { stats.fora = (stats.fora ?? 0) + 1; return []; }
+    return [{ ...t, kind: b.kind === 'narration' ? 'narration' : 'balloon_text', balloonId: b.id, detector: t.detector ?? 'margem' }];
+  }) }));
   const units = [];
   const pairs = balloonPairs(pages);
   const inPair = new Set([...pairs].flatMap(([k, v]) => [k, `${v.index}:${v.balloon.id}`])); // balões que são metade de um balão cortado
@@ -295,7 +303,9 @@ export async function ocrChapter(resultsFile, outDir, { lang = 'en', reader = la
     return cache.get(i);
   };
   await completePairs(pages, load);
-  let units = buildUnits(pages);
+  const gate = {};
+  let units = buildUnits(pages, gate);
+  if (gate.fora) log(`${gate.fora} texto(s) solto(s) fora dos balões ignorado(s) (só se lê dentro do balão, ou a até 5 px dele)`);
   if (lang !== 'en') paddle = null;
   else {
     paddle ??= await createPaddle();
@@ -355,7 +365,7 @@ export async function ocrChapter(resultsFile, outDir, { lang = 'en', reader = la
     await reader.close();
   }
   const byPage = results.pages.map((p) => ({ number: p.number, file: p.file, units: out.filter((o) => o.page === p.number && o.file === p.file) }));
-  const stats = { units: out.length, ms: Date.now() - t0, peakRssMB: Math.round(peak / 1048576), byStatus: out.reduce((m, o) => ({ ...m, [o.status]: (m[o.status] ?? 0) + 1 }), {}) };
+  const stats = { units: out.length, ...(gate.fora ? { foraDoBalao: gate.fora } : {}), ms: Date.now() - t0, peakRssMB: Math.round(peak / 1048576), byStatus: out.reduce((m, o) => ({ ...m, [o.status]: (m[o.status] ?? 0) + 1 }), {}) };
   const doc = { generatedAt: new Date().toISOString(), source: path.relative(outDir, resultsFile).split(path.sep).join('/'), ...(lang !== 'en' ? { idioma: lang } : {}), stats, pages: byPage };
   if (lang !== 'en') {
     // confere se o que foi lido está mesmo na escrita do idioma escolhido; se não, avisa em vez de fingir que leu certo

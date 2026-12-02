@@ -56,7 +56,7 @@ test('mergeOverlapping: pedaços que cresceram até o mesmo texto viram uma unid
   assert.deepEqual(out[0].textIds, [1, 2]);
 });
 
-test('mergeDetections: cobertas somem, parciais completam o texto, novas entram no balão ou como texto solto/efeito', async () => {
+test('mergeDetections: cobertas somem, parciais completam o texto, novas só entram no balão (fora dele, na arte, são descartadas)', async () => {
   const { mergeDetections } = await import('../src/vision/textmerge.js');
   const page = {
     height: 1280,
@@ -68,20 +68,21 @@ test('mergeDetections: cobertas somem, parciais completam o texto, novas entram 
     d(50, 100, 120, 25), // já coberta
     d(50, 60, 120, 25), // linha de cima, dentro do balão → entra na fala do balão
     d(380, 495, 120, 35), // cobre o texto solto 2 e passa dele → ele cresce
-    d(600, 900, 200, 90), // alta, fora de balão → efeito
-    d(600, 700, 80, 30), // texto solto novo
+    d(600, 900, 200, 90), // alta, fora de balão → descartada (arte)
+    d(600, 700, 80, 30), // fora de balão → descartada (arte)
     d(700, 300, 6, 6), // pequena demais
     d(650, 400, 80, 30, 0.3), // pouca confiança
   ]);
   assert.equal(stats.covered, 1);
   assert.equal(stats.extended, 1);
-  assert.equal(stats.added, 3);
-  assert.equal(stats.discarded, 2);
+  assert.equal(stats.added, 1);
+  assert.equal(stats.outside, 2);
+  assert.equal(stats.discarded, 4);
   const byBox = (x, y) => texts.find((t) => t.bbox[0] === x && t.bbox[1] === y);
   assert.equal(byBox(50, 60).kind, 'balloon_text');
   assert.equal(byBox(50, 60).balloonId, 1);
-  assert.equal(byBox(600, 900).kind, 'sfx');
-  assert.equal(byBox(600, 700).kind, 'free_text');
+  assert.equal(byBox(600, 900), undefined);
+  assert.equal(byBox(600, 700), undefined);
   assert.deepEqual(texts.find((t) => t.id === 2).bbox, [380, 495, 120, 35]);
   assert.equal(page.texts.length, 2); // a página original não é alterada
 });
@@ -94,7 +95,7 @@ test('mergeDetections: linha acima de uma fala de balão cortado entra no balão
   };
   const { texts } = mergeDetections(page, [{ bbox: [140, 5, 180, 27], score: 0.99 }, { bbox: [330, 2, 20, 12], score: 0.9 }]);
   assert.equal(texts.find((t) => t.bbox[1] === 5).balloonId, 1);
-  assert.equal(texts.find((t) => t.bbox[0] === 330).balloonId, undefined); // sem alinhamento: texto solto
+  assert.equal(texts.find((t) => t.bbox[0] === 330), undefined); // sem alinhamento e longe do balão: descartado
 });
 
 test('mergeDetections: texto solto alinhado com a fala de um balão é religado a ele', async () => {

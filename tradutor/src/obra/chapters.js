@@ -13,14 +13,14 @@ export const STAGES = [
   { id: 'etapa4a', dir: 'etapa4a', file: 'ocr.json', since: 4 },
   { id: 'etapa4b', dir: 'etapa4b', file: 'traducao.json', since: 4 },
   { id: 'etapa4c', dir: 'etapa4c', file: 'view.json', since: 4 },
-  { id: 'etapa6', dir: 'etapa6', file: 'render.json', since: 4 },
-  { id: 'leitor', dir: 'leitor', file: 'leitor.json', since: 4 },
+  { id: 'etapa6', dir: 'etapa6', file: 'render.json', since: 5 },
+  { id: 'leitor', dir: 'leitor', file: 'leitor.json', since: 5 },
 ];
 
 // Sobe quando uma etapa muda de jeito que invalida resultados antigos. Cada etapa tem `since`: a versão a partir da qual o
 // resultado dela vale. Capítulo feito por versão mais velha refaz só as etapas com `since` maior (a etapa 3 não é refeita);
 // a 4b reaproveita o cache dos lotes que não mudaram.
-export const PIPELINE_VERSION = 4;
+export const PIPELINE_VERSION = 5; // 5: a limpeza só apaga dentro de balão (+5 px); capítulos feitos antes refazem só a limpeza e o leitor
 
 // Assinatura das imagens (nome + tamanho): se mudar, os resultados guardados já não valem.
 export async function imageSignature(pages) {
