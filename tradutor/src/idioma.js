@@ -5,6 +5,7 @@ export const IDIOMAS = {
   en: { nome: 'inglês', ingles: 'English', tesseract: 'eng', deepl: 'EN' },
   ja: { nome: 'japonês', ingles: 'Japanese', tesseract: 'jpn', deepl: 'JA' },
   ko: { nome: 'coreano', ingles: 'Korean', tesseract: 'kor', deepl: 'KO' },
+  es: { nome: 'espanhol', ingles: 'Spanish', tesseract: 'spa', deepl: 'ES' },
 };
 
 export const normalizar = (v) => { const k = String(v ?? '').trim().toLowerCase(); return Object.hasOwn(IDIOMAS, k) ? k : PADRAO; };

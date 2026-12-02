@@ -230,7 +230,8 @@
   var zoom = 1, larguraBase = 0, panX = 0, pinca = null, arrasto = null, ZOOM_MAX = 4;
   function distancia(t) { return Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY); }
   function largTela() { return document.documentElement.clientWidth; }
-  function posicionar() { principal.style.margin = zoom === 1 ? '' : '0 0 0 ' + (-panX) + 'px'; }
+  // transform em vez de margem: deslocar de lado não refaz o layout da página (era isso que travava o arrasto)
+  function posicionar() { principal.style.margin = zoom === 1 ? '' : '0'; principal.style.transform = zoom === 1 ? '' : 'translate3d(' + (-panX) + 'px,0,0)'; principal.style.willChange = zoom === 1 ? '' : 'transform'; }
   function aplicarZoom(z, mx, my) {
     var r = principal.getBoundingClientRect(), fx = (mx - r.left) / r.width, fy = (my - r.top) / r.height;
     zoom = z;
@@ -242,26 +243,35 @@
   }
   principal.addEventListener('touchstart', function (e) {
     arrasto = e.touches.length === 1 ? { x: e.touches[0].clientX } : null;
-    if (e.touches.length !== 2) { pinca = null; return; }
+    if (e.touches.length !== 2) { if (pinca) fimPinca(); return; }
     if (zoom === 1) larguraBase = principal.offsetWidth;
+    if (pinca) fimPinca();
     pinca = { d: distancia(e.touches), z: zoom };
+    principal.addEventListener('touchmove', mexerPinca, { passive: false });
   }, { passive: true });
+  // um dedo: ouvinte passivo (não segura a rolagem vertical do navegador); dois dedos: ouvinte que pode cancelar, ligado só durante a pinça
+  var quadro = 0;
+  function fimPinca() { pinca = null; principal.removeEventListener('touchmove', mexerPinca, { passive: false }); }
+  function mexerPinca(e) {
+    var t = e.touches;
+    if (!pinca || t.length !== 2) return;
+    if (e.cancelable) e.preventDefault();
+    var z = Math.min(ZOOM_MAX, Math.max(1, pinca.z * distancia(t) / pinca.d));
+    if (z !== zoom) aplicarZoom(z, (t[0].clientX + t[1].clientX) / 2, (t[0].clientY + t[1].clientY) / 2);
+  }
   principal.addEventListener('touchmove', function (e) {
     var t = e.touches;
-    if (pinca && t.length === 2) {
-      if (e.cancelable) e.preventDefault();
-      var z = Math.min(ZOOM_MAX, Math.max(1, pinca.z * distancia(t) / pinca.d));
-      if (z !== zoom) aplicarZoom(z, (t[0].clientX + t[1].clientX) / 2, (t[0].clientY + t[1].clientY) / 2);
-    } else if (arrasto && t.length === 1 && zoom > 1) {
-      panX = Math.min(Math.max(0, panX - (t[0].clientX - arrasto.x)), larguraBase * zoom - largTela()); arrasto.x = t[0].clientX; posicionar();
-    }
-  }, { passive: false });
+    if (!arrasto || t.length !== 1 || zoom <= 1) return;
+    panX = Math.min(Math.max(0, panX - (t[0].clientX - arrasto.x)), larguraBase * zoom - largTela()); arrasto.x = t[0].clientX;
+    if (!quadro) quadro = requestAnimationFrame(function () { quadro = 0; posicionar(); });   // uma atualização por quadro, por mais toques que cheguem
+  }, { passive: true });
   principal.addEventListener('touchend', function (e) {
     if (e.touches.length === 1) arrasto = { x: e.touches[0].clientX };          // soltou um dos dois dedos: o que sobrou continua arrastando
     if (!pinca || e.touches.length >= 2) return;
-    pinca = null;
+    fimPinca();
     if (zoom < 1.08) aplicarZoom(1, largTela() / 2, innerHeight / 2);          // quase no padrão: volta ao padrão
   }, { passive: true });
+  principal.addEventListener('touchcancel', function () { if (pinca) fimPinca(); arrasto = null; }, { passive: true });
   var larguraTela = innerWidth;
   window.addEventListener('resize', function () { if (innerWidth === larguraTela) return; larguraTela = innerWidth; if (zoom !== 1) aplicarZoom(1, largTela() / 2, innerHeight / 2); });   // girar a tela volta ao padrão (a barra de endereço mexe só na altura)
   botaoLista.addEventListener('click', function () {

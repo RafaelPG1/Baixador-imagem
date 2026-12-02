@@ -5,7 +5,7 @@ JS = """([tipo, pts]) => { const el = document.getElementById('paginas');
   const mk = p => new Touch({identifier: p[2], target: el, clientX: p[0], clientY: p[1]});
   const l = pts.map(mk);
   el.dispatchEvent(new TouchEvent(tipo, {bubbles: true, cancelable: true, touches: tipo === 'touchend' ? [] : l, targetTouches: l, changedTouches: l})); }"""
-def toque(pg, tipo, pts): pg.evaluate(JS, [tipo, pts])
+def toque(pg, tipo, pts): pg.evaluate(JS, [tipo, pts]); pg.wait_for_timeout(25)   # dá tempo ao quadro de animação do arrasto
 def pinca(pg, d0, d1, cx=210, cy=450, passos=8):
     toque(pg, "touchstart", [[cx - d0/2, cy, 1], [cx + d0/2, cy, 2]])
     for i in range(1, passos + 1):

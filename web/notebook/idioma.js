@@ -6,6 +6,7 @@ const IdiomaObra = (() => {
     en: 'O fluxo principal. Nada muda.',
     ja: 'Mangá japonês. O OCR lê hiragana, katakana e kanji (vertical se houver o modelo jpn_vert). A leitura é menos precisa que a do inglês: confira as falas marcadas “revisar”. A ordem de leitura é da direita para a esquerda.',
     ko: 'Manhwa coreano (hangul). O OCR lê na horizontal; confira as falas marcadas “revisar”.',
+    es: 'Quadrinho em espanhol. O OCR usa o modelo spa (acentos, ñ, ¿ e ¡); confira as falas marcadas “revisar”.',
   };
   let dlg, corpo, aviso$;
   async function abrir(obra) {

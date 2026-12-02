@@ -33,9 +33,9 @@ node src/processar-capitulo.js --verificar --motor deepl      # só confere se o
 ## Japonês e coreano (suporte secundário)
 
 O padrão é o inglês e nada muda para ele. Para uma obra em japonês ou coreano: no Baixador, Biblioteca → obra → Mais ações → **Idioma original…**
-(fica em `<obra>\idioma.json`; sem o arquivo é inglês). Sem o Baixador: `--origem ja` ou `--origem ko`.
+(fica em `<obra>\idioma.json`; sem o arquivo é inglês). Sem o Baixador: `--origem ja`, `--origem ko` ou `--origem es`.
 
-- OCR: Tesseract com `jpn` e `kor` (pacotes `@tesseract.js-data/jpn` e `kor`, instalados pelo `npm install`; o PaddleOCR não é usado). Texto vertical em japonês precisa do
+- OCR: Tesseract com `jpn`, `kor` e `spa` (pacotes `@tesseract.js-data/jpn`, `kor` e `spa`, instalados pelo `npm install`; o PaddleOCR não é usado). Texto vertical em japonês precisa do
   modelo `jpn_vert`, que não tem pacote npm: coloque `jpn_vert.traineddata` (do repositório tessdata_best) em `tradutor\dados-ocr\`. Sem ele o vertical sai pior.
 - Toda fala lida com confiança baixa, e todo texto vertical, vai para **revisar**; "ok" só com confiança alta e a escrita certa (`src/ocr/cjk.js`). Esses limiares não foram calibrados com páginas reais.
 - Tradução: TranslateGemma/MyMemory/Gemini/DeepL recebem o idioma original; o inglês do pedido continua idêntico. Glossário: termos japoneses/coreanos valem por trecho.

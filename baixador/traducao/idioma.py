@@ -1,4 +1,4 @@
-"""Idioma original de cada obra. O padrão é o inglês (fluxo principal); japonês e coreano são o suporte secundário.
+"""Idioma original de cada obra. O padrão é o inglês (fluxo principal); japonês, coreano e espanhol são o suporte secundário.
 
 Fica em `<obra>/idioma.json` ({"origem": "ja"}). Sem o arquivo, a obra é em inglês, e tudo funciona como sempre funcionou.
 Uma obra tem um idioma só: as falas de idiomas diferentes nunca se misturam numa preparação.
@@ -15,7 +15,7 @@ from baixador.nucleo.erros import ErroBaixador
 from baixador.traducao import edicoes
 
 PADRAO = "en"
-IDIOMAS: Dict[str, str] = {"en": "inglês", "ja": "japonês", "ko": "coreano"}
+IDIOMAS: Dict[str, str] = {"en": "inglês", "ja": "japonês", "ko": "coreano", "es": "espanhol"}
 
 
 def valido(codigo: object) -> bool:

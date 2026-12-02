@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { IDIOMAS, fracaoNaEscrita, juntarCaracteres, temLetras } from '../idioma.js';
 
-// Leitor de japonês e coreano: Tesseract com os dados "best" do idioma (pacotes @tesseract.js-data/jpn, jpn_vert e kor, instalados
+// Leitor de japonês, coreano e espanhol: Tesseract com os dados "best" do idioma (pacotes @tesseract.js-data/jpn, jpn_vert, kor e spa, instalados
 // com o resto do projeto; nada global). Sem o pacote, o erro diz qual instalar: nunca troca de idioma em silêncio.
 // Os limiares abaixo NÃO foram calibrados com páginas reais (veja o LEIA-ME): na dúvida a fala vai para "revisar".
 const require = createRequire(import.meta.url);
@@ -58,7 +58,7 @@ async function criarWorker(codigo, pacoteNome) {
     return w;
   }
   const dir = pacote(pacoteNome);
-  if (!dir) throw Object.assign(new Error(`O OCR de ${codigo === 'kor' ? 'coreano' : 'japonês'} não está instalado. Na pasta do tradutor rode: npm install @tesseract.js-data/${pacoteNome}`), { abortar: true });
+  if (!dir) throw Object.assign(new Error(`O OCR de ${{ kor: 'coreano', spa: 'espanhol' }[codigo] ?? 'japonês'} não está instalado. Na pasta do tradutor rode: npm install @tesseract.js-data/${pacoteNome}`), { abortar: true });
   const { createWorker } = require('tesseract.js');
   const corePath = dirname(require.resolve('tesseract.js-core/package.json'));
   const worker = await createWorker(codigo, 1, { langPath: join(dir, '4.0.0_best_int'), corePath, cacheMethod: 'none', errorHandler: () => {} });
@@ -76,6 +76,7 @@ export function createCjkReader(lang) {
     async read(png, psm = '6', { vertical = false } = {}) {
       let w, modo = psm;
       if (lang === 'ko') w = await worker('kor', 'kor', 'kor');
+      else if (lang === 'es') w = await worker('spa', 'spa', 'spa');   // espanhol: letras latinas com acento; mesmo leitor, outro modelo
       else if (vertical && temVertical()) { w = await worker('jpn_vert', 'jpn_vert', 'jpn_vert'); modo = '5'; }
       else w = await worker('jpn', 'jpn', 'jpn');                   // sem jpn_vert o vertical sai pior (medido: jpn com bloco vertical, psm 5, não leu nada)
       await w.setParameters({ tessedit_pageseg_mode: modo });

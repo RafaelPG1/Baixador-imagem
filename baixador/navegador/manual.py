@@ -72,6 +72,24 @@ _JS_MOSTRAR_PROXIMA = """
 }
 """
 
+# Parada antecipada da descida: devolve quantas <img> a página tem se TODAS já carregaram de verdade (com endereço, com tamanho, e sem
+# um data-src ainda por trocar); senão null. Um site que carrega tudo de uma vez não precisa ser percorrido de cima a baixo.
+_JS_TUDO_PRONTO = """
+() => {
+  const imgs = [...document.images];
+  for (const i of imgs) {
+    const u = i.currentSrc || i.src;
+    if (!u || !i.complete || i.naturalWidth === 0) return null;
+    for (const a of ['data-src', 'data-lazy-src', 'data-original', 'data-lazy']) {
+      const v = i.getAttribute(a);
+      if (!v) continue;
+      try { if (new URL(v, location.href).href !== new URL(u, location.href).href) return null; } catch (e) { return null; }
+    }
+  }
+  return imgs.length;
+}
+"""
+
 # Uma nova tentativa (só uma) nas imagens que falharam ao carregar.
 _JS_REINTENTAR = """
 () => {
@@ -2154,6 +2172,7 @@ class SessaoManual:
         pagina.evaluate("window.scrollTo(0, 0)")
         pagina.wait_for_timeout(120 if rapido else 300)
         calmos = 0                                    # (opção C) passos seguidos em que nada estava carregando
+        prontos, n_prontas, sem_atalho_ate = 0, None, 0   # parada antecipada: passos seguidos com o mesmo nº de imagens, todas carregadas
         for passo in range(1, 20000):
             capturador.checar()
             if time.monotonic() > limite:
@@ -2185,6 +2204,19 @@ class SessaoManual:
                     f"Descendo{' (C, passo ' + format(fator, '.2f') + ' da tela)' if rapido else ''}… passo {passo}, {len(self.colecao.para_tela())} imagem(ns) na lista "
                     f"(posição {int(pagina.evaluate('window.scrollY'))} de {int(pagina.evaluate('document.documentElement.scrollHeight'))} px)."
                 )
+            if passo >= sem_atalho_ate and passo >= 3:
+                n = pagina.evaluate(_JS_TUDO_PRONTO)
+                prontos = prontos + 1 if (n and n == n_prontas) else (1 if n else 0)
+                n_prontas = n
+                if prontos >= 3:
+                    veredito = self._confirmar_fim(capturador, pagina, contexto, respostas, rede, c, ignorar, parado_s, detectar, rapido, n)
+                    if veredito is True:
+                        self._registrar(f"As {n} imagem(ns) da página já estavam carregadas e o fim da página não trouxe nada novo: parei de descer.")
+                        chegou = True
+                        break
+                    if veredito is None:
+                        break
+                    prontos, sem_atalho_ate = 0, passo + 25    # apareceu algo novo: segue a descida normal e só tenta de novo mais adiante
             y_depois = pagina.evaluate("window.scrollY")
             no_fim = pagina.evaluate(
                 "window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 2"
@@ -2203,6 +2235,25 @@ class SessaoManual:
                     break
         pagina.evaluate("window.scrollTo(0, 0)")
         return chegou, ignoradas
+
+    def _confirmar_fim(self, capturador, pagina, contexto, respostas, rede, c: Dict[str, Any], ignorar: bool, parado_s: int, detectar: bool, rapido: bool, n: int) -> Optional[bool]:
+        """Confere se dá para parar a descida: vai ao fim da página, espera e relê duas vezes. True = nada mudou (pode parar);
+        False = o número de imagens mudou ou algo carregou (volta ao ponto e continua descendo); None = a leitura mandou parar."""
+        y = pagina.evaluate("window.scrollY")
+        pagina.evaluate("window.scrollTo(0, document.documentElement.scrollHeight)")
+        pagina.wait_for_timeout(500 if rapido else 1000)
+        for _ in range(2):
+            capturador.checar()
+            self._esperar_pagina(capturador, pagina, rede, float(parado_s), c, indicadores=detectar, teto_s=max(120.0, 4.0 * parado_s), rapido=rapido)
+            pagina.evaluate(_JS_PREPARAR_LAZY)
+            leitura = pagina.evaluate(_JS_COLETAR, {"ignorar": ignorar})
+            if not self._ingerir(capturador, pagina, contexto, respostas, leitura["lista"], c):
+                return None
+            if pagina.evaluate(_JS_TUDO_PRONTO) != n:
+                pagina.evaluate("(y) => window.scrollTo(0, y)", y)
+                return False
+            pagina.wait_for_timeout(600 if rapido else 1200)
+        return bool(pagina.evaluate("window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 2"))
 
     def _sondar_ausentes(self, capturador, pagina, contexto, respostas, c: Dict[str, Any]) -> int:
         """Tenta obter os números que faltam numa sequência (p-004 entre p-003 e p-005)."""

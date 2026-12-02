@@ -16,9 +16,10 @@ import { createDeepL } from '../src/services/deepl.js';
 const u = (id, text, y = 0, x = 0, extra = {}) => ({ id, page: 1, file: 'a.png', balloonId: 1, textIds: [1], bbox: [x, y, 50, 20], text, status: 'ok', confidence: 90, ...extra });
 const ocr = (idioma, ...units) => ({ ...(idioma ? { idioma } : {}), pages: [{ number: 1, file: 'a.png', units }] });
 
-test('idioma: padrão é inglês; só en, ja e ko são válidos', () => {
+test('idioma: padrão é inglês; só en, ja, ko e es são válidos', () => {
   assert.equal(normalizar(undefined), 'en'); assert.equal(normalizar('JA'), 'ja'); assert.equal(normalizar('zh'), 'en');
-  assert.equal(valido('ko'), true); assert.equal(valido('fr'), false);
+  assert.equal(valido('ko'), true); assert.equal(valido('es'), true); assert.equal(valido('fr'), false);
+  assert.equal(direitaParaEsquerda('es'), false);
   assert.equal(direitaParaEsquerda('ja'), true); assert.equal(direitaParaEsquerda('ko'), false); assert.equal(direitaParaEsquerda('en'), false);
 });
 
@@ -62,6 +63,15 @@ test('resultadoCjk: "ok" só com confiança alta; baixa vira "revisar" com as pa
   const exclama = resultadoCjk([{ text: 'バカ', conf: 90 }, { text: '!', conf: 30 }], 'ja');
   assert.deepEqual([exclama.text, exclama.status, exclama.doubtful], ['バカ!', 'ok', []]);
   assert.equal(resultadoCjk([{ text: 'こんにちは', conf: 95 }], 'ja', { vertical: true }).status, 'revisar');
+});
+
+test('resultadoCjk em espanhol: letras com acento valem; coreano/japonês numa página em espanhol é vazio; dúvida vira "revisar"', () => {
+  const certo = resultadoCjk([{ text: '¿Qué', conf: 92 }, { text: 'pasó?', conf: 90 }], 'es');
+  assert.deepEqual([certo.text, certo.status], ['¿Qué pasó?', 'ok']);
+  assert.equal(resultadoCjk([{ text: '안녕하세요', conf: 95 }], 'es').status, 'vazio');
+  assert.equal(resultadoCjk([{ text: 'Mañana', conf: 90 }, { text: 'vendré', conf: 40 }], 'es').status, 'revisar');
+  assert.equal(temLetras('¡Ñandú!', 'es'), true); assert.equal(temLetras('¡!', 'es'), false);
+  assert.equal(juntarCaracteres('¿Qué   pasó ?', 'es'), '¿Qué pasó ?');                           // espanhol mantém o espaço entre palavras
 });
 
 test('collectUnits: japonês lê da direita para a esquerda na mesma faixa; inglês e coreano da esquerda para a direita', () => {

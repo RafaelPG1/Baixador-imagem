@@ -842,12 +842,39 @@
   }
 
   /* ---------------- telas: obras baixadas (offline) ---------------- */
+  /* Capítulos que continuam baixados no celular mas já não estão no notebook (a pessoa apaga lá o que já leu): avisa e pergunta se apaga aqui.
+     Só vale para obra que o notebook ainda lista (inclusive sem capítulos): obra que não aparece pode estar só privada/fechada, então nunca é apagada por palpite. */
+  async function acharExtras() {
+    var j = await (await fetchAuth('/api/biblioteca', { limite: 12000, tentativas: 1 })).json();
+    var no = {}; (j.obras || []).forEach(function (o) { no[o.nome] = (o.capitulos || []).map(function (c) { return c.rel; }); });
+    var ocultas = areaAberta() ? [] : nomesPrivados();
+    return (await todos('caps')).filter(function (c) { return no[c.obra] && ocultas.indexOf(c.obra) < 0 && no[c.obra].indexOf(c.id) < 0; });
+  }
+  async function avisoExtras(eu, tela) {
+    if (!cfg() || navigator.onLine === false) return;
+    var extras; try { extras = await acharExtras(); } catch (_) { return; }              // sem notebook ou sem rede: não há o que comparar
+    if (!extras.length || !vivo(eu) || tela.querySelector('.aviso-extras')) return;
+    var ign = []; try { ign = JSON.parse(sessionStorage.getItem('extras-ignorados') || '[]'); } catch (_) {}
+    extras = extras.filter(function (c) { return ign.indexOf(c.id) < 0; }); if (!extras.length) return;
+    var cx = el('div', 'aviso-extras'), n = extras.length;
+    cx.append(el('p', '', n + (n === 1 ? ' capítulo baixado no celular não está mais no notebook' : ' capítulos baixados no celular não estão mais no notebook') + ' (você apagou lá).'));
+    var acoes = el('div', 'acoes'), apagar = el('button', 'btn principal', 'Apagar do celular'), manter = el('button', 'btn', 'Manter por enquanto');
+    apagar.type = manter.type = 'button';
+    apagar.addEventListener('click', async function () {
+      var lista = extras.slice(0, 8).map(function (c) { return '• ' + c.obra + ' — ' + (c.rotulo || c.titulo || c.id); }).join('\n') + (n > 8 ? '\n… e mais ' + (n - 8) + '.' : '');
+      if (!(await Dialogo.confirmar('Apagar ' + n + (n === 1 ? ' capítulo' : ' capítulos') + ' do celular? Eles não estão mais no notebook.\n\n' + lista, { titulo: 'Apagar do celular', ok: 'Apagar', perigo: true }))) return;
+      try { for (var i = 0; i < extras.length; i++) await apagarCapitulo(extras[i].id); await limparObrasVazias(); } catch (e) { return Dialogo.avisar(mensagemErro(e), { titulo: 'Apagar do celular' }); }
+      aviso(n + (n === 1 ? ' capítulo apagado.' : ' capítulos apagados.')); rotear();
+    });
+    manter.addEventListener('click', function () { try { sessionStorage.setItem('extras-ignorados', JSON.stringify(ign.concat(extras.map(function (c) { return c.id; })))); } catch (_) {} cx.remove(); });
+    acoes.append(apagar, manter); cx.append(acoes); tela.prepend(cx);
+  }
   async function telaBaixadas(eu) {
     var tela = $('tela'); marcarAba('baixadas');
     var obras = await todos('obras'), caps = await todos('caps'); if (!vivo(eu)) return;
     var ocultas = areaAberta() ? [] : nomesPrivados();
     obras = obras.filter(function (o) { return ocultas.indexOf(o.nome) < 0; }); caps = caps.filter(function (c) { return ocultas.indexOf(c.obra) < 0; });
-    tela.replaceChildren(); avisoAtualizacao(eu, tela);
+    tela.replaceChildren(); avisoAtualizacao(eu, tela); avisoExtras(eu, tela);
     if (!obras.length) {
       tela.append(vazio('Nada baixado ainda', 'Na aba Notebook, abra uma obra, marque os capítulos e toque em “Baixar para ler offline”.'));
       return;
