@@ -4,37 +4,55 @@
 //  - fundo de arte: só mexe se o texto for de sobreposição (branco ou preto com contorno) e preenche por difusão
 //    das cores vizinhas; texto colorido dentro da cena (placas, logos) fica como está, só com tooltip.
 import { dilate, bestBox } from './clean.js';
-import { apagar } from './apagar.js';
+import { apagar, filtro } from './apagar.js';
 
 const median = (a) => { const s = Float64Array.from(a).sort(); return s.length ? s[s.length >> 1] : 0; };
 const hex = ([r, g, b]) => `#${[r, g, b].map((v) => Math.round(v).toString(16).padStart(2, '0')).join('')}`;
 const lumaOf = (r, g, b) => (299 * r + 587 * g + 114 * b) / 1000;
 
 // Preenche os pixels de `mask` (w×h) com a média das cores conhecidas vizinhas, camada por camada, e suaviza.
+// Mesma conta e mesma ordem de soma (esquerda, direita, cima, baixo) da versão com listas; só sem alocar nada por pixel.
 export function inpaint(rgb, w, h, mask) {
-  const out = Float64Array.from(rgb);
+  const out = Float64Array.from(rgb), n = mask.length, ultima = w * (h - 1);
   const known = Uint8Array.from(mask, (v) => (v ? 0 : 1));
-  let todo = [];
-  for (let i = 0; i < mask.length; i++) if (mask[i]) todo.push(i);
-  const nb = (i) => [i % w ? i - 1 : -1, i % w < w - 1 ? i + 1 : -1, i >= w ? i - w : -1, i < w * (h - 1) ? i + w : -1];
-  while (todo.length) {
-    const layer = [], rest = [];
-    for (const i of todo) {
-      let n = 0; const s = [0, 0, 0];
-      for (const j of nb(i)) if (j >= 0 && known[j]) { n++; for (let c = 0; c < 3; c++) s[c] += out[j * 3 + c]; }
-      if (n) { layer.push([i, s.map((v) => v / n)]); } else rest.push(i);
+  // Camada a camada: um pixel da máscara entra na primeira camada em que tem vizinho já conhecido. Depois da primeira, só os vizinhos
+  // dos pixels da camada anterior podem ter entrado em contato com algo conhecido, então só eles são olhados (mesmo resultado, sem varrer tudo a cada camada).
+  let front = new Int32Array(n), nFront = 0, layer = new Int32Array(n), prox = new Int32Array(n);
+  for (let i = 0; i < n; i++) if (mask[i]) front[nFront++] = i;
+  const cores = new Float64Array(n * 3), marca = new Uint8Array(n);
+  while (nFront) {
+    let nl = 0;
+    for (let t = 0; t < nFront; t++) {
+      const i = front[t], x = i % w;
+      marca[i] = 0;
+      let c = 0, s0 = 0, s1 = 0, s2 = 0;
+      if (x && known[i - 1]) { c++; s0 += out[(i - 1) * 3]; s1 += out[(i - 1) * 3 + 1]; s2 += out[(i - 1) * 3 + 2]; }
+      if (x < w - 1 && known[i + 1]) { c++; s0 += out[(i + 1) * 3]; s1 += out[(i + 1) * 3 + 1]; s2 += out[(i + 1) * 3 + 2]; }
+      if (i >= w && known[i - w]) { c++; s0 += out[(i - w) * 3]; s1 += out[(i - w) * 3 + 1]; s2 += out[(i - w) * 3 + 2]; }
+      if (i < ultima && known[i + w]) { c++; s0 += out[(i + w) * 3]; s1 += out[(i + w) * 3 + 1]; s2 += out[(i + w) * 3 + 2]; }
+      if (c) { layer[nl] = i; cores[nl * 3] = s0 / c; cores[nl * 3 + 1] = s1 / c; cores[nl * 3 + 2] = s2 / c; nl++; }
     }
-    if (!layer.length) break; // máscara sem nenhum pixel conhecido
-    for (const [i, c] of layer) { known[i] = 1; for (let k = 0; k < 3; k++) out[i * 3 + k] = c[k]; }
-    todo = rest;
+    if (!nl) break; // máscara sem nenhum pixel conhecido
+    for (let t = 0; t < nl; t++) { const i = layer[t]; known[i] = 1; out[i * 3] = cores[t * 3]; out[i * 3 + 1] = cores[t * 3 + 1]; out[i * 3 + 2] = cores[t * 3 + 2]; }
+    nFront = 0;
+    for (let t = 0; t < nl; t++) {
+      const i = layer[t], x = i % w;
+      for (const j of [x ? i - 1 : -1, x < w - 1 ? i + 1 : -1, i >= w ? i - w : -1, i < ultima ? i + w : -1]) if (j >= 0 && mask[j] && !known[j] && !marca[j]) { marca[j] = 1; prox[nFront++] = j; }
+    }
+    [front, prox] = [prox, front];
   }
+  const prev = new Float64Array(out.length);
   for (let pass = 0; pass < 4; pass++) {
-    const prev = Float64Array.from(out);
-    for (let i = 0; i < mask.length; i++) {
+    prev.set(out);
+    for (let i = 0; i < n; i++) {
       if (!mask[i]) continue;
-      let n = 1; const s = [prev[i * 3], prev[i * 3 + 1], prev[i * 3 + 2]];
-      for (const j of nb(i)) if (j >= 0) { n++; for (let c = 0; c < 3; c++) s[c] += prev[j * 3 + c]; }
-      for (let c = 0; c < 3; c++) out[i * 3 + c] = s[c] / n;
+      const x = i % w;
+      let c = 1, s0 = prev[i * 3], s1 = prev[i * 3 + 1], s2 = prev[i * 3 + 2];
+      if (x) { c++; s0 += prev[(i - 1) * 3]; s1 += prev[(i - 1) * 3 + 1]; s2 += prev[(i - 1) * 3 + 2]; }
+      if (x < w - 1) { c++; s0 += prev[(i + 1) * 3]; s1 += prev[(i + 1) * 3 + 1]; s2 += prev[(i + 1) * 3 + 2]; }
+      if (i >= w) { c++; s0 += prev[(i - w) * 3]; s1 += prev[(i - w) * 3 + 1]; s2 += prev[(i - w) * 3 + 2]; }
+      if (i < ultima) { c++; s0 += prev[(i + w) * 3]; s1 += prev[(i + w) * 3 + 1]; s2 += prev[(i + w) * 3 + 2]; }
+      out[i * 3] = s0 / c; out[i * 3 + 1] = s1 / c; out[i * 3 + 2] = s2 / c;
     }
   }
   return out;
@@ -134,21 +152,7 @@ export function cleanFree({ rgb, W, H, bbox, patch }) {
   return { bg: hex(bgRgb), ink: hex(inkColor), stroke, box, lines, fontMax, flat };
 }
 
-// ---- filtros de mínimo/máximo (separáveis) para achar traços finos: black-hat (letra escura) e top-hat (letra clara)
-function filtro(src, w, h, k, pick) {
-  const r = k >> 1, tmp = new Float64Array(w * h), out = new Float64Array(w * h);
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-    let v = src[y * w + x];
-    for (let i = Math.max(0, x - r); i <= Math.min(w - 1, x + r); i++) v = pick(v, src[y * w + i]);
-    tmp[y * w + x] = v;
-  }
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-    let v = tmp[y * w + x];
-    for (let j = Math.max(0, y - r); j <= Math.min(h - 1, y + r); j++) v = pick(v, tmp[j * w + x]);
-    out[y * w + x] = v;
-  }
-  return out;
-}
+// filtros de mínimo/máximo (black-hat/top-hat): ver `filtro` em apagar.js
 const minF = (a, w, h, k) => filtro(a, w, h, k, Math.min);
 const maxF = (a, w, h, k) => filtro(a, w, h, k, Math.max);
 

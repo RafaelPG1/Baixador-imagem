@@ -15,7 +15,7 @@ const url = (process.env.OLLAMA_URL || 'http://127.0.0.1:11434').replace(/\/+$/,
 
 const doc = JSON.parse(await readFile(arquivo, 'utf8'));
 const units = (doc.units ?? []).filter((u) => u.source && /[A-Za-zÀ-ÿ]/.test(u.source)).slice(0, Number(valor('--max', 80))).map((u) => ({ id: u.id, source: u.source }));
-if (!units.length) { console.error('Nenhuma fala com texto nesse arquivo.'); process.exit(1); }
+if (!units.length) { console.error(`Nenhuma fala com texto nesse arquivo. Chaves: ${Object.keys(doc).join(', ')}; units: ${Array.isArray(doc.units) ? doc.units.length : 'ausente'}; exemplo: ${JSON.stringify((doc.units ?? [])[0] ?? null)?.slice(0, 300)}`); process.exit(1); }
 
 const cpu = () => os.cpus().reduce((a, c) => { for (const k of Object.keys(c.times)) a[k === 'idle' ? 'idle' : 'busy'] += c.times[k]; return a; }, { idle: 0, busy: 0 });
 const ramUsada = () => os.totalmem() - os.freemem();

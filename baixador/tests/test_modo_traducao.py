@@ -49,3 +49,18 @@ class ModoTraducao(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ProgressoLimpeza(unittest.TestCase):
+    def test_rotulo_mostra_pagina_e_fala(self):
+        from baixador.traducao import executor
+        ex = executor.TarefaTraducao.__new__(executor.TarefaTraducao)
+        itens = []
+        ex._item = lambda i, **kw: itens.append(kw)
+        ex._atualizar_global = lambda *a: None
+        fr = {}
+        ex._evento(0, {"etapa": "etapa6", "feitas": 2, "total": 13, "pagina": 3, "falas": [4, 8]}, fr)
+        self.assertIn("página 3/13, fala 4/8", itens[0]["etapa"])
+        self.assertAlmostEqual(fr["etapa6"], (2 + 3 / 8) / 13)
+        ex._evento(0, {"etapa": "etapa6", "feitas": 5, "total": 13}, fr)  # evento antigo continua igual
+        self.assertTrue(itens[2]["etapa"].endswith("(5/13)"))

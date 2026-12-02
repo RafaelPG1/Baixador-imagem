@@ -45,19 +45,30 @@ export function apagar({ reg, rw, rh, seed, zone, permitido, protegido, fonteRui
   return { mask, fill, passes: feitas };
 }
 
-// Traços finos (letra) sobre fundo qualquer: black-hat (escuro) e top-hat (claro) com núcleo k. Serve onde não há "cor do balão".
-function filtro(src, w, h, k, pick) {
-  const r = k >> 1, tmp = new Float64Array(w * h), out = new Float64Array(w * h);
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-    let v = src[y * w + x];
-    for (let i = Math.max(0, x - r); i <= Math.min(w - 1, x + r); i++) v = pick(v, src[y * w + i]);
-    tmp[y * w + x] = v;
+// Mínimo/máximo numa janela quadrada (2·⌊k/2⌋+1) em duas passadas separáveis. Fila monotônica: custo por pixel não depende de k.
+// Mesma janela da versão ingênua (cortada nas bordas) e o valor é sempre um dos pixels, então o resultado é idêntico.
+function varrer(src, dst, n, linhas, passo, salto, r, max) {
+  const fila = new Int32Array(n);
+  for (let l = 0; l < linhas; l++) {
+    const base = l * salto;
+    let ini = 0, fim = 0, prox = 0;
+    for (let i = 0; i < n; i++) {
+      const alvo = Math.min(n - 1, i + r);
+      for (; prox <= alvo; prox++) {
+        const v = src[base + prox * passo];
+        while (fim > ini && (max ? src[base + fila[fim - 1] * passo] <= v : src[base + fila[fim - 1] * passo] >= v)) fim--;
+        fila[fim++] = prox;
+      }
+      while (fila[ini] < i - r) ini++;
+      dst[base + i * passo] = src[base + fila[ini] * passo];
+    }
   }
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-    let v = tmp[y * w + x];
-    for (let j = Math.max(0, y - r); j <= Math.min(h - 1, y + r); j++) v = pick(v, tmp[j * w + x]);
-    out[y * w + x] = v;
-  }
+}
+// pick: Math.max (dilata o claro) ou Math.min (dilata o escuro).
+export function filtro(src, w, h, k, pick) {
+  const r = k >> 1, max = pick === Math.max, tmp = new Float64Array(w * h), out = new Float64Array(w * h);
+  varrer(src, tmp, w, h, 1, w, r, max);
+  varrer(tmp, out, h, w, w, 1, r, max);
   return out;
 }
 export function tracos(luma, rw, rh, limiar = 38, ks = [11, 17, 25]) {

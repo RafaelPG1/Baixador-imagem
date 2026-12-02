@@ -781,8 +781,14 @@ class TarefaTraducao:
             elif ev.get("estado") == "inicio":
                 self._item(indice, etapa=ROTULOS[etapa])
         elif "feitas" in ev and etapa in PESOS and ev.get("total"):
-            fracoes[etapa] = min(1.0, max(0.0, float(ev["feitas"]) / float(ev["total"])))
-            self._item(indice, etapa=f"{ROTULOS[etapa]} ({int(ev['feitas'])}/{int(ev['total'])})")
+            feitas, total, falas = float(ev["feitas"]), float(ev["total"]), ev.get("falas")
+            if ev.get("pagina") and isinstance(falas, list) and len(falas) == 2 and falas[1]:  # limpeza: página atual e fala atual
+                feitas += max(0.0, min(1.0, (float(falas[0]) - 1) / float(falas[1])))
+                rotulo = f"{ROTULOS[etapa]} (página {int(ev['pagina'])}/{int(total)}, fala {int(falas[0])}/{int(falas[1])})"
+            else:
+                rotulo = f"{ROTULOS[etapa]} ({int(feitas)}/{int(total)})"
+            fracoes[etapa] = min(1.0, max(0.0, feitas / total))
+            self._item(indice, etapa=rotulo)
         else:
             return
         fracao = sum(PESOS[e] * f for e, f in fracoes.items())

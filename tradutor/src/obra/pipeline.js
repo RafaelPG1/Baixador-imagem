@@ -41,7 +41,9 @@ export async function processChapter(chapter, { engine, refazer = false, log = c
     stale = true;
     log(`[${chapter.id}] ${stage.id}: processando...`);
     progresso({ evento: 'etapa', etapa: stage.id, estado: 'inicio' });
+    const t0 = Date.now();
     await work();
+    log(`[${chapter.id}] ${stage.id}: concluída em ${((Date.now() - t0) / 1000).toFixed(1)} s`);
     manifest.stages[stage.id] = new Date().toISOString();
     manifest.stageVersions[stage.id] = PIPELINE_VERSION;
     await save();

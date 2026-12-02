@@ -31,20 +31,19 @@ export function fillPolygon(poly, w, h) {
   return m;
 }
 
-// Dilatação/erosão com quadrado de lado 2r+1, em duas passadas (horizontal e vertical).
+// Dilatação/erosão com quadrado de lado 2r+1, em duas passadas (horizontal e vertical). Soma de prefixos: custo por pixel não depende de r.
+// Fora da imagem conta como vazio (a erosão perde a borda; a dilatação não ganha nada de fora).
 function morph(mask, w, h, r, grow) {
   const pass = (src, horizontal) => {
     const out = new Uint8Array(w * h);
-    const n = horizontal ? w : h, lines = horizontal ? h : w;
+    const n = horizontal ? w : h, lines = horizontal ? h : w, passo = horizontal ? 1 : w, salto = horizontal ? w : 1;
+    const soma = new Int32Array(n + 1);
     for (let l = 0; l < lines; l++) {
+      const base = l * salto;
+      for (let i = 0; i < n; i++) soma[i + 1] = soma[i] + (src[base + i * passo] ? 1 : 0);
       for (let i = 0; i < n; i++) {
-        let hit = grow ? 0 : 1;
-        for (let d = -r; d <= r; d++) {
-          const k = i + d;
-          const v = k < 0 || k >= n ? 0 : src[horizontal ? l * w + k : k * w + l]; // fora da imagem conta como vazio
-          if (grow ? v : !v) { hit = grow ? 1 : 0; break; }
-        }
-        out[horizontal ? l * w + i : i * w + l] = hit;
+        const a = Math.max(0, i - r), b = Math.min(n - 1, i + r), dentro = soma[b + 1] - soma[a];
+        out[base + i * passo] = grow ? (dentro > 0 ? 1 : 0) : (i - r >= 0 && i + r < n && dentro === 2 * r + 1 ? 1 : 0);
       }
     }
     return out;
@@ -247,6 +246,9 @@ export function cleanUnit({ rgb, W, H, polygon, polygons = [polygon], bbox, patc
   return { bg: hex(bg), ink: hex(inkRgb), lines, fontMax, covered, perfil, box: [Math.round(rx + cx - bw / 2), Math.round(ry + cy - bh / 2), Math.round(bw), Math.round(bh)] };
 }
 
+// Algum pixel pintado? O patch só ganha pixel com alfa 255 e cor juntos, então basta achar um grupo de 4 bytes não nulo.
+const temPixel = (patch) => { const u = new Uint32Array(patch.buffer, patch.byteOffset, patch.length >> 2); for (let i = 0; i < u.length; i++) if (u[i]) return true; return false; };
+
 const upperRatio = (s) => { const l = s.replace(/[^\p{L}]/gu, ''); return l ? [...l].filter((c) => c === c.toUpperCase() && c !== c.toLowerCase()).length / l.length : 0; };
 
 async function readJson(file) { return JSON.parse(await readFile(file, 'utf8')); }
@@ -306,8 +308,16 @@ export async function cleanChapter({ results3, ocrFile, translationFile, outDir,
   for (const [pi, page] of results.pages.entries()) {
     const out = { number: page.number, file: page.file, patch: null, units: [] };
     pages.push(out);
-    for (const t of trByFile.get(page.file) ?? []) {
+    const falas = trByFile.get(page.file) ?? [], tPagina = Date.now();
+    let feitasPag = 0;
+    const andamento = () => progresso({ etapa: 'etapa6', feitas: pi, total: results.pages.length, pagina: pi + 1, falas: [Math.min(feitasPag + 1, falas.length), falas.length] });
+    for (const t of falas) {
+      // diz qual fala está sendo limpa ANTES de limpar: se parar aqui, o log mostra onde (lento ≠ travado)
+      andamento();
+      const tFala = Date.now(), area = (ocrById.get(t.id)?.bbox ?? []).slice(2).reduce((a, b) => a * b, 1);
+      if (area > 2e6) log(`página ${pi + 1}/${results.pages.length}: fala ${feitasPag + 1}/${falas.length} com região grande (${Math.round(area / 1e3)} mil px), pode demorar`);
       stats.units++;
+      try {
       const o = ocrById.get(t.id);
       const flag = t.status === 'erro' ? 'erro' : t.status === 'revisar' || o?.status === 'revisar' ? 'revisar' : 'ok';
       if (flag !== 'ok') stats.flagged++;
@@ -358,16 +368,21 @@ export async function cleanChapter({ results3, ocrFile, translationFile, outDir,
       stats.cleaned++;
       if (join) stats.joined++;
       out.units.push({ id: t.id, mode: o.kind === 'narration' ? 'narracao' : 'balao', flag, join, box: c.box, perfil: c.perfil, bg: c.bg, ink: c.ink, fontMax: c.fontMax, lines: c.lines, upper: upperRatio(t.source) >= 0.8 });
+      } finally { // todo `continue` acima passa por aqui
+        feitasPag++;
+        if (Date.now() - tFala > 5000) log(`página ${pi + 1}/${results.pages.length}: fala ${feitasPag}/${falas.length} levou ${((Date.now() - tFala) / 1000).toFixed(1)} s`);
+      }
     }
     // a página só recebe pixels de si mesma e da anterior; ao terminar esta, o patch dela está completo
     const patch = patches.get(page.file);
-    if (patch && patch.some((v, i) => i % 4 === 3 && v)) {
+    if (patch && temPixel(patch)) {
       const A = await load(page);
       out.patch = `${page.base}.png`;
       await sharp(Buffer.from(patch.buffer), { raw: { width: A.W, height: A.H, channels: 4 } }).png({ compressionLevel: 9 }).toFile(path.join(outDir, 'limpeza', out.patch));
     }
     patches.delete(page.file);
     progresso({ etapa: 'etapa6', feitas: pi + 1, total: results.pages.length });
+    if (Date.now() - tPagina > 10000) log(`página ${pi + 1}/${results.pages.length}: ${falas.length} fala(s) em ${((Date.now() - tPagina) / 1000).toFixed(1)} s`);
   }
   const doc = { generatedAt: new Date().toISOString(), stats, pages };
   await writeFile(path.join(outDir, 'render.json'), JSON.stringify(doc, null, 2));
