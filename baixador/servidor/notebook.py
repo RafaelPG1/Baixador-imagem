@@ -402,7 +402,7 @@ class Manipulador(BaseHTTPRequestHandler):
             return self._json(200, estado)
 
         if caminho == "/api/traducao/config":
-            return self._json(200, {**config.ler(), "motores": config.MOTORES, "modelos": config.MODELOS, "idiomas": executor.IDIOMAS})
+            return self._json(200, {**config.ler(), "motores": config.MOTORES, "modelos": config.MODELOS, "modos": config.MODOS, "idiomas": executor.IDIOMAS})
 
         if caminho == "/api/manual/estado":
             return self._json(200, manual.instantaneo(
@@ -517,10 +517,10 @@ class Manipulador(BaseHTTPRequestHandler):
 
         if caminho == "/api/traducao/config":
             try:
-                nova = config.salvar(dados.get("motor"), dados.get("modelo"))
+                nova = config.salvar(dados.get("motor"), dados.get("modelo"), dados.get("modo"))
             except ValueError as erro:
                 return self._negar(400, str(erro))
-            return self._json(200, {**nova, "motores": config.MOTORES, "modelos": config.MODELOS, "idiomas": executor.IDIOMAS})
+            return self._json(200, {**nova, "motores": config.MOTORES, "modelos": config.MODELOS, "modos": config.MODOS, "idiomas": executor.IDIOMAS})
 
         if caminho == "/api/traducao/excluir":
             obra, rel = str(dados.get("obra", ""))[:120], str(dados.get("rel", ""))[:300]

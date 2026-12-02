@@ -13,6 +13,29 @@ const BATCH = 8; // falas por lote
 const CONTEXT = 3; // falas anteriores mostradas como contexto
 const MAX_CHARS = 1500; // teto de texto novo por lote (cabe no num_ctx 4096 do modelo local)
 const ROW = 80; // px: balões na mesma faixa vertical leem-se da esquerda para a direita
+// Modos de tradução. "normal" é o comportamento de sempre (lotes de BATCH, CONTEXT falas de contexto, nada reaproveitado). "velocidade" gasta menos:
+// cada fala de contexto é traduzida de novo só para validar a resposta (tokens gerados à toa), então menos contexto e lotes maiores geram menos texto por
+// fala nova; e fala repetida no capítulo (onomatopeia, "...", "NO!") vai uma vez só ao modelo. Não muda o prompt, o modelo nem as tentativas/recuperação.
+export const PERFIS = {
+  normal: { size: BATCH, context: CONTEXT, dedupe: false },
+  velocidade: { size: 10, context: 1, dedupe: true },
+};
+export const MODO_PADRAO = 'normal';
+export const modoDe = (v) => (typeof v === 'string' && Object.hasOwn(PERFIS, v.trim().toLowerCase()) ? v.trim().toLowerCase() : MODO_PADRAO);
+
+// Falas com o mesmo texto (espaços ignorados): só a primeira vai ao modelo. `copia`: id da repetida → id da primeira.
+export function unicas(units) {
+  const vistas = new Map();
+  const copia = new Map();
+  const reps = [];
+  for (const u of units) {
+    const k = String(u.source).replace(/\s+/g, ' ').trim();
+    if (vistas.has(k)) copia.set(u.id, vistas.get(k));
+    else { vistas.set(k, u.id); reps.push(u); }
+  }
+  return { reps, copia };
+}
+
 const CACHE_VERSION = 2; // mude ao trocar o formato do prompt: invalida o cache (2: repetições longas da origem são reduzidas antes de ir ao modelo)
 // Só estes erros justificam tentar de outro jeito (fala por fala, amostragem alternativa). Resposta ruim, repetição e resposta
 // cortada são problemas DESTE texto; Ollama fora do ar, modelo ausente, limite ou timeout aborta a execução (o cache permite retomar).
@@ -176,7 +199,7 @@ async function readJson(file, fallback) {
   }
 }
 
-export async function translateChapter(ocrFile, outDir, { engine, translateFn = (t, e, o) => translateWith(t, e, getEngines(), o), log = console.log, size, context } = {}) {
+export async function translateChapter(ocrFile, outDir, { engine, translateFn = (t, e, o) => translateWith(t, e, getEngines(), o), log = console.log, size, context, mode = process.env.TRANSLATION_MODE } = {}) {
   const ocr = await readJson(ocrFile, null);
   if (!ocr) throw new Error(`Não achei ${ocrFile}. Rode "npm run ocr" antes.`);
   const base = path.dirname(ocrFile);
@@ -187,12 +210,14 @@ export async function translateChapter(ocrFile, outDir, { engine, translateFn = 
   const provider = getEngines()[engine]?.name ?? engine;
   const lang = normalizar(ocr.idioma);
   const units = collectUnits(ocr, fixes);
-  const batches = makeBatches(units, { size, context, lang });
+  const perfil = PERFIS[modoDe(mode)];
+  const { reps, copia } = perfil.dedupe ? unicas(units) : { reps: units, copia: new Map() };
+  const batches = makeBatches(reps, { size: size ?? perfil.size, context: context ?? perfil.context, lang });
   const traduzir = lang === PADRAO ? translateFn : (t, e, o = {}) => translateFn(t, e, { ...o, source: lang }); // o motor sabe de que idioma traduz
   await mkdir(path.join(outDir, 'cache'), { recursive: true });
 
   const done = new Map(); // id → { translation | error, mode, batch }
-  const stats = { units: units.length, batches: batches.length, cached: 0, translated: 0, individual: 0, errors: 0 };
+  const stats = { units: units.length, batches: batches.length, cached: 0, translated: 0, individual: 0, errors: 0, ...(copia.size ? { repetidas: copia.size } : {}) };
   const t0 = Date.now();
   for (const [i, batch] of batches.entries()) {
     const file = path.join(outDir, 'cache', `${batchKey(batch, provider, glossary, lang)}.json`);
@@ -209,6 +234,7 @@ export async function translateChapter(ocrFile, outDir, { engine, translateFn = 
     for (const r of entry.results) done.set(r.id, { ...r, mode: entry.mode, batch: i + 1 });
   }
 
+  for (const [dup, rep] of copia) if (done.has(rep)) done.set(dup, done.get(rep)); // fala repetida: a mesma tradução da primeira (e o mesmo status)
   const out = applyEdits(units.map((u) => {
     const r = done.get(u.id);
     const base = { id: u.id, page: u.page, file: u.file, balloonId: u.balloonId, textIds: u.textIds, bbox: u.bbox, source: u.source };
@@ -219,6 +245,7 @@ export async function translateChapter(ocrFile, outDir, { engine, translateFn = 
   }), edits);
   const doc = { generatedAt: new Date().toISOString(), engine, provider, ...(lang !== PADRAO ? { idioma: lang } : {}), source: path.relative(outDir, ocrFile).split(path.sep).join('/'), stats, units: out };
   await writeFile(path.join(outDir, 'traducao.json'), JSON.stringify(doc, null, 2));
+  if (copia.size) log(`modo velocidade: ${copia.size} fala(s) repetida(s) traduzida(s) uma vez só`);
   log(`${out.length} falas em ${batches.length} lotes (${stats.cached} do cache, ${stats.translated} traduzidos, ${stats.individual} caíram para tradução individual, ${stats.errors} com erro) → ${path.join(outDir, 'traducao.json')}`);
   return doc;
 }

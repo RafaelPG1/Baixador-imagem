@@ -31,7 +31,8 @@ export const RETRY_LEVELS = SAMPLING.length;
 // Japonês/coreano: cada caractere vira várias palavras em português, então o teto sobe (2.5 por caractere) para não cortar a tradução.
 export const numPredictFor = (text, source = 'en') => Math.min(2048, Math.max(160, Math.ceil(String(text).length * (source === 'en' ? 0.8 : 2.5)) + 96));
 
-export function createLocal({ model = 'translategemma:4b', url = 'http://127.0.0.1:11434', fetchFn = fetch } = {}) {
+// `onMetrics`: opcional; recebe os números que o Ollama devolve ao fim de cada resposta (tokens e tempos em ns). Só para medir; não muda nada.
+export function createLocal({ model = 'translategemma:4b', url = 'http://127.0.0.1:11434', fetchFn = fetch, onMetrics } = {}) {
   return {
     name: `Local (${model})`,
     // opts.retry: 0 = normal; 1 e 2 = amostragem alternativa depois de uma repetição (veja SAMPLING).
@@ -73,7 +74,10 @@ export function createLocal({ model = 'translategemma:4b', url = 'http://127.0.0
             throw fail('UPSTREAM_ERROR', `O Ollama falhou: ${part.error}`);
           }
           out += part.message?.content ?? '';
-          if (part.done) { done = true; doneReason = part.done_reason; }
+          if (part.done) {
+            done = true; doneReason = part.done_reason;
+            if (onMetrics) { const { eval_count, eval_duration, prompt_eval_count, prompt_eval_duration, load_duration, total_duration } = part; onMetrics({ eval_count, eval_duration, prompt_eval_count, prompt_eval_duration, load_duration, total_duration }); }
+          }
           // laço no meio da geração: não espera o Ollama (ou o teto de tokens) para desistir
           if (!done && loopedTail(out, text)) { loopAbort = true; stop.abort(); }
         };

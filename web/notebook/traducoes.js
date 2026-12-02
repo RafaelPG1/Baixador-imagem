@@ -147,9 +147,11 @@
     sel.replaceChildren(...Object.entries(modelos).map(([v, r]) => new Option(r, v)));
     sel.value = cfg.modelo;
     const rotulo = (cfg.motores || {})[cfg.motor] || cfg.motor, local = cfg.motor === 'local';
+    const modos = cfg.modos || {}; $('tr-modo').replaceChildren(...Object.entries(modos).map(([v, r]) => new Option(r, v))); $('tr-modo').value = cfg.modo || 'normal'; $('tr-modo-campo').hidden = !local || !Object.keys(modos).length;
     $('tr-modelo-campo').hidden = !local; $('tr-motor-resumo').textContent = (MOTOR_TEXTO[cfg.motor] || [rotulo])[0];
-    $('tr-uso').textContent = 'Próximas traduções: ' + rotulo + ' (' + (cfg.idiomas || 'en → pt-BR') + ')' + (local ? ' · modelo: ' + (modelos[cfg.modelo] || cfg.modelo) : '');
+    $('tr-uso').textContent = 'Próximas traduções: ' + rotulo + ' (' + (cfg.idiomas || 'en → pt-BR') + ')' + (local ? ' · modelo: ' + (modelos[cfg.modelo] || cfg.modelo) + (cfg.modo === 'velocidade' ? ' · modo velocidade' : '') : '');
   }
+  $('tr-modo').addEventListener('change', () => Motor.escolherModo($('tr-modo').value));
   $('tr-modelo').addEventListener('change', async () => { await Motor.escolherModelo($('tr-modelo').value); if (Motor.atual.motor === 'local') verificarMotor(); });
   document.addEventListener('motor-mudou', (ev) => desenharMotores(ev.detail));
   async function verificarMotor() {

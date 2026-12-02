@@ -116,6 +116,7 @@ def ambiente_do_node(cfg: Optional[Dict[str, Any]] = None) -> Dict[str, str]:
             env[nome] = lido[nome].strip()
     env["TRANSLATION_ENGINE"] = cfg["motor"]
     env["LOCAL_MODEL"] = cfg["modelo"]
+    env["TRANSLATION_MODE"] = cfg.get("modo") or config.MODO_PADRAO     # fixo durante a tarefa: mudar o modo depois só vale na próxima
     env["TRADUTOR_EVENTOS"] = "1"
     env["NO_COLOR"] = "1"
     return env

@@ -71,6 +71,12 @@ const Motor = (() => {
     mudou();
     return cfg;
   }
+  async function escolherModo(valor) {
+    try { cfg = await chamar('/api/traducao/config', {modo: valor}); aviso('Modo de tradução salvo.'); }
+    catch (e) { aviso(e.message); }
+    mudou();
+    return cfg;
+  }
   async function escolherModelo(valor) {
     try { cfg = await chamar('/api/traducao/config', {modelo: valor}); aviso('Modelo local salvo.'); }
     catch (e) { aviso(e.message); }
@@ -82,5 +88,5 @@ const Motor = (() => {
     try { return await chamar('/api/traducao/verificar', {motor: valor}); }
     catch (e) { return {pronto: false, mensagem: e.message}; }
   }
-  return {carregar, escolher, escolherModelo, verificar, get atual() { return cfg; }};
+  return {carregar, escolher, escolherModelo, escolherModo, verificar, get atual() { return cfg; }};
 })();

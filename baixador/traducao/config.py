@@ -19,6 +19,11 @@ MOTORES = {
     "mymemory": "MyMemory (na nuvem, grátis; tradução literal, qualidade básica)",
     "web": "IA na web (manual): você copia os textos, traduz no ChatGPT/Gemini/Claude e importa de volta; sem API nem chave",
 }
+MODO_PADRAO = "normal"
+MODOS = {                                                    # só vale para o motor local; vale para as próximas traduções
+    "normal": "Normal (qualidade de sempre)",
+    "velocidade": "Velocidade (mais rápido; qualidade um pouco menor)",
+}
 MODELO_PADRAO = "translategemma:4b"
 MODELOS = {                                                  # só vale para o motor local (baixe com `ollama pull <nome>`)
     MODELO_PADRAO: "TranslateGemma 4B (padrão)",
@@ -37,10 +42,11 @@ def ler() -> Dict[str, Any]:
         dados = lido if isinstance(lido, dict) else {}
     except (OSError, ValueError):
         pass
-    motor, modelo = dados.get("motor"), dados.get("modelo")
+    motor, modelo, modo = dados.get("motor"), dados.get("modelo"), dados.get("modo")
     return {
         "motor": motor if motor in MOTORES else MOTOR_PADRAO,
         "modelo": modelo if modelo in MODELOS else MODELO_PADRAO,
+        "modo": modo if modo in MODOS else MODO_PADRAO,
     }
 
 
@@ -48,7 +54,7 @@ def motor() -> str:
     return ler()["motor"]
 
 
-def salvar(motor_novo: Any = None, modelo: Any = None) -> Dict[str, Any]:
+def salvar(motor_novo: Any = None, modelo: Any = None, modo: Any = None) -> Dict[str, Any]:
     """Grava só o que veio e é válido; devolve a configuração resultante."""
     with _trava:
         atual = ler()
@@ -60,6 +66,10 @@ def salvar(motor_novo: Any = None, modelo: Any = None) -> Dict[str, Any]:
             if modelo not in MODELOS:
                 raise ValueError("Modelo desconhecido. Use um dos oferecidos na lista.")
             atual["modelo"] = modelo
+        if modo is not None:
+            if modo not in MODOS:
+                raise ValueError("Modo de tradução desconhecido. Use Normal ou Velocidade.")
+            atual["modo"] = modo
         try:
             ARQUIVO.parent.mkdir(parents=True, exist_ok=True)
             temporario = ARQUIVO.with_suffix(".tmp")
