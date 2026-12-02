@@ -720,6 +720,7 @@ class SessaoManual:
             self.url_pedida = url                # endereço informado agora: único ponto de partida do capítulo
             self._cancelar.clear()
             self._fechar.clear()
+            self._parar_auto.clear()             # fechar o navegador antes deixava isto ligado: no modo manual todo salvamento saía "interrompido"
             self._fila = queue.Queue()
             self._definir("abrindo")
             self._thread = threading.Thread(
