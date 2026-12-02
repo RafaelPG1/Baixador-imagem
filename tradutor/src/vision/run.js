@@ -29,7 +29,7 @@ export async function analyze(cv, file) {
   const h = meta.autoOrient?.height ?? meta.height;
   const k = Math.min(1, Math.sqrt(MAX_PIXELS / (w * h)));
   let img = sharp(file).flatten({ background: '#fff' }).greyscale();
-  if (k < 1) img = img.resize(Math.round(w * k), Math.round(h * k), { kernel: 'area' });
+  if (k < 1) img = img.resize(Math.round(w * k), Math.round(h * k), { kernel: 'lanczos3' });
   const { data, info } = await img.raw().toBuffer({ resolveWithObject: true });
   const page = detectPage(cv, data, info.width, info.height);
   scale(page, info.width / w);
