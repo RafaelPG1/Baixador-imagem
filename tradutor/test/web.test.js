@@ -1,3 +1,4 @@
+process.env.BALOES_MODELO = 'nenhum'; // estes testes não dependem do modelo de balões instalado
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';

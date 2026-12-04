@@ -47,3 +47,4 @@ chave-apk*
 *.keystore
 *.jks
 *.apk
+tradutor/modelos/*.onnx

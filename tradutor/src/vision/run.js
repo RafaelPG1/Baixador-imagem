@@ -7,6 +7,7 @@ import sharp from 'sharp';
 import { detectPage, loadCv } from './detect.js';
 import { listPages } from './pages.js';
 import { bandRows, joinSeam, relinkEdgeTexts } from './seams.js';
+import { deveFatiar, juntarFatias, planoDeFatias } from './tiles.js';
 import { progresso } from '../progresso.js';
 
 const MAX_PIXELS = 3.5e6; // resolução de trabalho; acima disso a página é reduzida só para detectar
@@ -23,10 +24,20 @@ const scale = (page, k) => {
   return page;
 };
 
+// Imagem muito vertical (ex.: 720 × 27.755): blocos na resolução original, com sobreposição, em coordenadas absolutas (veja tiles.js).
+// Não reduz a imagem, então não há fator de escala para errar: a única conta é somar o início do bloco ao y.
+async function analyzeFatiado(cv, file) {
+  const { data, info } = await sharp(file).flatten({ background: '#fff' }).greyscale().raw().toBuffer({ resolveWithObject: true });
+  const { altura, sobreposicao, plano } = planoDeFatias(info.width, info.height, { maxPixels: MAX_PIXELS });
+  const fatias = plano.map(([y0, y1]) => ({ y0, y1, page: detectPage(cv, data.subarray(y0 * info.width, y1 * info.width), info.width, y1 - y0) }));
+  return { width: info.width, height: info.height, ...juntarFatias(fatias), fatias: { n: plano.length, altura, sobreposicao } };
+}
+
 export async function analyze(cv, file) {
   const meta = await sharp(file).metadata();
   const w = meta.autoOrient?.width ?? meta.width;
   const h = meta.autoOrient?.height ?? meta.height;
+  if (deveFatiar(w, h)) return analyzeFatiado(cv, file);
   const k = Math.min(1, Math.sqrt(MAX_PIXELS / (w * h)));
   let img = sharp(file).flatten({ background: '#fff' }).greyscale();
   if (k < 1) img = img.resize(Math.round(w * k), Math.round(h * k), { kernel: 'lanczos3' });

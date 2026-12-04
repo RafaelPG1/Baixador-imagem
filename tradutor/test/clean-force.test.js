@@ -1,3 +1,4 @@
+process.env.BALOES_MODELO = 'nenhum'; // estes testes não dependem do modelo de balões instalado
 // "Toda fala com tradução aparece na imagem": quando a limpeza bonita não se aplica, a tradução é escrita mesmo assim
 // (cleanForce) e o leitor deixa o texto vazar do balão (fitFlexible).
 import test from 'node:test';
@@ -9,6 +10,7 @@ import { createRequire } from 'node:module';
 import sharp from 'sharp';
 import { cleanForce } from '../src/vision/clean-free.js';
 import { cleanChapter } from '../src/vision/clean.js';
+import { reciboParaTeste } from '../src/vision/autorizacao.js';
 
 const { fitText, fitFlexible } = createRequire(import.meta.url)('../../web/leitor/layout.js');
 const W = 400, H = 300;
@@ -22,7 +24,7 @@ test('cleanForce: fundo liso apaga só as letras, com a cor do fundo, e escolhe 
   const rgb = page([250, 240, 200]);
   paint(rgb, 150, 140, 100, 12, [10, 10, 10]); paint(rgb, 160, 160, 80, 12, [10, 10, 10]);
   const patch = new Uint8Array(W * H * 4);
-  const c = cleanForce({ rgb, W, H, bbox: [150, 140, 100, 32], patch });
+  const c = cleanForce({ rgb, W, H, bbox: [150, 140, 100, 32], patch , autorizacao: reciboParaTeste() });
   assert.equal(c.flat, true);
   assert.equal(c.bg, '#faf0c8');
   assert.equal(c.ink, '#000000');
@@ -39,7 +41,7 @@ test('cleanForce: texto claro sobre arte irregular também é apagado e escrito,
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) rgb.set(x % 4 < 3 ? [60, 90, 140] : [170, 190, 220], (y * W + x) * 3); // arte listrada: fundo irregular
   glyphs(rgb, 150, 140, 100, 12, [255, 255, 255]); glyphs(rgb, 160, 160, 80, 12, [255, 255, 255]);
   const patch = new Uint8Array(W * H * 4);
-  const c = cleanForce({ rgb, W, H, bbox: [150, 140, 100, 32], patch });
+  const c = cleanForce({ rgb, W, H, bbox: [150, 140, 100, 32], patch , autorizacao: reciboParaTeste() });
   assert.ok(!c.empty);
   assert.equal(c.flat, false);
   assert.equal(c.ink, '#ffffff'); // arte escura: letra clara
@@ -53,7 +55,7 @@ test('cleanForce: região com dois fundos (arte + interior branco de balão) apa
   paint(rgb, 200, 100, 150, 100, [255, 255, 255]);                         // interior branco de um balão que não foi detectado
   glyphs(rgb, 215, 120, 110, 10, [0, 0, 0]); glyphs(rgb, 215, 150, 90, 10, [0, 0, 0]);   // 2 linhas de texto preto no branco
   const patch = new Uint8Array(W * H * 4);
-  const c = cleanForce({ rgb, W, H, bbox: [150, 110, 250, 60], patch, lineHint: 2 }); // a região lida pegou arte + balão
+  const c = cleanForce({ rgb, W, H, bbox: [150, 110, 250, 60], patch, lineHint: 2 , autorizacao: reciboParaTeste() }); // a região lida pegou arte + balão
   assert.ok(!c.empty);
   assert.equal(c.flat, false);
   assert.equal(alpha(patch, 265, 125), 255, 'letra apagada');
@@ -67,18 +69,18 @@ test('cleanForce: região com dois fundos (arte + interior branco de balão) apa
 test('cleanForce: sem letra achada cobre o retângulo do texto; região inválida ou enorme é a única que recusa', () => {
   const rgb = page([255, 255, 255]);
   const patch = new Uint8Array(W * H * 4);
-  const c = cleanForce({ rgb, W, H, bbox: [100, 100, 80, 20], patch });
+  const c = cleanForce({ rgb, W, H, bbox: [100, 100, 80, 20], patch , autorizacao: reciboParaTeste() });
   assert.ok(!c.empty);
   assert.equal(alpha(patch, 140, 110), 255); // retângulo coberto (sistema antigo)
   assert.equal(alpha(patch, 140, 200), 0);
-  assert.equal(cleanForce({ rgb, W, H, bbox: [10, 10, 2, 2], patch: new Uint8Array(W * H * 4) }).empty, true);
-  assert.equal(cleanForce({ rgb, W, H, bbox: [0, 0, W, H], patch: new Uint8Array(W * H * 4) }).empty, true);
+  assert.equal(cleanForce({ rgb, W, H, bbox: [10, 10, 2, 2], patch: new Uint8Array(W * H * 4) , autorizacao: reciboParaTeste() }).empty, true);
+  assert.equal(cleanForce({ rgb, W, H, bbox: [0, 0, W, H], patch: new Uint8Array(W * H * 4) , autorizacao: reciboParaTeste() }).empty, true);
 });
 
 test('cleanForce: texto colado na borda da imagem não sai dela', () => {
   const rgb = page([255, 255, 255]);
   paint(rgb, 300, 286, 100, 14, [0, 0, 0]);
-  const c = cleanForce({ rgb, W, H, bbox: [300, 286, 100, 14], patch: new Uint8Array(W * H * 4) });
+  const c = cleanForce({ rgb, W, H, bbox: [300, 286, 100, 14], patch: new Uint8Array(W * H * 4) , autorizacao: reciboParaTeste() });
   assert.ok(!c.empty);
   assert.ok(c.box[0] + c.box[2] <= W && c.box[1] + c.box[3] <= H, JSON.stringify(c.box));
 });
@@ -142,7 +144,7 @@ test('cleanChapter: só fala de balão é escrita à força; sem balão, balão 
   const files = { r: path.join(dir, 'results.json'), o: path.join(dir, 'ocr.json'), t: path.join(dir, 'traducao.json') };
   await writeFile(files.r, JSON.stringify(results)); await writeFile(files.o, JSON.stringify(ocr)); await writeFile(files.t, JSON.stringify(translation));
   const outDir = path.join(dir, 'etapa6');
-  const doc = await cleanChapter({ results3: files.r, ocrFile: files.o, translationFile: files.t, outDir, log() {} });
+  const doc = await cleanChapter({ validador: null, results3: files.r, ocrFile: files.o, translationFile: files.t, outDir, log() {} });
   const by = Object.fromEntries(doc.pages[0].units.map((u) => [u.id, u]));
   // Regra nova: só se apaga dentro de balão (+5 px). Fora dele, sem balão ou fora do balão ao qual diz pertencer, o original fica e só há tooltip.
   assert.deepEqual(['u1', 'u2', 'u3', 'u5'].map((id) => [by[id].mode, by[id].reason]), [['tooltip', 'fora-de-balao'], ['tooltip', 'sem-balao'], ['tooltip', 'emenda'], ['tooltip', 'fora-de-balao']]);

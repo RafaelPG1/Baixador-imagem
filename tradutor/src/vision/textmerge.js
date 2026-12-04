@@ -4,7 +4,7 @@
 //  - caixa sem nada embaixo → texto novo SÓ se estiver dentro de um balão detectado (ou a até 5 px do contorno): vira fala desse balão;
 //    fora disso é descartada (arte: roupa, cabelo, cenário). Não há mais texto solto nem efeito sonoro vindo do detector.
 // Não decide o que é fala: o OCR e a limpeza das etapas seguintes recusam o que não é texto legível.
-import { balaoDoTexto, inPolygon } from './regiao.js';
+import { balaoDoTexto, inPolygon, menorBalaoQueContem } from './regiao.js';
 
 const MIN_SCORE = 0.5; // igual ao BOX_THRESH do detector
 const MIN_SIDE = 10;
@@ -50,7 +50,8 @@ export function mergeDetections(page, dets) {
     const host = texts.find((t) => inter(d.bbox, t.bbox) / a >= 0.6);
     if (host) { // já achada; mas a caixa do detector é mais justa nas pontas (o 'S' de "THAT'S" ficava 3 px fora): acerta a coordenada
       const grown = union([host.bbox, d.bbox]);
-      if (SOLID.includes(host.kind) && area(grown) <= (host.balloonId ? 1.6 : 6) * area(host.bbox)) { if (grown.some((v, i) => v !== host.bbox[i])) { host.bbox = grown; host.detector ??= 'det'; } }
+      if (SOLID.includes(host.kind) && area(grown) <= (host.balloonId ? 1.6 : 6) * area(host.bbox)) { if (grown.some((v, i) => v !== host.bbox[i])) host.bbox = grown; }
+      host.detector ??= 'det'; // o detector de texto confirmou que ali há texto (evidência usada pela autorização da limpeza)
       stats.covered++;
       continue;
     }
@@ -69,7 +70,7 @@ export function mergeDetections(page, dets) {
       continue;
     }
     const c = [d.bbox[0] + w / 2, d.bbox[1] + h / 2];
-    const balloon = page.balloons.find((b) => inPolygon(c, b.polygon)) ?? page.balloons.find((b) => alignedLine(b, texts, d.bbox)) ?? balaoDoTexto(page.balloons, d.bbox, { W: page.width, H: page.height });
+    const balloon = menorBalaoQueContem(page.balloons, c) ?? page.balloons.find((b) => alignedLine(b, texts, d.bbox)) ?? balaoDoTexto(page.balloons, d.bbox, { W: page.width, H: page.height });
     if (!balloon) { stats.outside = (stats.outside ?? 0) + 1; stats.discarded++; continue; } // fora de qualquer balão (+5 px): arte, não fala
     const kind = balloon.kind === 'narration' ? 'narration' : 'balloon_text';
     texts.push({ id: nextId++, kind, certainty: 'média', orientation: 'horizontal', bbox: d.bbox, ...(balloon ? { balloonId: balloon.id } : {}), detector: 'det', score: d.score });

@@ -1,3 +1,4 @@
+process.env.BALOES_MODELO = 'nenhum'; // estes testes não dependem do modelo de balões instalado
 // Fluxo completo do Baixador: pipeline REAL (detecção, OCR Tesseract, limpeza) com um Ollama falso que responde no formato
 // do TranslateGemma. Mostra o que o Python vai encontrar no disco: traducao.json + traducao/limpeza/*.png, e nada mais.
 import test from 'node:test';

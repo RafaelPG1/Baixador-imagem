@@ -29,12 +29,25 @@ export function distanciaAoContorno([px, py], poly) {
 export function balaoDoTexto(balloons, bbox, { W = Infinity, H = Infinity, margem = MARGEM } = {}) {
   const c = [bbox[0] + bbox[2] / 2, bbox[1] + bbox[3] / 2];
   if (c[0] < 0 || c[1] < 0 || c[0] > W || c[1] > H) return null;
+  // Se o centro cai dentro de mais de um polígono (um dentro do outro: balão desenhado sobre um rosto, sobre uma região clara grande),
+  // o dono é o MENOR: o maior só "contém" o texto por acaso. Antes valia o primeiro da lista.
+  const dentro = (balloons ?? []).filter((b) => b.polygon?.length && inPolygon(c, b.polygon));
+  if (dentro.length) return dentro.reduce((m, b) => (areaPoligono(b.polygon) < areaPoligono(m.polygon) ? b : m));
   let melhor = null, dMelhor = Infinity;
   for (const b of balloons ?? []) {
     if (!b.polygon?.length) continue;
-    if (inPolygon(c, b.polygon)) return b;
     const d = distanciaAoContorno(c, b.polygon);
     if (d <= margem && d < dMelhor) { melhor = b; dMelhor = d; }
   }
   return melhor;
+}
+
+export function areaPoligono(poly) {
+  return Math.abs(poly.reduce((s, p, i) => { const q = poly[(i + 1) % poly.length]; return s + p[0] * q[1] - q[0] * p[1]; }, 0)) / 2;
+}
+
+// Entre os balões cujo polígono contém o ponto, o menor (null se nenhum). Usado onde só vale "dentro", sem a margem.
+export function menorBalaoQueContem(balloons, ponto) {
+  const dentro = (balloons ?? []).filter((b) => b.polygon?.length && inPolygon(ponto, b.polygon));
+  return dentro.length ? dentro.reduce((m, b) => (areaPoligono(b.polygon) < areaPoligono(m.polygon) ? b : m)) : null;
 }

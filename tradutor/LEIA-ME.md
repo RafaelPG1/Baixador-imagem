@@ -54,6 +54,33 @@ O padrão é o inglês e nada muda para ele. Para uma obra em japonês ou corean
 | 6 | `src/vision/clean.js`, `clean-free.js` | limpeza do texto original (PNG por página) e caixa de cada fala; toda fala traduzida é escrita (`cleanForce` é o último recurso quando o balão não foi reconhecido) |
 | leitor | `src/obra/pipeline.js` | consolida o `traducao.json` (campo `formato: 2`) |
 
+**Autorização da limpeza** (`src/vision/autorizacao.js`, o ÚNICO lugar que decide): nada é apagado sem o "recibo" que `autorizarLimpeza` devolve;
+`cleanUnit`, `cleanForce` e `cleanFree` recusam rodar sem ele. O OCR é só evidência (texto legível), nunca autoriza sozinho. Além dele é exigido que o
+balão esteja VALIDADO por evidência independente, conforme o modo do capítulo (aparece no log e em `render.json`):
+
+| modo | evidência de balão | força |
+|---|---|---|
+| `modelo` | o modelo de balões (abaixo) concorda com o polígono do balão; a limpeza fica dentro da caixa do modelo (+6 px) | forte |
+| `detector-texto` | o detector de texto da Etapa 8 confirmou o texto dentro do balão | média |
+| `ocr-apenas` | nenhuma (só texto legível: `confiança 50+` e 80% de palavras reais; japonês/coreano 60+) | fraca |
+
+Dúvida preserva a imagem original e a tradução vai para o tooltip (`reason: "duvida"`, com `motivo`: `balao-nao-validado`, `texto-ilegivel`, `confianca-baixa`,
+`caixa-fora-do-balao`, `apagado-maior-que-o-texto`, `recorte-invalido`, `sem-confirmacao-do-detector-de-texto`). A limpeza "à força" exige a caixa inteira dentro do
+balão (+5 px) e nenhuma limpeza pinta mais que 2× a caixa do texto lido. O texto pertence ao MENOR polígono que o contém.
+
+**Detector de balões por modelo** (`src/vision/baloes-modelo.js`, `validar-baloes.js`): RT-DETR-v2 de `ogkalu/comic-text-and-bubble-detector` (Apache-2.0), ONNX na CPU
+com o `onnxruntime-node` que o projeto já usa na Etapa 8. Os pesos não vêm no projeto: `node scripts/baixar-modelo-baloes.js` (168 MB, confere o SHA-256) ou
+`node scripts/baixar-modelo-baloes.js v4s-int8` (11 MB, mais rápido; depois `BALOES_MODELO=v4s-int8`). `BALOES_MODELO=nenhum` desliga. Sem o modelo o sistema funciona nos
+modos mais fracos acima, com um aviso no log. Os resultados ficam em `etapa6/validacao.json`.
+
+**Imagens muito verticais** (`src/vision/tiles.js`): se altura/largura ≥ 2,5 a Etapa 3 detecta em blocos na resolução ORIGINAL (altura ~1,8× a largura, sobreposição de 0,9× a
+largura), sem reduzir a imagem; as coordenadas voltam somando só o início do bloco ao y, e o que aparece em dois blocos é unido (vale a versão não cortada pela borda do bloco).
+Páginas comuns seguem exatamente o caminho de antes. Capítulos já feitos só ganham isso com "refazer" (a Etapa 3 de capítulos antigos não é refeita; só a limpeza e o leitor).
+
+**Diagnóstico visual:** `node src/vision/diagnostico.js <pasta do capítulo> [--paginas 1,3] [--altura 1400] [--todas]` grava em `<capítulo>/diagnostico/` uma folha por faixa
+com 6 painéis (original, candidatos, validados/recusados + caixas do modelo, caixas do OCR, regiões autorizadas e apagadas, resultado) e um `resumo.json` com a contagem de
+candidatos, validados, recusados e balões do modelo sem polígono. Só lê os resultados; não altera o capítulo.
+
 No fim, só `traducao.json` e `traducao\limpeza\` ficam; as pastas das etapas e o cache são removidos.
 
 ## Repetição e respostas cortadas (Ollama)

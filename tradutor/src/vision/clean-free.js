@@ -5,6 +5,7 @@
 //    das cores vizinhas; texto colorido dentro da cena (placas, logos) fica como está, só com tooltip.
 import { dilate, bestBox } from './clean.js';
 import { apagar, filtro } from './apagar.js';
+import { exigirAutorizacao } from './autorizacao.js';
 
 const median = (a) => { const s = Float64Array.from(a).sort(); return s.length ? s[s.length >> 1] : 0; };
 const hex = ([r, g, b]) => `#${[r, g, b].map((v) => Math.round(v).toString(16).padStart(2, '0')).join('')}`;
@@ -68,7 +69,8 @@ function apagarLivre(reg, rw, rh, mask, zone) {
 }
 
 // Devolve { bg, ink, stroke, box, lines, fontMax, flat } ou { empty: true, reason }.
-export function cleanFree({ rgb, W, H, bbox, patch }) {
+export function cleanFree({ rgb, W, H, bbox, patch, autorizacao }) {
+  exigirAutorizacao(autorizacao);
   const [bx, by, bw, bh] = bbox;
   if (bw * bh > 0.25 * W * H || bw < 8 || bh < 8) return { empty: true, reason: 'tamanho' };
   const m = Math.max(10, Math.round(bh * 0.5)); // folga ao redor do bloco, onde também se procura o fundo
@@ -165,7 +167,8 @@ const maxF = (a, w, h, k) => filtro(a, w, h, k, Math.max);
 //  - se não achar traço nenhum, cobre o retângulo todo do texto (como o sistema antigo);
 //  - letra escura em fundo claro e o contrário; sobre fundo misto, com contorno para continuar legível.
 // Devolve { bg, ink, stroke, box, lines, fontMax, covered } ou { empty: true, reason } (só se a região for inválida).
-export function cleanForce({ rgb, W, H, bbox, patch, lineHint = 1 }) {
+export function cleanForce({ rgb, W, H, bbox, patch, lineHint = 1, autorizacao }) {
+  exigirAutorizacao(autorizacao);
   let [bx, by, bw, bh] = bbox.map((v) => Math.round(v));
   bx = Math.max(0, bx); by = Math.max(0, by); bw = Math.min(bw, W - bx); bh = Math.min(bh, H - by);
   if (!(bw >= 6 && bh >= 6)) return { empty: true, reason: 'tamanho' };

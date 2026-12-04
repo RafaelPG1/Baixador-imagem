@@ -1,0 +1,4 @@
+Cole o conteúdo desta pasta por cima do projeto (mesmos caminhos). _auditoria_opcional/ são scripts de conferência: pode apagar.
+Depois:  node scripts/baixar-modelo-baloes.js     (baixa o modelo de balões e confere o SHA-256)
+         npm test                                  (o teste com o modelo real só roda depois de baixar)
+Capítulos já feitos: só limpeza e leitor são refeitos. Para a detecção por fatias numa imagem muito alta, use "refazer".

@@ -9,7 +9,10 @@ import { cleanForce, inpaint } from './clean-free.js';
 import { apagar, tracos } from './apagar.js';
 import { isWord } from '../ocr/lexicon.js';
 import { fracaoNaEscrita, normalizar } from '../idioma.js';
-import { MARGEM, balaoDoTexto } from './regiao.js';
+import { MARGEM } from './regiao.js';
+import { TETO_APAGADO, autorizarLimpeza, autorizarMetadeSeguinte, caixaNoBalao, exigirAutorizacao, modoDeAutorizacao } from './autorizacao.js';
+import { createDetectorDeBaloes } from './baloes-modelo.js';
+import { baloesSemPoligono, validarBaloes } from './validar-baloes.js';
 
 const LIMITE_APAGADO = 0.5; // fração do miolo do balão; acima disso a limpeza é recusada (não calibrado com páginas reais)
 const median = (a) => { const s = Float64Array.from(a).sort(); return s.length ? s[s.length >> 1] : 0; };
@@ -76,7 +79,8 @@ export function bestBox(fits, w0, h0, maxKw, maxKh) {
 // Devolve { bg, ink, box, lines, fontMax, covered } ou { empty: true } se não achou texto no balão.
 // `polygons` (opcional) = vários polígonos que formam um balão só (balão cortado entre duas imagens, com as páginas
 // empilhadas em rgb); sem ele vale `polygon`.
-export function cleanUnit({ rgb, W, H, polygon, polygons = [polygon], bbox, patch }) {
+export function cleanUnit({ rgb, W, H, polygon, polygons = [polygon], bbox, patch, autorizacao }) {
+  exigirAutorizacao(autorizacao); // só roda com o recibo de autorizarLimpeza (autorizacao.js)
   const touchesEdge = bbox[1] <= 2 || bbox[1] + bbox[3] >= H - 2;
   const m0 = Math.max(6, Math.round(0.18 * Math.min(bbox[2], bbox[3])));
   const pts = [...polygons.flat(), [bbox[0] - m0 - 5, bbox[1] - m0 - 5], [bbox[0] + bbox[2] + m0 + 5, bbox[1] + bbox[3] + m0 + 5]]; // a região cobre o texto mesmo fora do polígono (texto que passa do balão, texto na borda)
@@ -208,7 +212,10 @@ export function cleanUnit({ rgb, W, H, polygon, polygons = [polygon], bbox, patc
   // Dúvida (fora de balão cortado na borda, cujo miolo é pequeno): se o apagado passa de metade do miolo do balão, não é só texto (arte, fundo todo "traço"): nada é pintado e o original fica.
   let nInterior = 0, nApagado = 0;
   for (let i = 0; i < interior.length; i++) { if (interior[i]) nInterior++; if (ap.mask[i]) nApagado++; }
-  if (!edgeRect && nApagado > LIMITE_APAGADO * nInterior) return { empty: true, duvida: true };
+  // Teto de área (vale inclusive na borda da imagem): a limpeza nunca pinta mais que TETO_APAGADO vezes a caixa do texto lido. Crescer por traços
+  // vizinhos é para pegar letra que o OCR não pegou, não para engolir arte ligada ao texto.
+  if (nApagado > TETO_APAGADO * bbox[2] * bbox[3]) return { empty: true, duvida: true, motivo: 'apagado-maior-que-o-texto' };
+  if (!edgeRect && nApagado > LIMITE_APAGADO * nInterior) return { empty: true, duvida: true, motivo: 'apagado-maior-que-o-balao' };
   let covered = 0;
   for (let y = 0; y < rh; y++) for (let x = 0; x < rw; x++) {
     const i = y * rw + x;
@@ -265,7 +272,7 @@ async function readJson(file) { return JSON.parse(await readFile(file, 'utf8'));
 // Balão cortado entre duas imagens: empilha as duas páginas (a de baixo logo depois da de cima, como no leitor), limpa
 // o balão inteiro de uma vez e devolve cada metade para o patch da sua página. A caixa da tradução sai em coordenadas
 // da página de cima e pode passar da borda dela (o leitor deixa o texto atravessar a emenda).
-function cleanJoint({ A, B, bA, bB, patches }) {
+function cleanJoint({ A, B, bA, bB, patches, autorizacao }) {
   const rgb = Buffer.concat([A.rgb, B.rgb]);
   const stacked = new Uint8Array(A.W * (A.H + B.H) * 4);
   // 1 px de sobreposição na emenda para os dois polígonos formarem uma região só
@@ -273,7 +280,7 @@ function cleanJoint({ A, B, bA, bB, patches }) {
   const polyB = bB.polygon.map(([x, y]) => [x, A.H + (y <= 2 ? -1 : y)]);
   const x0 = Math.min(bA.bbox[0], bB.bbox[0]), x1 = Math.max(bA.bbox[0] + bA.bbox[2], bB.bbox[0] + bB.bbox[2]);
   const y0 = bA.bbox[1], y1 = A.H + bB.bbox[1] + bB.bbox[3];
-  const c = cleanUnit({ rgb, W: A.W, H: A.H + B.H, polygons: [polyA, polyB], bbox: [x0, y0, x1 - x0, y1 - y0], patch: stacked }); // todo o texto do balão, inclusive a linha da emenda
+  const c = cleanUnit({ rgb, W: A.W, H: A.H + B.H, polygons: [polyA, polyB], bbox: [x0, y0, x1 - x0, y1 - y0], patch: stacked, autorizacao }); // todo o texto do balão, inclusive a linha da emenda
   if (c.empty) return c;
   const row = A.W * 4;
   const pa = (patches.get(A.file) ?? patches.set(A.file, new Uint8Array(A.H * row)).get(A.file));
@@ -287,7 +294,8 @@ function cleanJoint({ A, B, bA, bB, patches }) {
 
 // Lê 3 (balões), 4a (tipo da região) e 4b (tradução). Não refaz OCR nem tradução. Grava em outDir:
 // render.json (o que fazer em cada fala) e limpeza/<página>.png (pixels apagados).
-export async function cleanChapter({ results3, ocrFile, translationFile, outDir, log = console.log }) {
+// `validador`: detector de balões por modelo (createDetectorDeBaloes). Não informado = usa o modelo instalado, se houver; null = sem modelo.
+export async function cleanChapter({ results3, ocrFile, translationFile, outDir, log = console.log, validador }) {
   const results = await readJson(results3);
   const ocr = await readJson(ocrFile);
   const lang = normalizar(ocr.idioma);
@@ -297,7 +305,11 @@ export async function cleanChapter({ results3, ocrFile, translationFile, outDir,
   const trByFile = new Map();
   for (const u of translation.units) trByFile.set(u.file, [...(trByFile.get(u.file) ?? []), u]);
   await mkdir(path.join(outDir, 'limpeza'), { recursive: true });
-  const stats = { units: 0, cleaned: 0, joined: 0, tooltip: 0, flagged: 0, forced: 0 };
+  const stats = { units: 0, cleaned: 0, joined: 0, tooltip: 0, flagged: 0, forced: 0, duvida: 0, recusadas: {} };
+  const detector = validador === undefined ? await createDetectorDeBaloes({ log }) : validador;
+  const modo = modoDeAutorizacao({ modelo: Boolean(detector), detectorDeTexto: results.pages.some((p) => p.texts?.some((t) => t.detector === 'det')) });
+  if (modo === 'modelo') log(`Autorização da limpeza: balões validados pelo modelo ${detector.nome ?? detector.id}.`);
+  else log(`AVISO: detector de balões por modelo não instalado; limpeza com evidência mais fraca (modo "${modo}"). Para instalar: node scripts/baixar-modelo-baloes.js`);
 
   const loaded = new Map(); // só as últimas páginas ficam na memória
   const load = async (page) => {
@@ -311,6 +323,17 @@ export async function cleanChapter({ results3, ocrFile, translationFile, outDir,
       loaded.set(page.file, r);
     }
     return loaded.get(page.file);
+  };
+  // Validação dos balões pelo modelo, uma vez por página (a página de baixo de um balão cortado também é consultada).
+  const validacoes = new Map();
+  const validacaoDe = async (pg) => {
+    if (!detector || !pg) return null;
+    if (!validacoes.has(pg.file)) {
+      const X = await load(pg);
+      const r = X ? await detector.detectar(X.rgb, X.W, X.H, { onJanela: (i, n) => n > 1 && (i % 10 === 0 || i === n) && log(`${pg.file}: detector de balões, janela ${i}/${n}`) }) : { deteccoes: [], janelas: 0, ms: 0 };
+      validacoes.set(pg.file, { mapa: validarBaloes(pg.balloons, r.deteccoes), semPoligono: baloesSemPoligono(pg.balloons, r.deteccoes), ...r });
+    }
+    return validacoes.get(pg.file);
   };
   const patches = new Map(); // arquivo da página → RGBA; a página de baixo de um balão cortado recebe pixels antes da sua vez
   const pages = [];
@@ -330,25 +353,34 @@ export async function cleanChapter({ results3, ocrFile, translationFile, outDir,
       const o = ocrById.get(t.id);
       const flag = t.status === 'erro' ? 'erro' : t.status === 'revisar' || o?.status === 'revisar' ? 'revisar' : 'ok';
       if (flag !== 'ok') stats.flagged++;
-      const tooltip = (reason) => { stats.tooltip++; out.units.push({ id: t.id, mode: 'tooltip', flag, reason }); };
+      // `motivo` (opcional) é só diagnóstico: por que a limpeza foi recusada. `reason` continua sendo um dos valores que o leitor já conhece.
+      const tooltip = (reason, motivo) => { stats.tooltip++; if (reason === 'duvida') { stats.duvida++; stats.recusadas[motivo ?? '?'] = (stats.recusadas[motivo ?? '?'] ?? 0) + 1; } out.units.push({ id: t.id, mode: 'tooltip', flag, reason, ...(motivo ? { motivo } : {}) }); };
       if (t.status === 'copiado') { out.units.push({ id: t.id, mode: 'nenhum', flag }); continue; }
       if (t.status === 'erro' || !t.translation) { tooltip('erro'); continue; }
       // Só se apaga dentro de balão (+ margem): a região lida tem de pertencer a um balão detectado. Fora disso, ou na dúvida, o original fica
       // como está e a tradução aparece só no tooltip. A limpeza "à força" (cleanForce) vale só para fala de balão cuja limpeza fina falhou,
       // e nunca sai da caixa do texto lido.
+      let aut = null; // recibo de autorizarLimpeza (definido adiante, antes de qualquer limpeza)
+      const resumoAut = () => ({ modo: aut.modo, nivel: aut.nivel, evidencias: aut.evidencias });
       const force = async (reason, balloon) => {
         const A = balloon && o?.bbox && await load(page);
-        if (!A || !balaoDoTexto([balloon], o.bbox, { W: A.W, H: A.H })) return tooltip(reason);
+        if (!A) return tooltip(reason);
+        if (!caixaNoBalao(balloon, o.bbox, { W: A.W, H: A.H })) return tooltip(reason, 'caixa-fora-do-balao'); // a caixa inteira tem de estar no balão (+MARGEM px), não só o centro
         const patch = patches.get(page.file) ?? patches.set(page.file, new Uint8Array(A.W * A.H * 4)).get(page.file);
-        const c = cleanForce({ rgb: A.rgb, W: A.W, H: A.H, bbox: o.bbox, patch, lineHint: String(o.text ?? '').split('\n').filter(Boolean).length || 1 });
+        const c = cleanForce({ rgb: A.rgb, W: A.W, H: A.H, bbox: o.bbox, patch, lineHint: String(o.text ?? '').split('\n').filter(Boolean).length || 1, autorizacao: aut });
         if (c.empty) return tooltip(reason);
         stats.cleaned++; stats.forced++;
-        out.units.push({ id: t.id, mode: 'texto', flag, join: null, reason, box: c.box, bg: c.bg, ink: c.ink, stroke: c.stroke, fontMax: c.fontMax, lines: c.lines, upper: upperRatio(t.source) >= 0.8 });
+        out.units.push({ id: t.id, mode: 'texto', flag, join: null, reason, autorizacao: resumoAut(), box: c.box, bg: c.bg, ink: c.ink, stroke: c.stroke, fontMax: c.fontMax, lines: c.lines, upper: upperRatio(t.source) >= 0.8 });
       };
       if (!o || !['balloon', 'narration'].includes(o.kind) || o.balloonId == null) { tooltip('fora-de-balao'); continue; }
       const balloon = page.balloons.find((b) => b.id === o.balloonId);
       const A = await load(page);
       if (!balloon || !A) { tooltip('sem-balao'); continue; }
+      // Portão único (autorizacao.js): balão validado por evidência independente do OCR + texto legível. Sem isso nada é apagado: o original
+      // fica e a tradução vai para o tooltip. A limpeza só enxerga `balaoAut`, o polígono já recortado pelo que foi autorizado.
+      aut = autorizarLimpeza({ unidade: o, traducao: t, balao: balloon, validacao: (await validacaoDe(page))?.mapa, modo, lang, textosDaPagina: page.texts ?? [] });
+      if (!aut.ok) { tooltip('duvida', aut.motivo); continue; }
+      const balaoAut = { ...balloon, polygon: aut.regiao.polygon };
       let c, join = null;
       if (o.joinedWith) {
         // balão cortado: a outra metade tem de ser o balão da página seguinte, com a mesma largura
@@ -356,17 +388,19 @@ export async function cleanChapter({ results3, ocrFile, translationFile, outDir,
         const bId = o.joinedWith.balloonId ?? next?.texts?.find((x) => x.id === o.joinedWith.textId)?.balloonId;
         const bB = next?.number === o.joinedWith.page && (o.joinedWith.polygon ? { id: bId, polygon: o.joinedWith.polygon, bbox: o.joinedWith.bbox } : next.balloons.find((b) => b.id === bId));
         const B = bB && (await load(next));
-        if (!B || B.W !== A.W) { await force('emenda', balloon); continue; }
-        c = cleanJoint({ A, B, bA: balloon, bB, patches });
+        if (!B || B.W !== A.W) { await force('emenda', balaoAut); continue; }
+        const metade = autorizarMetadeSeguinte({ balao: bB, virtual: Boolean(o.joinedWith.polygon), validacao: (await validacaoDe(next))?.mapa, modo });
+        if (!metade.ok) { tooltip('duvida', metade.motivo); continue; }
+        c = cleanJoint({ A, B, bA: balaoAut, bB: { ...bB, polygon: metade.polygon }, patches, autorizacao: aut });
         join = { file: next.file, balloonId: bB.id };
       } else {
         const patch = patches.get(page.file) ?? patches.set(page.file, new Uint8Array(A.W * A.H * 4)).get(page.file);
-        c = cleanUnit({ rgb: A.rgb, W: A.W, H: A.H, polygon: balloon.polygon, bbox: o.bbox, patch });
+        c = cleanUnit({ rgb: A.rgb, W: A.W, H: A.H, polygon: balaoAut.polygon, bbox: o.bbox, patch, autorizacao: aut });
       }
-      if (c.empty) { if (c.duvida) tooltip('duvida'); else await force('sem-tinta', balloon); continue; }
+      if (c.empty) { if (c.duvida) tooltip('duvida', c.motivo); else await force('sem-tinta', balaoAut); continue; }
       stats.cleaned++;
       if (join) stats.joined++;
-      out.units.push({ id: t.id, mode: o.kind === 'narration' ? 'narracao' : 'balao', flag, join, box: c.box, perfil: c.perfil, bg: c.bg, ink: c.ink, fontMax: c.fontMax, lines: c.lines, upper: upperRatio(t.source) >= 0.8 });
+      out.units.push({ id: t.id, mode: o.kind === 'narration' ? 'narracao' : 'balao', flag, join, autorizacao: resumoAut(), box: c.box, perfil: c.perfil, bg: c.bg, ink: c.ink, fontMax: c.fontMax, lines: c.lines, upper: upperRatio(t.source) >= 0.8 });
       } finally { // todo `continue` acima passa por aqui
         feitasPag++;
         if (Date.now() - tFala > 5000) log(`página ${pi + 1}/${results.pages.length}: fala ${feitasPag}/${falas.length} levou ${((Date.now() - tFala) / 1000).toFixed(1)} s`);
@@ -383,8 +417,13 @@ export async function cleanChapter({ results3, ocrFile, translationFile, outDir,
     progresso({ etapa: 'etapa6', feitas: pi + 1, total: results.pages.length });
     if (Date.now() - tPagina > 10000) log(`página ${pi + 1}/${results.pages.length}: ${falas.length} fala(s) em ${((Date.now() - tPagina) / 1000).toFixed(1)} s`);
   }
-  const doc = { generatedAt: new Date().toISOString(), stats, pages };
+  const doc = { generatedAt: new Date().toISOString(), modo, detector: detector ? { id: detector.id, nome: detector.nome, sha256: detector.sha256 } : null, stats, pages };
+  if (detector) {
+    const resumo = results.pages.filter((pg) => validacoes.has(pg.file)).map((pg) => { const v = validacoes.get(pg.file); return { file: pg.file, janelas: v.janelas, ms: v.ms, deteccoes: v.deteccoes, baloes: pg.balloons.map((b) => ({ id: b.id, kind: b.kind, ...v.mapa.get(b.id) })), modeloSemPoligono: v.semPoligono }; });
+    await writeFile(path.join(outDir, 'validacao.json'), JSON.stringify({ generatedAt: doc.generatedAt, detector: doc.detector, pages: resumo }));
+    await detector.close?.();
+  }
   await writeFile(path.join(outDir, 'render.json'), JSON.stringify(doc, null, 2));
-  log(`${stats.units} falas: ${stats.cleaned} escritas (${stats.joined} balões cortados entre imagens, ${stats.free ?? 0} textos soltos, ${stats.forced} escritas à força), ${stats.tooltip} só com tooltip, ${stats.flagged} marcadas (revisar/erro) → ${path.join(outDir, 'render.json')}`);
+  log(`${stats.units} falas: ${stats.cleaned} escritas (${stats.joined} balões cortados entre imagens, ${stats.free ?? 0} textos soltos, ${stats.forced} escritas à força), ${stats.tooltip} só com tooltip (${stats.duvida} por dúvida: original preservado), ${stats.flagged} marcadas (revisar/erro) → ${path.join(outDir, 'render.json')}`);
   return doc;
 }

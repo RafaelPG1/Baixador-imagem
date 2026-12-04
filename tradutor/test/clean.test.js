@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { cleanUnit, dilate, erode, fillPolygon } from '../src/vision/clean.js';
 import { createRequire } from 'node:module';
+import { reciboParaTeste } from '../src/vision/autorizacao.js';
 
 // O encaixe de texto é o mesmo código que o leitor do Baixador usa no navegador (web/leitor/layout.js).
 const { fitText, wrap } = createRequire(import.meta.url)('../../web/leitor/layout.js');
@@ -26,7 +27,7 @@ function scene({ balloon, text, outline = [0, 0, 0] }) {
 test('cleanUnit: apaga o texto com a cor real do balão, sem tocar no contorno nem fora do balão', () => {
   const { rgb, poly, lines, bbox, fill } = scene({ balloon: [255, 247, 214], text: [0, 0, 0] });
   const patch = new Uint8Array(W * H * 4);
-  const r = cleanUnit({ rgb, W, H, polygon: poly, bbox, patch });
+  const r = cleanUnit({ rgb, W, H, polygon: poly, bbox, patch , autorizacao: reciboParaTeste() });
   assert.equal(r.bg, '#fff7d6');
   assert.equal(r.ink, '#000000');
   assert.equal(r.lines, 3);
@@ -44,7 +45,7 @@ test('cleanUnit: apaga o texto com a cor real do balão, sem tocar no contorno n
 test('cleanUnit: balão escuro com texto claro (polaridade invertida)', () => {
   const { rgb, poly, bbox } = scene({ balloon: [32, 32, 40], text: [250, 250, 250], outline: [250, 250, 250] });
   const patch = new Uint8Array(W * H * 4);
-  const r = cleanUnit({ rgb, W, H, polygon: poly, bbox, patch });
+  const r = cleanUnit({ rgb, W, H, polygon: poly, bbox, patch , autorizacao: reciboParaTeste() });
   assert.equal(r.bg, '#202028');
   assert.equal(r.ink, '#fafafa');
   assert.ok(patch.some((v, i) => i % 4 === 3 && v));
@@ -53,7 +54,7 @@ test('cleanUnit: balão escuro com texto claro (polaridade invertida)', () => {
 test('cleanUnit: sem texto no balão devolve empty e não pinta nada', () => {
   const { rgb, poly } = scene({ balloon: [255, 255, 255], text: [255, 255, 255] });
   const patch = new Uint8Array(W * H * 4);
-  assert.equal(cleanUnit({ rgb, W, H, polygon: poly, bbox: [120, 120, 160, 62], patch }).empty, true);
+  assert.equal(cleanUnit({ rgb, W, H, polygon: poly, bbox: [120, 120, 160, 62], patch , autorizacao: reciboParaTeste() }).empty, true);
   assert.ok(patch.every((v) => v === 0));
 });
 
@@ -89,7 +90,7 @@ test('cleanUnit: espinhos do contorno dentro do polígono não entram na caixa d
   const { rgb, poly, bbox } = scene({ balloon: [255, 255, 255], text: [0, 0, 0] });
   // espinhos pretos de 30 px saindo do contorno para dentro, na altura do texto
   for (let y = 100; y < 200; y += 4) { rect(rgb, 52, y, 30, 2, [0, 0, 0]); rect(rgb, 318, y, 30, 2, [0, 0, 0]); }
-  const c = cleanUnit({ rgb, W, H, polygon: poly, bbox: [60, 100, 280, 100], patch: new Uint8Array(W * H * 4) });
+  const c = cleanUnit({ rgb, W, H, polygon: poly, bbox: [60, 100, 280, 100], patch: new Uint8Array(W * H * 4) , autorizacao: reciboParaTeste() });
   assert.ok(c.box[0] >= 80 && c.box[0] + c.box[2] <= 320, `caixa ${c.box} invade os espinhos`);
 });
 
@@ -107,12 +108,12 @@ test('cleanFree: fundo liso é apagado com a cor do fundo; texto colorido sobre 
   const mk = (bg, text) => { const rgb = new Uint8Array(W * H * 3); for (let i = 0; i < W * H; i++) rgb.set(bg, i * 3); rect(rgb, 150, 140, 100, 12, text); rect(rgb, 160, 160, 80, 12, text); return rgb; };
   const flat = mk([255, 255, 255], [0, 0, 0]);
   const patch = new Uint8Array(W * H * 4);
-  const c = cleanFree({ rgb: flat, W, H, bbox: [150, 140, 100, 32], patch });
+  const c = cleanFree({ rgb: flat, W, H, bbox: [150, 140, 100, 32], patch , autorizacao: reciboParaTeste() });
   assert.equal(c.flat, true);
   assert.equal(patch[(145 * W + 200) * 4 + 3], 255); // pixel de letra apagado
   assert.equal(patch[(100 * W + 50) * 4 + 3], 0); // longe do texto, intacto
   const art = mk([60, 90, 140], [200, 60, 60]); // letra vermelha sobre arte azul: placa, não fala
-  assert.equal(cleanFree({ rgb: art, W, H, bbox: [150, 140, 100, 32], patch: new Uint8Array(W * H * 4) }).empty, true);
+  assert.equal(cleanFree({ rgb: art, W, H, bbox: [150, 140, 100, 32], patch: new Uint8Array(W * H * 4) , autorizacao: reciboParaTeste() }).empty, true);
 });
 
 test('lowerHalf: acha a metade de baixo de um balão fechado e recusa fundo aberto', async () => {
@@ -134,7 +135,7 @@ test('cleanUnit: texto encostado na borda da imagem fora do polígono do balão 
   rect(rgb, 130, 0, 140, 12, [0, 0, 0]); // linha de texto na borda superior (y 0..11)
   rect(rgb, 130, 30, 140, 12, [0, 0, 0]);
   const patch = new Uint8Array(W * H * 4);
-  const r = cleanUnit({ rgb, W, H, polygon: poly, bbox: [130, 0, 140, 42], patch });
+  const r = cleanUnit({ rgb, W, H, polygon: poly, bbox: [130, 0, 140, 42], patch , autorizacao: reciboParaTeste() });
   assert.ok(!r.empty);
   for (const y of [1, 5, 10, 35]) assert.equal(patch[(y * W + 200) * 4 + 3], 255, `linha y=${y} não apagada`);
 });

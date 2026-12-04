@@ -5,6 +5,7 @@ import { MARGEM, balaoDoTexto } from '../src/vision/regiao.js';
 import { mergeDetections } from '../src/vision/textmerge.js';
 import { buildUnits } from '../src/vision/ocr.js';
 import { cleanUnit, erode, fillPolygon } from '../src/vision/clean.js';
+import { reciboParaTeste } from '../src/vision/autorizacao.js';
 
 const quad = (x, y, w, h) => [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
 const balao = (id, x, y, w, h, extra = {}) => ({ id, kind: 'balloon', polygon: quad(x, y, w, h), bbox: [x, y, w, h], ...extra });
@@ -75,7 +76,7 @@ test('cleanUnit: texto no balão é apagado; traços da arte fora do balão (+5 
   paint(rgb, 300, 140, 6, 40, [20, 20, 20]);   // a 30 px do contorno do balão
   paint(rgb, 308, 120, 40, 4, [20, 20, 20]);
   const patch = new Uint8Array(W * H * 4);
-  const r = cleanUnit({ rgb, W, H, polygon: poly, bbox: [110, 120, 250, 70], patch });
+  const r = cleanUnit({ rgb, W, H, polygon: poly, bbox: [110, 120, 250, 70], patch , autorizacao: reciboParaTeste() });
   assert.ok(!r.empty, JSON.stringify(r));
   assert.equal(alfa(patch, 200, 130), 255, 'texto dentro do balão apagado');
   let fora = 0;
@@ -93,7 +94,7 @@ test('cleanUnit: se o "texto" ocupa mais da metade do balão (hachura, arte), na
   const { rgb, poly } = cena();
   for (let x = 110; x < 290; x += 6) paint(rgb, x, 90, 3, 120, [0, 0, 0]); // hachura cobrindo o balão inteiro
   const patch = new Uint8Array(W * H * 4);
-  const r = cleanUnit({ rgb, W, H, polygon: poly, bbox: [110, 90, 180, 120], patch });
+  const r = cleanUnit({ rgb, W, H, polygon: poly, bbox: [110, 90, 180, 120], patch , autorizacao: reciboParaTeste() });
   assert.equal(r.empty, true);
   assert.equal(r.duvida, true);
   assert.equal(patch.some((v) => v), false, 'o original fica intacto');
