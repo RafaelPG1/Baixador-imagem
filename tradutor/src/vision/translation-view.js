@@ -44,6 +44,8 @@ export function buildView({ results, translation, ocr = null, results3Dir, outDi
       ocr: o ? { status: o.status, engine: o.engine, confidence: o.confidence, edited: o.edited, joinedWith: o.joinedWith } : null,
     });
   }
+  for (const a of ocr?.avisos ?? (ocr?.aviso ? [ocr.aviso] : [])) warnings.push(a); // idioma que não combina com o texto lido, muitas regiões sem texto reconhecido
+  for (const a of translation.avisos ?? []) warnings.push(`${a.tipo === 'edicao-ignorada' ? 'Edição' : 'Correção de OCR'} da fala ${a.id} ignorada: ${a.motivo}.`);
   const counts = translation.units.reduce((m, u) => ({ ...m, [u.status]: (m[u.status] ?? 0) + 1 }), {});
   return { generatedAt: translation.generatedAt, engine: translation.engine, provider: translation.provider, counts, warnings, pages };
 }

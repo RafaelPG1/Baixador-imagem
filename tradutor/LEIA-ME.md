@@ -81,7 +81,29 @@ Páginas comuns seguem exatamente o caminho de antes. Capítulos já feitos só 
 com 6 painéis (original, candidatos, validados/recusados + caixas do modelo, caixas do OCR, regiões autorizadas e apagadas, resultado) e um `resumo.json` com a contagem de
 candidatos, validados, recusados e balões do modelo sem polígono. Só lê os resultados; não altera o capítulo.
 
-No fim, só `traducao.json` e `traducao\limpeza\` ficam; as pastas das etapas e o cache são removidos.
+**Rastro persistente** (`src/vision/rastro.js`): no fim de cada capítulo é gravado `traducao\rastro.json` (a única coisa das etapas que sobrevive à publicação) com, para cada fala, o caminho
+completo: balão, origem do texto, o que o OCR leu (inclusive o texto bruto das regiões recusadas e o motivo: `sem-palavra-valida`, `nada-lido`, ...), tradução, limpeza e o destino final, mais os
+descartes de cada etapa com o motivo (balões que a detecção clássica rejeitou, caixas do detector de texto descartadas, textos soltos fora de balão), os balões que o modelo viu e a detecção clássica
+não, os avisos e o log da execução. Os 6 casos (balão não detectado, balão sem texto, texto não reconhecido, descartado antes da tradução, sem tradução válida, fora do leitor) estão contados em
+`casos`. Para ler sem abrir o JSON: `node src/vision/rastro-resumo.js <pasta do capítulo>` (texto, sem imagens, dá para colar numa conversa).
+
+**Textos do modelo de balões** (`src/vision/texto-modelo.js`, Etapa 8): o detector de balões também dá as caixas `text_bubble`. Sem balão clássico ali, a caixa vira um texto `model_text`, que vai para OCR e
+tradução mas NUNCA para a limpeza (sem balão validado a limpeza recusa: tooltip, original intacto). Dentro de um balão clássico, o bloco do modelo estende o recorte que ficou curto (só se a união cabe
+dentro do polígono do balão e não passa de 8× o texto atual) ou acrescenta o bloco que faltava; recusas ficam registradas nos descartes. As detecções do modelo ficam gravadas em cada página (`modelo`) e a
+Etapa 6 as reaproveita. Sem o modelo instalado nada disso acontece.
+
+**Tradução: cache e edições por fala.** O cache de lote vale por POSIÇÃO e só se as falas guardadas são as de agora (os ids são sempre os atuais), então um balão novo que desloca os ids não cola a
+tradução na fala errada; cache sem as falas guardadas (formato antigo) é ignorado. Edições (`edicoes.json`) e correções de OCR (`correcoes.json`) são por id: só valem se a fala com aquele id continua no
+mesmo lugar do resultado publicado anterior (`vision/ancoras.js`); senão são ignoradas com aviso.
+
+**OCR de falas curtas** (`ocr/manga.js`, `falaCurta`): "NO!", "OK?", "OH NO!", "IT IS ME", "UH...", "KYAAH!" deixam de ser tomadas por ruído quando todas as palavras são inglês de verdade (para palavras de
+2 letras vale uma lista curada) e a confiança média é 80+; fragmento de arte continua `vazio`.
+
+**Idioma original** (`src/idioma.js`, `vision/avisos-ocr.js`): vale "es", "es-MX", "Spanish", "espanhol" etc. (antes qualquer coisa fora do código exato virava inglês em silêncio; idioma informado e
+desconhecido agora gera aviso). O OCR compara o texto lido (e o bruto das regiões recusadas) com o idioma escolhido e avisa quando parece espanhol/inglês trocado, e avisa quando 40% ou mais das regiões
+(6+) não foram reconhecidas como texto, com os motivos. Os avisos vão para o log, para `warnings` do leitor e para o rastro.
+
+No fim, ficam só `traducao.json`, `traducao\limpeza\` e `traducao\rastro.json`; as pastas das etapas e o cache são removidos (por isso o diagnóstico visual só funciona antes da publicação).
 
 ## Repetição e respostas cortadas (Ollama)
 

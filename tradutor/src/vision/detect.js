@@ -231,17 +231,21 @@ export function detectPage(cv, grayData, W, H) {
 
     const pad = 3;
     const balloons = [];
+    // Candidatos que o método rejeitou, com o motivo (antes sumiam sem rastro). Só entram os de tamanho plausível; os pequenos demais viram contagem.
+    const descartes = { baloes: [], abaixoDaAreaMinima: 0, acimaDaAreaMaxima: 0 };
+    const rejeita = (bbox, motivo, extra = {}) => { if (descartes.baloes.length < 300) descartes.baloes.push({ motivo, bbox, ...extra }); };
     for (let i = 0; i < contours.size(); i++) {
       if (hier.intAt(0, i * 4 + 3) >= 0) continue; // buraco, não região branca
       const c = contours.get(i);
       const area = cv.contourArea(c);
-      if (area < P.minBubbleArea * pageArea || area > P.maxBubbleArea * pageArea) { c.delete(); continue; }
+      if (area < P.minBubbleArea * pageArea) { descartes.abaixoDaAreaMinima++; c.delete(); continue; }
+      if (area > P.maxBubbleArea * pageArea) { descartes.acimaDaAreaMaxima++; const rg = cv.boundingRect(c); rejeita([rg.x, rg.y, rg.width, rg.height], 'area-acima-do-maximo', { area: Math.round(area) }); c.delete(); continue; }
       const r = cv.boundingRect(c);
       const hull = new cv.Mat();
       cv.convexHull(c, hull, false, true);
       const solidity = area / Math.max(1, cv.contourArea(hull));
       hull.delete();
-      if (solidity < P.minSolidity) { c.delete(); continue; }
+      if (solidity < P.minSolidity) { rejeita([r.x, r.y, r.width, r.height], 'solidez-baixa', { area: Math.round(area), solidez: Number(solidity.toFixed(2)) }); c.delete(); continue; }
       const filled = fillContour(cv, c, r.x, r.y, r.width, r.height, pad);
       cv.dilate(filled, filled, cv.getStructuringElement(cv.MORPH_ELLIPSE, new cv.Size(3, 3)));
       const rect = cv.minAreaRect(c);
@@ -261,7 +265,7 @@ export function detectPage(cv, grayData, W, H) {
       for (const q of parts) cv.bitwise_or(union, q, union);
       for (const part of parts) {
         const partArea = cv.countNonZero(part);
-        if (partArea < P.minBubbleArea * pageArea) { part.delete(); continue; }
+        if (partArea < P.minBubbleArea * pageArea) { rejeita([r.x, r.y, r.width, r.height], 'parte-menor-que-a-area-minima', { area: partArea }); part.delete(); continue; }
         // tinta (texto) dentro do balão, longe da borda
         const core = new cv.Mat();
         cv.erode(part, core, cv.getStructuringElement(cv.MORPH_ELLIPSE, new cv.Size(3, 3)));
@@ -285,7 +289,11 @@ export function detectPage(cv, grayData, W, H) {
         const side = Math.sqrt(partArea);
         const tooBig = blocks.some((b) => Math.max(b.w, b.h) > P.maxCharToBubble * side * 3);
         ink.delete();
-        if (!blocks.length || tooBig) { part.delete(); continue; }
+        if (!blocks.length || tooBig) {
+          const motivo = tooBig ? 'bloco-de-texto-grande-demais' : frac < P.minInk ? 'pouca-tinta' : frac > P.maxInk ? 'tinta-demais' : 'sem-bloco-de-texto';
+          rejeita([r.x, r.y, r.width, r.height], motivo, { area: partArea, tinta: Number(frac.toFixed(4)) });
+          part.delete(); continue;
+        }
         const pc = components(cv, part);
         const b = pc.list.length ? unionBox(pc.list) : { x: 0, y: 0, w: part.cols, h: part.rows };
         const split = partArea < area * 0.98; // veio de uma divisão
@@ -421,7 +429,7 @@ export function detectPage(cv, grayData, W, H) {
       }
     }
 
-    return { width: W, height: H, balloons: outBalloons, texts: outTexts };
+    return { width: W, height: H, balloons: outBalloons, texts: outTexts, descartes };
   } finally {
     // (as máscaras de cada balão também precisam ser liberadas)
     for (const m of keep) m.delete();

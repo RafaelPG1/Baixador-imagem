@@ -116,3 +116,40 @@ test('mergeDetections: caixa do detector que esticaria demais uma fala de balão
   const { texts } = mergeDetections(page, [{ bbox: [60, 40, 260, 60], score: 0.9 }]);
   assert.deepEqual(texts[0].bbox, [100, 50, 120, 25]);
 });
+
+// ---- Falas curtas legítimas não são ruído ----------------------------------------------------------------------------------------------
+import { falaCurta } from '../src/ocr/manga.js';
+const lido = (...ws) => ws.map((t) => ({ text: t, conf: 92 }));
+
+test('falas curtas lidas com segurança ("NO!", "OK?", "OH NO!", "IT IS ME", "UH...") não viram vazio e saem "ok"', () => {
+  for (const f of ['NO!', 'OH NO!', 'OK?', 'UH...', 'IT IS ME', 'I SEE.', 'HUH?', 'WHAT?!']) {
+    const r = toResult(lido(...f.split(' ')));
+    assert.notEqual(r.status, 'vazio', `${f} virou vazio`);
+    assert.equal(r.status, 'ok', `${f}: ${r.status}`);
+    assert.equal(r.text, f);
+  }
+});
+
+test('grito esticado fora do léxico ("KYAAH!", "NOOOO!") passa; sem pontuação só com vogal repetida 3+ vezes', () => {
+  assert.notEqual(toResult(lido('KYAAH!')).status, 'vazio');
+  assert.notEqual(toResult(lido('NOOOO!')).status, 'vazio');
+  assert.equal(toResult(lido('KYAAH')).status, 'vazio', 'vogal dobrada sem "!" continua sendo ruído');
+  assert.notEqual(toResult(lido('KYAAAH')).status, 'vazio');
+});
+
+test('ruído continua vazio: palavra desconhecida, confiança baixa, uma palavra sem pontuação, fragmento de arte', () => {
+  assert.equal(toResult([{ text: 'NO!', conf: 55 }]).status, 'vazio', 'confiança abaixo de 80');
+  assert.equal(toResult(lido('NO')).status, 'vazio', 'uma palavra de 2 letras sem pontuação de fala');
+  assert.equal(toResult(lido('BN!')).status, 'vazio', 'BN não é palavra (o léxico geral aceita, a lista de curtas não)');
+  assert.equal(toResult(lido('PE!')).status, 'vazio');
+  assert.equal(toResult(lido('YE!')).status, 'vazio', 'YE é ruído comum de arte');
+  assert.equal(toResult(lido('LLLINTI', 'BN')).status, 'vazio');
+  assert.equal(toResult([{ text: 'ye', conf: 40 }, { text: 'BN', conf: 55 }]).status, 'vazio');
+  assert.equal(toResult(lido('XQ', 'ZK')).status, 'vazio');
+  assert.equal(falaCurta([]), false);
+});
+
+test('o que já era lido continua igual: frase normal, palavra duvidosa vira revisar', () => {
+  assert.equal(toResult(lido('WHO', 'ARE', 'YOU?')).status, 'ok');
+  assert.equal(toResult([{ text: 'HE', conf: 95 }, { text: 'IS', conf: 95 }, { text: 'STRONG', conf: 95 }, { text: 'ZXQVN', conf: 40 }]).status, 'revisar');
+});

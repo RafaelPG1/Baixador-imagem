@@ -8,6 +8,7 @@ import { getEngines, translate as translateWith, getDefaultEngine } from '../tra
 import { RETRY_LEVELS } from '../services/local.js';
 import { degenerate, squeezeRuns } from '../repeticao.js';
 import { PADRAO, direitaParaEsquerda, normalizar, temLetras } from '../idioma.js';
+import { filtrarPorAncora, lerAnteriores } from './ancoras.js';
 
 const BATCH = 8; // falas por lote
 const CONTEXT = 3; // falas anteriores mostradas como contexto
@@ -100,6 +101,18 @@ export function parseBatch(output, n) {
 const hash = (s) => createHash('sha256').update(s).digest('hex').slice(0, 24);
 // O idioma só entra na chave quando não é inglês: o cache das traduções em inglês já feitas continua valendo.
 export const batchKey = (batch, provider, glossary, lang = PADRAO) => hash(JSON.stringify([CACHE_VERSION, provider, buildBatchText(batch), batch.context.length, glossary, ...(lang === PADRAO ? [] : [lang])]));
+
+// Cache de lote: a chave só depende do TEXTO do lote, então o mesmo lote pode voltar com outros ids de fala (capítulo refeito depois de uma queda,
+// com balões a mais ou a menos). O resultado em cache vale por POSIÇÃO e só se as falas guardadas são exatamente as de agora; os ids são sempre
+// os atuais. Cache sem as falas guardadas (formato antigo), com tamanho diferente ou com texto diferente não vale: o lote é traduzido de novo.
+const igual = (a, b) => String(a).replace(/\s+/g, ' ').trim() === String(b).replace(/\s+/g, ' ').trim();
+export function cacheValido(entry, batch) {
+  return Boolean(entry) && Array.isArray(entry.results) && Array.isArray(entry.fontes)
+    && entry.results.length === batch.units.length && entry.fontes.length === batch.units.length
+    && entry.fontes.every((f, i) => igual(f, batch.units[i].source))
+    && entry.results.every((r) => r && (r.translation || r.error));
+}
+export const comIdsAtuais = (entry, batch) => ({ ...entry, results: batch.units.map((u, i) => ({ ...entry.results[i], id: u.id })) });
 
 const snip = (s, n = 70) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
 const friendly = (e) => (e.code === 'REPETITION' ? 'o modelo entrou em repetição e não saiu dela nas tentativas' : e.code === 'TRUNCATED' ? 'a resposta do Ollama veio cortada nas tentativas' : e.message);
@@ -203,9 +216,15 @@ export async function translateChapter(ocrFile, outDir, { engine, translateFn = 
   const ocr = await readJson(ocrFile, null);
   if (!ocr) throw new Error(`Não achei ${ocrFile}. Rode "npm run ocr" antes.`);
   const base = path.dirname(ocrFile);
-  const fixes = await readJson(path.join(base, 'correcoes.json'), {});
+  const anteriores = await readJson(path.join(base, 'anteriores.json'), {}); // onde cada fala estava no resultado publicado anterior (processar-capitulo.js)
+  const atuais = new Map(ocr.pages.flatMap((p) => p.units).map((u) => [u.id, { file: u.file, bbox: u.bbox }]));
+  const fixesAll = await readJson(path.join(base, 'correcoes.json'), {});
   const glossary = await readJson(path.join(base, 'glossario.json'), {});
-  const edits = await readJson(path.join(base, 'edicoes.json'), {});
+  const editsAll = await readJson(path.join(base, 'edicoes.json'), {});
+  const fx = filtrarPorAncora(fixesAll, atuais, anteriores), ed = filtrarPorAncora(editsAll, atuais, anteriores);
+  const fixes = fx.validos, edits = ed.validos;
+  const avisos = [...fx.ignorados.map((x) => ({ tipo: 'correcao-ignorada', ...x })), ...ed.ignorados.map((x) => ({ tipo: 'edicao-ignorada', ...x }))];
+  for (const a of avisos) log(`AVISO: ${a.tipo === 'edicao-ignorada' ? 'edição' : 'correção de OCR'} da fala ${a.id} ignorada: ${a.motivo}.`);
   engine ??= getDefaultEngine();
   const provider = getEngines()[engine]?.name ?? engine;
   const lang = normalizar(ocr.idioma);
@@ -222,10 +241,11 @@ export async function translateChapter(ocrFile, outDir, { engine, translateFn = 
   for (const [i, batch] of batches.entries()) {
     const file = path.join(outDir, 'cache', `${batchKey(batch, provider, glossary, lang)}.json`);
     let entry = await readJson(file, null).catch(() => null); // cache de lote ilegível (queda de energia no meio da gravação): traduz o lote de novo
-    if (entry) stats.cached++;
+    if (entry && !cacheValido(entry, batch)) { stats.cacheInvalido = (stats.cacheInvalido ?? 0) + 1; entry = null; log(`lote ${i + 1}/${batches.length}: cache antigo ou de outras falas não foi usado; traduzindo de novo`); }
+    if (entry) { stats.cached++; entry = comIdsAtuais(entry, batch); }
     else {
       entry = await translateBatch(batch, engine, traduzir, log);
-      if (entry.results.every((r) => !r.error)) await writeFileDurable(file, JSON.stringify(entry, null, 2)); // lote com erro não é guardado: roda de novo
+      if (entry.results.every((r) => !r.error)) await writeFileDurable(file, JSON.stringify({ ...entry, fontes: batch.units.map((u) => u.source) }, null, 2)); // lote com erro não é guardado: roda de novo
       stats.translated++;
       log(`lote ${i + 1}/${batches.length}: ${batch.units.length} falas (${entry.mode}) — ${((Date.now() - t0) / 1000).toFixed(0)} s`);
     }
@@ -243,7 +263,7 @@ export async function translateChapter(ocrFile, outDir, { engine, translateFn = 
     const misses = glossaryMisses(u.source, r.translation, glossary, lang);
     return { ...base, translation: r.translation, status: misses.length || r.mode === 'individual' ? 'revisar' : 'ok', glossary: misses, mode: r.mode, batch: r.batch };
   }), edits);
-  const doc = { generatedAt: new Date().toISOString(), engine, provider, ...(lang !== PADRAO ? { idioma: lang } : {}), source: path.relative(outDir, ocrFile).split(path.sep).join('/'), stats, units: out };
+  const doc = { generatedAt: new Date().toISOString(), engine, provider, ...(lang !== PADRAO ? { idioma: lang } : {}), ...(avisos.length ? { avisos } : {}), source: path.relative(outDir, ocrFile).split(path.sep).join('/'), stats, units: out };
   await writeFile(path.join(outDir, 'traducao.json'), JSON.stringify(doc, null, 2));
   if (copia.size) log(`modo velocidade: ${copia.size} fala(s) repetida(s) traduzida(s) uma vez só`);
   log(`${out.length} falas em ${batches.length} lotes (${stats.cached} do cache, ${stats.translated} traduzidos, ${stats.individual} caíram para tradução individual, ${stats.errors} com erro) → ${path.join(outDir, 'traducao.json')}`);

@@ -11,8 +11,9 @@ import { detectText } from '../vision/textstage.js';
 import { PIPELINE_VERSION, STAGES, chapterState, manifestFile } from './chapters.js';
 import { writeFileDurable } from '../duravel.js';
 import { PADRAO, normalizar } from '../idioma.js';
+import { gerarRastro } from '../vision/rastro.js';
 
-const REAL = { detect, refine: detectText, ocr: ocrChapter, translate: translateChapter, translateWeb, view: writeView, clean: cleanChapter };
+const REAL = { detect, refine: detectText, ocr: ocrChapter, translate: translateChapter, translateWeb, view: writeView, clean: cleanChapter, rastro: gerarRastro };
 
 // Roda as etapas 3, 8, 4a, 4b, 4c e 6 de um capítulo, cada uma na sua pasta (<outDir>/etapaX/), e monta o
 // leitor.json consolidado em <outDir>/leitor/. Etapa já pronta (mesmas imagens) é pulada; `refazer` roda tudo.
@@ -20,14 +21,16 @@ const REAL = { detect, refine: detectText, ocr: ocrChapter, translate: translate
 // `deps` existe para teste: troca as etapas por falsas.
 // `ate: 'etapa4a'` para depois do OCR (motor "web": as falas são exportadas e a tradução volta de fora).
 // `idioma`: idioma original ('en' é o padrão). Só entra no manifest quando não é inglês; se mudar, o OCR em diante é refeito.
-export async function processChapter(chapter, { engine, refazer = false, log = console.log, deps = REAL, ate = null, idioma = PADRAO } = {}) {
+export async function processChapter(chapter, { engine, refazer = false, log: logExterno = console.log, deps = REAL, ate = null, idioma = PADRAO } = {}) {
   idioma = normalizar(idioma);
+  const registro = []; // as linhas do log desta execução vão para o rastro (rastro.json), que sobrevive à publicação
+  const log = (m) => { registro.push(String(m).slice(0, 400)); logExterno(m); };
   const st = await chapterState(chapter);
   if (!st.pages.length) throw new Error(`Capítulo "${chapter.id}": nenhuma imagem com número no início do nome em ${chapter.imagesDir}.`);
   const out = chapter.outDir;
   const at = (stage) => path.join(out, stage.dir);
   const file = (stage) => path.join(at(stage), stage.file);
-  const [s3, s8, s4a, s4b, s4c, s6, leitor] = STAGES;
+  const [s3, s8, s4a, s4b, s4c, s6, leitor, rastro] = STAGES;
   const manifest = { version: PIPELINE_VERSION, signature: st.signature, ...(idioma !== PADRAO ? { idioma } : {}), stages: st.manifest?.stages ?? {}, stageVersions: st.manifest?.stageVersions ?? {} };
   const idiomaMudou = normalizar(st.manifest?.idioma) !== idioma;
   const save = async () => {
@@ -72,6 +75,10 @@ export async function processChapter(chapter, { engine, refazer = false, log = c
     const pages = view.pages.map(({ original, index, ...p }) => ({ ...p, patch: patchOf.get(p.file) ?? null, units: p.units.map((u) => ({ ...u, render: byId.get(u.id) ?? null })) }));
     await writeFile(file(leitor), JSON.stringify({ formato: 2, generatedAt: view.generatedAt, engine: view.engine ?? engine ?? null, provider: view.provider, counts: view.counts, warnings: view.warnings, pages }));
   });
+  await step(rastro, () => (deps.rastro ?? gerarRastro)({
+    results: file(s8), ocrFile: file(s4a), translationFile: file(s4b), renderFile: file(s6), validacaoFile: path.join(at(s6), 'validacao.json'), leitorFile: file(leitor),
+    outDir: at(rastro), idioma, motor: engine ?? null, pipeline: PIPELINE_VERSION, registro, log,
+  }));
   return { id: chapter.id, pages: st.pages.length };
 }
 

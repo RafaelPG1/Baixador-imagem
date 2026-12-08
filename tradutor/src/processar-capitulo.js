@@ -17,7 +17,8 @@ import { createEngines, defaultEngineId } from './services/index.js';
 import { progresso } from './progresso.js';
 import { resetEngines } from './translator.js';
 import { NOME_WEB, prepararTextos, situacao } from './vision/web.js';
-import { PADRAO, normalizar, valido } from './idioma.js';
+import { PADRAO, normalizar, reconhecer, valido } from './idioma.js';
+import { lerAnteriores } from './vision/ancoras.js';
 
 export const FORMATO = 2;
 const isDir = (p) => stat(p).then((s) => s.isDirectory(), () => false);
@@ -71,6 +72,9 @@ async function prepararAuxiliares(cap, work, log) {
     [path.join(cap, 'correcoes.json'), 'correcoes.json', 'correções do capítulo'],
     [path.join(cap, 'edicoes.json'), 'edicoes.json', 'edições de falas'],
   ];
+  // onde cada fala estava no resultado publicado anterior: edições e correções só valem para a fala que continua no mesmo lugar (vision/ancoras.js)
+  const anteriores = await lerAnteriores(path.join(cap, 'traducao.json'));
+  if (Object.keys(anteriores).length) await writeFile(path.join(dest, 'anteriores.json'), JSON.stringify(anteriores));
   for (const [src, nome, rotulo] of fontes) {
     if (!(await isFile(src))) continue;
     const dados = await readJson(src).catch(() => null);
@@ -103,7 +107,10 @@ async function publicar(cap, work) {
   await mkdir(path.join(work, 'limpeza'), { recursive: true });
   const limpeza = path.join(work, 'etapa6', 'limpeza');
   for (const f of (await isDir(limpeza)) ? await readdir(limpeza) : []) await renomear(path.join(limpeza, f), path.join(work, 'limpeza', f));
-  for (const d of ['etapa3', 'etapa4a', 'etapa4b', 'etapa4c', 'etapa6', 'etapa8', 'leitor', 'web']) await rm(path.join(work, d), { recursive: true, force: true });
+  // o rastro (por que cada fala foi ou não traduzida) sobrevive: <capítulo>/traducao/rastro.json
+  const rastro = path.join(work, 'rastro', 'rastro.json');
+  if (await isFile(rastro)) await renomear(rastro, path.join(work, 'rastro.json'));
+  for (const d of ['etapa3', 'etapa4a', 'etapa4b', 'etapa4c', 'etapa6', 'etapa8', 'leitor', 'rastro', 'web']) await rm(path.join(work, d), { recursive: true, force: true });
   await rm(path.join(work, 'manifest.json'), { force: true });
   await writeFile(novo, dados);
   await rm(velha, { recursive: true, force: true });
@@ -115,7 +122,8 @@ async function publicar(cap, work) {
 }
 
 export async function traduzirCapitulo({ capitulo, motor, origem = PADRAO, refazer = false, env = process.env, log = console.log } = {}) {
-  const idioma = normalizar(origem);
+  const { idioma, informado, conhecido } = reconhecer(origem);
+  if (informado && !conhecido) log(`AVISO: idioma original "${origem}" não é suportado (en, ja, ko, es); o capítulo será lido como inglês.`);
   const cap = path.resolve(capitulo);
   if (!(await isDir(cap))) throw new Error(`Capítulo não encontrado: ${cap}`);
   const imagesDir = (await isDir(path.join(cap, 'img'))) ? path.join(cap, 'img') : cap;

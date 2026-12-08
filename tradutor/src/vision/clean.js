@@ -306,9 +306,11 @@ export async function cleanChapter({ results3, ocrFile, translationFile, outDir,
   for (const u of translation.units) trByFile.set(u.file, [...(trByFile.get(u.file) ?? []), u]);
   await mkdir(path.join(outDir, 'limpeza'), { recursive: true });
   const stats = { units: 0, cleaned: 0, joined: 0, tooltip: 0, flagged: 0, forced: 0, duvida: 0, recusadas: {} };
-  const detector = validador === undefined ? await createDetectorDeBaloes({ log }) : validador;
-  const modo = modoDeAutorizacao({ modelo: Boolean(detector), detectorDeTexto: results.pages.some((p) => p.texts?.some((t) => t.detector === 'det')) });
-  if (modo === 'modelo') log(`Autorização da limpeza: balões validados pelo modelo ${detector.nome ?? detector.id}.`);
+  // As detecções do modelo normalmente já vêm gravadas na página pela Etapa 8 (`page.modelo`): reaproveita, sem carregar o modelo de novo.
+  const gravado = results.pages.some((p) => p.modelo?.deteccoes);
+  const detector = validador === undefined ? (gravado ? null : await createDetectorDeBaloes({ log })) : validador;
+  const modo = modoDeAutorizacao({ modelo: Boolean(detector) || gravado, detectorDeTexto: results.pages.some((p) => p.texts?.some((t) => t.detector === 'det')) });
+  if (modo === 'modelo') log(`Autorização da limpeza: balões validados pelo modelo ${detector?.nome ?? detector?.id ?? results.pages.find((p) => p.modelo)?.modelo?.nome}.`);
   else log(`AVISO: detector de balões por modelo não instalado; limpeza com evidência mais fraca (modo "${modo}"). Para instalar: node scripts/baixar-modelo-baloes.js`);
 
   const loaded = new Map(); // só as últimas páginas ficam na memória
@@ -327,7 +329,11 @@ export async function cleanChapter({ results3, ocrFile, translationFile, outDir,
   // Validação dos balões pelo modelo, uma vez por página (a página de baixo de um balão cortado também é consultada).
   const validacoes = new Map();
   const validacaoDe = async (pg) => {
-    if (!detector || !pg) return null;
+    if (!pg || (!detector && !pg.modelo?.deteccoes)) return null;
+    if (!validacoes.has(pg.file) && pg.modelo?.deteccoes) {
+      const r = { deteccoes: pg.modelo.deteccoes, janelas: pg.modelo.janelas ?? 0, ms: pg.modelo.ms ?? 0 };
+      validacoes.set(pg.file, { mapa: validarBaloes(pg.balloons, r.deteccoes), semPoligono: baloesSemPoligono(pg.balloons, r.deteccoes), ...r });
+    }
     if (!validacoes.has(pg.file)) {
       const X = await load(pg);
       const r = X ? await detector.detectar(X.rgb, X.W, X.H, { onJanela: (i, n) => n > 1 && (i % 10 === 0 || i === n) && log(`${pg.file}: detector de balões, janela ${i}/${n}`) }) : { deteccoes: [], janelas: 0, ms: 0 };
@@ -417,11 +423,12 @@ export async function cleanChapter({ results3, ocrFile, translationFile, outDir,
     progresso({ etapa: 'etapa6', feitas: pi + 1, total: results.pages.length });
     if (Date.now() - tPagina > 10000) log(`página ${pi + 1}/${results.pages.length}: ${falas.length} fala(s) em ${((Date.now() - tPagina) / 1000).toFixed(1)} s`);
   }
-  const doc = { generatedAt: new Date().toISOString(), modo, detector: detector ? { id: detector.id, nome: detector.nome, sha256: detector.sha256 } : null, stats, pages };
-  if (detector) {
+  const doc = { generatedAt: new Date().toISOString(), modo, detector: detector ? { id: detector.id, nome: detector.nome, sha256: detector.sha256 } : (gravado ? results.pages.find((p) => p.modelo)?.modelo && { id: results.pages.find((p) => p.modelo).modelo.id, nome: results.pages.find((p) => p.modelo).modelo.nome, sha256: results.pages.find((p) => p.modelo).modelo.sha256 } : null), stats, pages };
+  if (detector || gravado) {
+    for (const pg of results.pages) if (pg.modelo?.deteccoes) await validacaoDe(pg); // detecções já gravadas: entram no resumo mesmo sem fala nenhuma na página
     const resumo = results.pages.filter((pg) => validacoes.has(pg.file)).map((pg) => { const v = validacoes.get(pg.file); return { file: pg.file, janelas: v.janelas, ms: v.ms, deteccoes: v.deteccoes, baloes: pg.balloons.map((b) => ({ id: b.id, kind: b.kind, ...v.mapa.get(b.id) })), modeloSemPoligono: v.semPoligono }; });
     await writeFile(path.join(outDir, 'validacao.json'), JSON.stringify({ generatedAt: doc.generatedAt, detector: doc.detector, pages: resumo }));
-    await detector.close?.();
+    await detector?.close?.();
   }
   await writeFile(path.join(outDir, 'render.json'), JSON.stringify(doc, null, 2));
   log(`${stats.units} falas: ${stats.cleaned} escritas (${stats.joined} balões cortados entre imagens, ${stats.free ?? 0} textos soltos, ${stats.forced} escritas à força), ${stats.tooltip} só com tooltip (${stats.duvida} por dúvida: original preservado), ${stats.flagged} marcadas (revisar/erro) → ${path.join(outDir, 'render.json')}`);

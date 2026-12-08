@@ -7,31 +7,51 @@ import { progresso } from '../progresso.js';
 import sharp from 'sharp';
 import { createTextDetector } from './textdet.js';
 import { mergeDetections } from './textmerge.js';
+import { createDetectorDeBaloes } from './baloes-modelo.js';
+import { incorporarTextosDoModelo } from './texto-modelo.js';
 
-export async function detectText(results3, outDir, { detector, log = console.log } = {}) {
+// `baloes`: detector de balões por modelo (baloes-modelo.js). Não informado = usa o modelo instalado, se houver; null = sem modelo. Ele aparece aqui
+// para dar ao OCR os textos (text_bubble) que a detecção clássica não entregou; as detecções ficam gravadas em cada página (`modelo`) para a Etapa 6.
+export async function detectText(results3, outDir, { detector, baloes, log = console.log } = {}) {
   const results = JSON.parse(await readFile(results3, 'utf8'));
   const base = path.dirname(results3);
   detector = detector === undefined ? await createTextDetector() : detector;
+  baloes = baloes === undefined ? await createDetectorDeBaloes({ log }) : baloes;
   if (!detector) log('Detector de texto (PP-OCRv4) não instalado: a Etapa 8 repete a detecção da Etapa 3.');
+  if (!baloes) log('Detector de balões por modelo não instalado: o OCR só recebe os textos da detecção clássica (node scripts/baixar-modelo-baloes.js).');
   const t0 = Date.now();
   const total = { detected: 0, covered: 0, extended: 0, added: 0, inBalloon: 0, discarded: 0, attached: 0 };
+  const totalModelo = { modeloTextos: 0, novos: 0, promovidos: 0, emBalao: 0, cobertos: 0, descartados: 0, estendidos: 0, adicionados: 0, recusados: 0 };
   const pages = [];
   try {
     for (const [i, p] of results.pages.entries()) {
       progresso({ etapa: 'etapa8', feitas: i, total: results.pages.length });
-      if (!detector || p.error || !p.original) { pages.push(p); continue; }
+      if ((!detector && !baloes) || p.error || !p.original) { pages.push(p); continue; }
       const { data, info } = await sharp(path.resolve(base, p.original)).flatten({ background: '#fff' }).removeAlpha().raw().toBuffer({ resolveWithObject: true });
-      if (info.width !== p.width || info.height !== p.height) { pages.push(p); continue; }
-      const { texts, stats } = mergeDetections(p, await detector.detect(data, info.width, info.height));
-      for (const k of Object.keys(total)) total[k] += stats[k];
-      pages.push({ ...p, texts, detection: stats });
+      if (info.width !== p.width || info.height !== p.height) { log(`AVISO: ${p.file}: a imagem tem ${info.width}×${info.height} e a detecção ${p.width}×${p.height}; os detectores da Etapa 8 foram pulados nesta página.`); pages.push(p); continue; }
+      let page = p;
+      if (detector) {
+        const { texts, stats, descartes } = mergeDetections(p, await detector.detect(data, info.width, info.height));
+        for (const k of Object.keys(total)) total[k] += stats[k];
+        page = { ...p, texts, detection: { ...stats, descartes } };
+      }
+      if (baloes) {
+        const r = await baloes.detectar(data, info.width, info.height);
+        const m = incorporarTextosDoModelo(page, r.deteccoes);
+        for (const k of Object.keys(totalModelo)) totalModelo[k] += m.stats[k];
+        page = { ...page, texts: m.texts, balloons: m.balloons, modelo: { nome: baloes.nome ?? baloes.id, id: baloes.id, sha256: baloes.sha256 ?? null, janelas: r.janelas, ms: r.ms, deteccoes: r.deteccoes, textos: m.stats, descartes: m.descartes } };
+      }
+      pages.push(page);
     }
   } finally {
     await detector?.close?.();
+    await baloes?.close?.();
   }
   await mkdir(outDir, { recursive: true });
-  const doc = { ...results, generatedAt: new Date().toISOString(), source: path.relative(outDir, results3).split(path.sep).join('/'), detector: detector?.name ?? null, stats: { ...total, ms: Date.now() - t0 }, pages };
+  const doc = { ...results, generatedAt: new Date().toISOString(), source: path.relative(outDir, results3).split(path.sep).join('/'), detector: detector?.name ?? null, baloes: baloes ? { id: baloes.id, nome: baloes.nome ?? baloes.id, sha256: baloes.sha256 ?? null } : null, stats: { ...total, ...(baloes ? { modelo: totalModelo } : {}), ms: Date.now() - t0 }, pages };
   await writeFile(path.join(outDir, 'results.json'), JSON.stringify(doc, null, 2));
-  log(detector ? `${total.detected} regiões do detector: ${total.covered} já achadas, ${total.attached} soltos religados a um balão, ${total.extended} completaram texto existente, ${total.added} novas (${total.inBalloon} em balão), ${total.discarded} descartadas — ${((Date.now() - t0) / 1000).toFixed(1)} s` : 'Etapa 8 sem detector.');
+  if (detector) log(`${total.detected} regiões do detector de texto: ${total.covered} já achadas, ${total.attached} soltos religados a um balão, ${total.extended} completaram texto existente, ${total.added} novas (${total.inBalloon} em balão), ${total.discarded} descartadas — ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+  if (baloes) log(`Detector de balões: ${totalModelo.modeloTextos} textos de balão; ${totalModelo.novos} novos sem balão clássico (vão para OCR e tradução, sem limpeza), ${totalModelo.promovidos} textos soltos promovidos, ${totalModelo.emBalao} dentro de balões clássicos (${totalModelo.estendidos} recortes estendidos, ${totalModelo.adicionados} blocos acrescentados, ${totalModelo.recusados} recusados por saírem do balão ou crescerem demais), ${totalModelo.cobertos} já cobertos, ${totalModelo.descartados} descartados.`);
+  if (!detector && !baloes) log('Etapa 8 sem detectores.');
   return doc;
 }

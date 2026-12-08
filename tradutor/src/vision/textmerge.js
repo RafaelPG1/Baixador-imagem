@@ -36,6 +36,8 @@ export function mergeDetections(page, dets) {
   let texts = page.texts.map((t) => ({ ...t }));
   let nextId = Math.max(0, ...texts.map((t) => t.id)) + 1;
   const stats = { detected: dets.length, covered: 0, extended: 0, added: 0, inBalloon: 0, discarded: 0, attached: 0 };
+  const descartes = []; // cada caixa do detector que NÃO virou texto, com o motivo (antes só havia contadores)
+  const descarta = (d, motivo, extra = {}) => { stats.discarded++; if (descartes.length < 300) descartes.push({ motivo, bbox: d.bbox, score: d.score, ...extra }); };
   // Texto solto da Etapa 3 que na verdade é linha de um balão (alinhado com a fala dele): passa a fazer parte do balão.
   for (const t of texts) {
     if (t.kind !== 'free_text' || t.balloonId) continue;
@@ -45,7 +47,7 @@ export function mergeDetections(page, dets) {
   for (const d of [...dets].sort((a, b) => a.bbox[1] - b.bbox[1] || a.bbox[0] - b.bbox[0])) {
     const [, , w, h] = d.bbox;
     const pequena = w < MIN_SIDE || h < MIN_SIDE || w * h < 200;
-    if (d.score < MIN_SCORE || (pequena && (w < MIN_SIDE_BALAO || h < MIN_SIDE_BALAO || !balaoDoTexto(page.balloons, d.bbox, { W: page.width, H: page.height })))) { stats.discarded++; continue; }
+    if (d.score < MIN_SCORE || (pequena && (w < MIN_SIDE_BALAO || h < MIN_SIDE_BALAO || !balaoDoTexto(page.balloons, d.bbox, { W: page.width, H: page.height })))) { descarta(d, d.score < MIN_SCORE ? 'confianca-baixa' : 'caixa-pequena-fora-de-balao'); continue; }
     const a = area(d.bbox);
     const host = texts.find((t) => inter(d.bbox, t.bbox) / a >= 0.6);
     if (host) { // já achada; mas a caixa do detector é mais justa nas pontas (o 'S' de "THAT'S" ficava 3 px fora): acerta a coordenada
@@ -62,7 +64,7 @@ export function mergeDetections(page, dets) {
       // fala de balão só cresce um pouco (a caixa do detector sobre espinhos do contorno traria lixo); texto solto pode crescer mais
       // exceção: crescer na horizontal (mesma linha, altura ≤1.8×) é a linha inteira, não lixo de espinho
       const sameRow = grown[3] <= 1.8 * keep.bbox[3] && grown[2] <= 6 * keep.bbox[2];
-      if (area(grown) > (keep.balloonId && !sameRow ? 1.6 : 6) * area(keep.bbox)) { stats.discarded++; continue; }
+      if (area(grown) > (keep.balloonId && !sameRow ? 1.6 : 6) * area(keep.bbox)) { descarta(d, 'extensao-recusada-esticaria-demais', { textoId: keep.id }); continue; }
       keep.bbox = grown;
       keep.detector = 'det';
       texts = texts.filter((t) => t === keep || !mine.includes(t));
@@ -71,11 +73,11 @@ export function mergeDetections(page, dets) {
     }
     const c = [d.bbox[0] + w / 2, d.bbox[1] + h / 2];
     const balloon = menorBalaoQueContem(page.balloons, c) ?? page.balloons.find((b) => alignedLine(b, texts, d.bbox)) ?? balaoDoTexto(page.balloons, d.bbox, { W: page.width, H: page.height });
-    if (!balloon) { stats.outside = (stats.outside ?? 0) + 1; stats.discarded++; continue; } // fora de qualquer balão (+5 px): arte, não fala
+    if (!balloon) { stats.outside = (stats.outside ?? 0) + 1; descarta(d, 'fora-de-balao'); continue; } // fora de qualquer balão (+5 px): arte, não fala
     const kind = balloon.kind === 'narration' ? 'narration' : 'balloon_text';
     texts.push({ id: nextId++, kind, certainty: 'média', orientation: 'horizontal', bbox: d.bbox, ...(balloon ? { balloonId: balloon.id } : {}), detector: 'det', score: d.score });
     stats.added++;
     stats.inBalloon++;
   }
-  return { texts, stats };
+  return { texts, stats, descartes };
 }

@@ -8,11 +8,12 @@ import { createMangaReader } from '../ocr/manga.js';
 import { isWord } from '../ocr/lexicon.js';
 import { createPaddle } from '../ocr/paddle.js';
 import { createCjkReader } from '../ocr/cjk.js';
-import { adivinhar, fracaoNaEscrita } from '../idioma.js';
+import { avisosDoOcr } from './avisos-ocr.js';
 import { components, loadCv } from './detect.js';
 import { erode, fillPolygon } from './clean.js';
 import { progresso } from '../progresso.js';
 import { balaoDoTexto } from './regiao.js';
+import { filtrarPorAncora } from './ancoras.js';
 
 const PAD = 3; // margem em volta do texto: mais que isso traz contorno do balão e piora a leitura (CER 11% → 6%)
 const MAX_WIDTH = 2400;
@@ -117,7 +118,7 @@ export function buildUnits(pages, stats = {}) {
   pages = pages.map((p) => ({ ...p, texts: p.texts.flatMap((t) => {
     if (t.balloonId || t.continues || !['free_text', 'sfx'].includes(t.kind)) return [t]; // texto cortado na emenda continua: a outra metade pode estar no balão
     const b = balaoDoTexto(p.balloons, t.bbox, { W: p.width, H: p.height });
-    if (!b) { stats.fora = (stats.fora ?? 0) + 1; return []; }
+    if (!b) { stats.fora = (stats.fora ?? 0) + 1; (stats.foraLista ??= []).push({ pagina: p.number, arquivo: p.file, textoId: t.id, tipo: t.kind, origem: t.detector ?? 'etapa3', bbox: t.bbox, motivo: 'texto-solto-fora-de-balao' }); return []; }
     return [{ ...t, kind: b.kind === 'narration' ? 'narration' : 'balloon_text', balloonId: b.id, detector: t.detector ?? 'margem' }];
   }) }));
   const units = [];
@@ -142,7 +143,7 @@ export function buildUnits(pages, stats = {}) {
     for (const t of p.texts) {
       if (shared.has(`${i}:${t.id}`)) continue;
       if ((p.balloons ?? []).some((b) => b.virtual && t.bbox[0] + t.bbox[2] / 2 >= b.bbox[0] && t.bbox[0] + t.bbox[2] / 2 <= b.bbox[0] + b.bbox[2] && t.bbox[1] + t.bbox[3] / 2 <= b.bbox[3])) continue; // pedaço do texto na metade de baixo achada na emenda
-      if (t.kind === 'free_text' && !t.balloonId && !t.continues) { if (!insideReadBalloon(p, t)) loose.push(t); continue; }
+      if (t.kind === 'free_text' && !t.balloonId && !t.continues) { if (!insideReadBalloon(p, t)) loose.push(t); else (stats.foraLista ??= []).push({ pagina: p.number, arquivo: p.file, textoId: t.id, tipo: t.kind, origem: t.detector ?? 'etapa3', bbox: t.bbox, motivo: 'franja-do-contorno-de-balao-ja-lido' }); continue; }
       if (BALLOON_TEXT.includes(t.kind) && t.balloonId && [...pairs].some(([k, v]) => v.index === i && v.balloon.id === t.balloonId)) continue; // metade de baixo: vai na unidade da página de cima
       const solo = !t.balloonId || !['balloon_text', 'narration'].includes(t.kind);
       const key = solo ? `t${t.id}` : `b${t.balloonId}`;
@@ -294,6 +295,8 @@ export async function ocrChapter(resultsFile, outDir, { lang = 'en', reader = la
   try {
     fixes = JSON.parse(await readFile(path.join(outDir, 'correcoes.json'), 'utf8'));
   } catch {} // sem correções ainda
+  let anteriores = {};
+  try { anteriores = JSON.parse(await readFile(path.join(outDir, 'anteriores.json'), 'utf8')); } catch {} // posição das falas no resultado publicado anterior
   const cache = new Map();
   const load = async (i) => {
     if (!cache.has(i)) {
@@ -330,6 +333,8 @@ export async function ocrChapter(resultsFile, outDir, { lang = 'en', reader = la
       const vertical = u.orientation === 'vertical';
       let r = await reader.read(await prepare(crop), undefined, { vertical });
       r.engine = 'Tesseract';
+      const bruto = r.bruto ?? r.raw ?? r.text; // o que o Tesseract leu, antes de qualquer filtro ou resgate
+      let motivoVazio = r.motivoVazio;
       let triedPaddle = false;
       if (u.kind === 'free_text' && r.status !== 'ok') { // texto solto duvidoso: variantes que isolam a cor da letra + Paddle; fica a leitura com mais palavras reais
         for (const mode of ['dark', 'light']) {
@@ -348,16 +353,23 @@ export async function ocrChapter(resultsFile, outDir, { lang = 'en', reader = la
         else if (alt?.text) Object.assign(r, { text: alt.text, status: 'revisar', confidence: alt.confidence, doubtful: [], engine: paddle.name });
       }
       const poucas = lang === 'en' ? (r.text.match(/[A-Za-z]/g) ?? []).length <= 3 && realWords(r.text) < 0.6 : (r.text.match(/\p{L}/gu) ?? []).length <= 1;
-      if (u.kind === 'free_text' && r.status !== 'ok' && poucas) r = { text: '', status: 'vazio', confidence: 0, doubtful: [], engine: r.engine }; // 'roo', 'ANE': ruído, não texto
-      if (u.detOnly && r.status !== 'ok' && !(crer(r) && (r.confidence ?? 0) >= 55)) r = { text: '', status: 'vazio', confidence: 0, doubtful: [], engine: r.engine }; // região do detector sem texto legível: arte, não fala
+      if (u.kind === 'free_text' && r.status !== 'ok' && poucas) { r = { text: '', status: 'vazio', confidence: 0, doubtful: [], engine: r.engine }; motivoVazio = 'texto-solto-com-poucas-letras'; } // 'roo', 'ANE': ruído, não texto
+      if (u.detOnly && r.status !== 'ok' && !(crer(r) && (r.confidence ?? 0) >= 55)) { r = { text: '', status: 'vazio', confidence: 0, doubtful: [], engine: r.engine }; motivoVazio = 'regiao-so-do-detector-sem-texto-legivel'; } // região do detector sem texto legível: arte, não fala
       peak = Math.max(peak, process.memoryUsage().rss);
       const entry = {
         id: u.id, page: u.page, file: u.file, kind: u.kind, balloonId: u.balloonId, textIds: u.textIds, bbox: u.bbox, source: u.detOnly ? 'etapa8' : 'etapa3',
         orientation: u.orientation, joinedWith: u.join ? { page: u.join.page, textId: u.join.textId, ...(u.join.balloon ? { balloonId: u.join.balloonId } : {}), ...(u.join.virtual ? { polygon: u.join.polygon, bbox: u.join.bbox } : {}) } : null,
         text: r.text, ocrText: r.text, status: r.status, engine: r.engine, confidence: r.confidence, doubtful: r.doubtful ?? [], edited: false,
+        // rastreabilidade: o que o Tesseract leu e, se a região saiu vazia, por quê (antes o texto lido sumia junto com o status)
+        ...(bruto && bruto !== r.text ? { bruto } : {}), ...(r.status === 'vazio' ? { motivoVazio: motivoVazio ?? 'sem-palavra-valida' } : {}),
         ms: Date.now() - t1,
       };
-      if (fixes[u.id] !== undefined) Object.assign(entry, { text: fixes[u.id], status: 'editado', edited: true });
+      if (fixes[u.id] !== undefined) {
+        // a correção é da fala que tinha este id ANTES; se o id agora aponta para outra fala (capítulo refeito com detecção diferente), não vale
+        const { ignorados } = filtrarPorAncora({ [u.id]: fixes[u.id] }, new Map([[u.id, { file: u.file, bbox: u.bbox }]]), anteriores);
+        if (ignorados.length) log(`AVISO: correção de OCR da fala ${u.id} ignorada: ${ignorados[0].motivo}.`);
+        else Object.assign(entry, { text: fixes[u.id], status: 'editado', edited: true });
+      }
       out.push(entry);
       progresso({ etapa: 'etapa4a', feitas: out.length, total: units.length });
     }
@@ -366,18 +378,14 @@ export async function ocrChapter(resultsFile, outDir, { lang = 'en', reader = la
   }
   const byPage = results.pages.map((p) => ({ number: p.number, file: p.file, units: out.filter((o) => o.page === p.number && o.file === p.file) }));
   const stats = { units: out.length, ...(gate.fora ? { foraDoBalao: gate.fora } : {}), ms: Date.now() - t0, peakRssMB: Math.round(peak / 1048576), byStatus: out.reduce((m, o) => ({ ...m, [o.status]: (m[o.status] ?? 0) + 1 }), {}) };
-  const doc = { generatedAt: new Date().toISOString(), source: path.relative(outDir, resultsFile).split(path.sep).join('/'), ...(lang !== 'en' ? { idioma: lang } : {}), stats, pages: byPage };
-  if (lang !== 'en') {
-    // confere se o que foi lido está mesmo na escrita do idioma escolhido; se não, avisa em vez de fingir que leu certo
-    const lidas = out.filter((o) => o.status !== 'vazio' && o.text);
-    const palpite = adivinhar(lidas.map((o) => o.text).join(' '));
-    const fora = lidas.filter((o) => fracaoNaEscrita(o.text, lang) < 0.5).length;
-    if (lidas.length && fora > lidas.length / 2) doc.aviso = `O texto lido parece ser ${palpite ?? 'de outro idioma'}, não ${lang}. Confira o idioma original da obra.`;
-    doc.stats.semTexto = out.length - lidas.length;
-    if (doc.aviso) log(`AVISO: ${doc.aviso}`);
-  } else if (out.length >= 6 && out.filter((o) => o.status === 'vazio').length >= 0.8 * out.length) {
-    doc.aviso = 'Quase nenhuma fala foi lida como inglês. Se a obra for em japonês ou coreano, defina o idioma original dela (Mais ações da obra).';
-    log(`AVISO: ${doc.aviso}`);
+  const doc = { generatedAt: new Date().toISOString(), source: path.relative(outDir, resultsFile).split(path.sep).join('/'), ...(lang !== 'en' ? { idioma: lang } : {}), stats, ...(gate.foraLista?.length ? { descartes: gate.foraLista } : {}), pages: byPage };
+  if (lang !== 'en') doc.stats.semTexto = out.length - out.filter((o) => o.status !== 'vazio' && o.text).length;
+  const avisos = avisosDoOcr({ out, lang });
+  if (avisos.length) {
+    doc.avisos = avisos.map((a) => a.texto); doc.aviso = doc.avisos[0]; // `aviso` (o primeiro) é o campo antigo
+    const sugerido = avisos.find((a) => a.idiomaSugerido)?.idiomaSugerido;
+    if (sugerido) doc.idiomaSugerido = sugerido;
+    for (const a of avisos) log(`AVISO: ${a.texto}`);
   }
   await writeFile(path.join(outDir, 'ocr.json'), JSON.stringify(doc, null, 2));
   log(`${out.length} regiões lidas em ${(stats.ms / 1000).toFixed(1)} s; pico de memória ${stats.peakRssMB} MB; ${JSON.stringify(stats.byStatus)}`);

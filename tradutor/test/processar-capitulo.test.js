@@ -62,7 +62,7 @@ const sha = async (f) => createHash('sha256').update(await readFile(f)).digest('
 const existe = (f) => stat(f).then(() => true, () => false);
 const mudo = { log() {} };
 
-test('capítulo do Baixador: traduz com o pipeline real, deixa só traducao.json + traducao/limpeza e não toca nas imagens', { timeout: 180_000 }, async (t) => {
+test('capítulo do Baixador: traduz com o pipeline real, deixa só traducao.json + traducao/limpeza + traducao/rastro.json e não toca nas imagens', { timeout: 180_000 }, async (t) => {
   const ollama = await ollamaFalso(t);
   const { cap } = await biblioteca();
   const antes = await sha(path.join(cap, 'img', '001_a.png'));
@@ -70,7 +70,7 @@ test('capítulo do Baixador: traduz com o pipeline real, deixa só traducao.json
   const r = await traduzirCapitulo({ capitulo: cap, motor: 'local', env: { ...process.env, ...ollama.env }, log: (m) => eventos.push(m) });
   assert.equal(r.falas, 3);
   assert.deepEqual(await readdir(cap), ['img', 'traducao', 'traducao.json']); // sem traducao.nova, sem etapas, sem manifest
-  assert.deepEqual(await readdir(path.join(cap, 'traducao')), ['limpeza']);
+  assert.deepEqual(await readdir(path.join(cap, 'traducao')), ['limpeza', 'rastro.json']); // o rastro sobrevive à publicação; as pastas das etapas não
   assert.equal(await sha(path.join(cap, 'img', '001_a.png')), antes);
   const d = JSON.parse(await readFile(path.join(cap, 'traducao.json'), 'utf8'));
   assert.equal(d.formato, 2);
@@ -91,6 +91,14 @@ test('capítulo do Baixador: traduz com o pipeline real, deixa só traducao.json
   assert.ok(fala(/WORRY/).ocr.confidence > 0);
   assert.ok(d.pages[0].balloons[0].polygon.length > 3);
   assert.equal(await resultadoValido(path.join(cap, 'traducao.json')), true);
+  // rastro persistente: o caminho de cada fala (detecção → OCR → tradução → limpeza) e o registro da execução
+  const rastro = JSON.parse(await readFile(path.join(cap, 'traducao', 'rastro.json'), 'utf8'));
+  assert.equal(rastro.formato, 1);
+  assert.equal(rastro.resumo.falasLidas, 3);
+  assert.equal(rastro.paginas[0].baloes.length, 3);
+  assert.deepEqual(rastro.paginas[0].falas.map((f) => f.destino), ['traduzida', 'traduzida', 'traduzida']);
+  assert.ok(rastro.paginas[0].falas.every((f) => f.ocr.texto && f.traducao.texto && f.limpeza.modo === 'balao' && f.limpeza.autorizacao.modo));
+  assert.ok(rastro.registro.some((l) => /ocr|regiões lidas/i.test(l)) && rastro.registro.length > 3, 'o log da execução ficou guardado');
 });
 
 test('Ollama repete ou corta a resposta: o capítulo termina, nada incompleto é salvo e tudo sai traduzido pela amostragem alternativa', { timeout: 240_000 }, async (t) => {

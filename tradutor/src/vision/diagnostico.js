@@ -48,7 +48,7 @@ async function folha({ page, orig, patch, validacao, ocrUnits, render, y0, y1, W
 
 export async function diagnosticar(outDir, { paginas = null, altura = 1400, todas = false, log = console.log } = {}) {
   const results = await LEITURA(path.join(outDir, 'etapa8', 'results.json')) ?? await LEITURA(path.join(outDir, 'etapa3', 'results.json'));
-  if (!results) throw new Error(`Sem resultados da detecção em ${outDir} (rode o capítulo antes).`);
+  if (!results) throw new Error(`Sem resultados da detecção em ${outDir}. As pastas das etapas são apagadas quando o capítulo é publicado; num capítulo publicado use o resumo do rastro: node src/vision/rastro-resumo.js <pasta do capítulo>. Para as imagens, processe o capítulo sem publicar (processChapter com outDir próprio).`);
   const ocr = await LEITURA(path.join(outDir, 'etapa4a', 'ocr.json'));
   const render = await LEITURA(path.join(outDir, 'etapa6', 'render.json'));
   const validacao = await LEITURA(path.join(outDir, 'etapa6', 'validacao.json'));

@@ -31,13 +31,14 @@ export function resultadoCjk(words, lang, { vertical = false } = {}) {
   const com = words.filter((w) => /\p{L}/u.test(w.text)), base = com.length ? com : words;                     // a média só olha as letras: "!" vem com confiança baixa
   const media = base.length ? Math.round(base.reduce((s, w) => s + w.conf * Math.max(1, w.text.length), 0) / base.reduce((s, w) => s + Math.max(1, w.text.length), 0)) : 0;
   const escrita = fracaoNaEscrita(text, lang);
-  if (!temLetras(text, lang) && !/^[.?!…！？。、ー〜~]+$/u.test(text)) return { text: '', status: 'vazio', confidence: 0, doubtful: [] };
-  if (letras <= 1 && media < LIMIARES.ruido) return { text: '', status: 'vazio', confidence: 0, doubtful: [] }; // "一", "|": contorno e arte lidos como letra
-  if (letras && escrita < 0.5) return { text: '', status: 'vazio', confidence: 0, doubtful: [] };                  // lixo em outra escrita (inglês lido numa página de coreano)
+  const vazio = (motivoVazio) => ({ text: '', status: 'vazio', confidence: 0, doubtful: [], raw: text, motivoVazio });
+  if (!temLetras(text, lang) && !/^[.?!…！？。、ー〜~]+$/u.test(text)) return vazio(words.length ? 'sem-letras-do-idioma' : 'nada-lido');
+  if (letras <= 1 && media < LIMIARES.ruido) return vazio('letra-unica-sem-confianca'); // "一", "|": contorno e arte lidos como letra
+  if (letras && escrita < 0.5) return vazio('escrita-de-outro-idioma');                  // lixo em outra escrita (inglês lido numa página de coreano)
   const duvidosas = words.filter((w) => w.conf < LIMIARES.duvida && /\p{L}/u.test(w.text)).map((w) => w.text);
   const minima = Math.min(...words.filter((w) => /\p{L}/u.test(w.text)).map((w) => w.conf), 100);   // pontuação ("!") costuma vir com confiança baixa e não conta
   const ok = !vertical && media >= LIMIARES.okMedia && minima >= LIMIARES.okMinima && (escrita >= 0.8 || !letras);
-  return { text, status: ok ? 'ok' : 'revisar', confidence: media, doubtful: duvidosas };
+  return { text, status: ok ? 'ok' : 'revisar', confidence: media, doubtful: duvidosas, raw: text };
 }
 
 function pacote(nome) {
@@ -81,7 +82,9 @@ export function createCjkReader(lang) {
       else w = await worker('jpn', 'jpn', 'jpn');                   // sem jpn_vert o vertical sai pior (medido: jpn com bloco vertical, psm 5, não leu nada)
       await w.setParameters({ tessedit_pageseg_mode: modo });
       const { data } = await w.recognize(png, {}, { tsv: true });
-      return resultadoCjk(lerPalavras(data.tsv ?? ''), lang, { vertical });
+      const r = resultadoCjk(lerPalavras(data.tsv ?? ''), lang, { vertical });
+      r.bruto = String(data.text ?? '').replace(/\s+/g, ' ').trim();
+      return r;
     },
     async close() {
       await Promise.all(Object.values(workers).map((w) => w.terminate().catch(() => {})));

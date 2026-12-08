@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 // O sharp só aceita estes nomes em resize({ kernel }). 'area' (nome do OpenCV) derrubava a detecção de toda página maior que ~3,5 MP:
 // "Expected valid kernel name for kernel but received area of type string".
@@ -10,7 +11,8 @@ const arquivos = (d) => readdirSync(d).flatMap((n) => { const p = join(d, n); re
 
 test('todo kernel passado ao sharp.resize é um nome que o sharp aceita', () => {
   const achados = [];
-  for (const f of arquivos(new URL('../src', import.meta.url).pathname)) {
+  // fileURLToPath: no Windows `.pathname` dava "/C:/..." e o caminho virava C:\\C:\\...
+  for (const f of arquivos(fileURLToPath(new URL('../src', import.meta.url)))) {
     for (const m of readFileSync(f, 'utf8').matchAll(/kernel:\s*'([^']+)'/g)) achados.push([f, m[1]]);
   }
   assert.ok(achados.length >= 3);
