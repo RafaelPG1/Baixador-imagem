@@ -37,6 +37,22 @@ export function wordFreq(w) {
 // interjeições de mangá que a lista de legendas não tem
 const INTERJECTION = /^(UGH+|ARGH+|AH+|OH+|HM+|HA+|HAH+|EH+|HUH|HEH|TCH|TSK|GRR+|AAA+H*|HYAA+H*)$/i;
 export const isWord = (w) => wordFreq(w) > 0 || INTERJECTION.test(w);
+export const ehInterjeicao = (w) => INTERJECTION.test(w);
+
+// A palavra, cortada, é o começo de uma palavra comum? ("SNE" de "sneak"). Serve para flagrar leitura truncada na borda do recorte.
+let prefixos;
+export function ehPrefixoDePalavra(w, { minFreq = 200 } = {}) {
+  const lw = w.toLowerCase();
+  if (!/^[a-z]{3,}$/.test(lw)) return false;
+  if (!prefixos) {
+    prefixos = new Set();
+    for (const [word, count] of load()) {
+      if (count < minFreq || !/^[a-z]{5,}$/.test(word)) continue;
+      for (let n = 3; n <= word.length - 2; n++) prefixos.add(word.slice(0, n));
+    }
+  }
+  return prefixos.has(lw);
+}
 
 function swaps(up, max) {
   const out = new Map();

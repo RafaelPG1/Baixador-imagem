@@ -14,6 +14,7 @@ import { erode, fillPolygon } from './clean.js';
 import { progresso } from '../progresso.js';
 import { balaoDoTexto } from './regiao.js';
 import { filtrarPorAncora } from './ancoras.js';
+import { FRACAO_MINIMA_NA_EMENDA, continuidadeNaEmenda, manterSoTexto, mesmaRegiao, repararAfunilamento, separarFalas } from './emenda-recorte.js';
 
 const PAD = 3; // margem em volta do texto: mais que isso traz contorno do balão e piora a leitura (CER 11% → 6%)
 const MAX_WIDTH = 2400;
@@ -40,7 +41,12 @@ export function balloonPairs(pages) {
       if (a.bbox[1] + a.bbox[3] < A.height - 3 || !A.texts.some((t) => t.balloonId === a.id && BALLOON_TEXT.includes(t.kind))) continue;
       for (const b of B.balloons) {
         const o = overlapX(a.bbox, b.bbox);
-        if (b.bbox[1] <= 2 && o >= 0.5 * Math.min(a.bbox[2], b.bbox[2])) cand.push({ a, b, o });
+        if (!(b.bbox[1] <= 2 && o >= 0.5 * Math.min(a.bbox[2], b.bbox[2]))) continue;
+        // As caixas se sobrepõem, mas é o POLÍGONO que toca a emenda: se onde um termina e o outro começa eles quase não se encontram,
+        // são balões diferentes (um rabinho de A que desce até a borda não é a metade de cima do balão de B).
+        const c = continuidadeNaEmenda(a.polygon, A.height, b.polygon);
+        if (c && c.fracao < FRACAO_MINIMA_NA_EMENDA) continue;
+        cand.push({ a, b, o: c ? c.px : o });
       }
     }
     const usedA = new Set(), usedB = new Set();
@@ -151,6 +157,34 @@ export function buildUnits(pages, stats = {}) {
       byBalloon.get(key).push(t);
     }
     for (const g of groupLines(loose.map((t) => ({ bbox: t.bbox, t })))) byBalloon.set(`t${Math.min(...g.map((x) => x.t.id))}`, g.map((x) => x.t));
+    // Balões que se tocam: o detector clássico às vezes deixa o polígono de um vazar para o outro e as falas dos dois caem no mesmo balão.
+    // Blocos longe um do outro e desalinhados não são uma fala só: o grupo que fica é o que toca a base da página (se o balão é a metade
+    // de cima de um par) ou o de cima; os outros viram unidades próprias, sem balão (sem limpeza), e absorvem o texto repetido que o
+    // detector tenha dado a outro balão.
+    const separadas = new Map();
+    for (const [key, ts] of [...byBalloon]) {
+      if (!key.startsWith('b') || ts.length < 2) continue;
+      const grupos = separarFalas(ts);
+      if (grupos.length < 2) continue;
+      const bid = ts[0].balloonId;
+      const base = (g) => Math.max(...g.map((t) => t.bbox[1] + t.bbox[3]));
+      const fica = pairs.has(`${i}:${bid}`) ? grupos.reduce((m, g) => (base(g) > base(m) ? g : m)) : grupos[0];
+      byBalloon.set(key, fica);
+      for (const g of grupos) {
+        if (g === fica) continue;
+        const k2 = `t${Math.min(...g.map((t) => t.id))}`;
+        for (const [k3, ts3] of [...byBalloon]) {
+          if (k3 === key || k3 === k2) continue;
+          const dup = ts3.filter((t) => g.some((q) => mesmaRegiao(t.bbox, q.bbox)));
+          if (!dup.length) continue;
+          g.push(...dup);
+          const resto = ts3.filter((t) => !dup.includes(t));
+          if (resto.length) byBalloon.set(k3, resto); else byBalloon.delete(k3);
+        }
+        byBalloon.set(k2, g);
+        separadas.set(k2, bid);
+      }
+    }
     for (const [key, ts] of byBalloon) {
       const first = ts[0];
       const link = ts.find((t) => t.partner);
@@ -161,8 +195,9 @@ export function buildUnits(pages, stats = {}) {
         pageIndex: i,
         page: p.number,
         file: p.file,
-        kind: key.startsWith('b') ? (first.kind === 'narration' ? 'narration' : 'balloon') : first.kind,
-        balloonId: first.balloonId ?? null,
+        kind: separadas.has(key) ? 'free_text' : key.startsWith('b') ? (first.kind === 'narration' ? 'narration' : 'balloon') : first.kind,
+        balloonId: separadas.has(key) ? null : first.balloonId ?? null,
+        ...(separadas.has(key) ? { separadaDoBalao: separadas.get(key) } : {}),
         textIds: ts.map((t) => t.id),
         detOnly: ts.every((t) => t.detector === 'det' && t.kind !== 'balloon_text' && t.kind !== 'narration'), // achado só pelo detector da Etapa 8
         bbox: union(ts.map((t) => t.bbox)),
@@ -204,8 +239,18 @@ async function cropBalloonPair(unit, pages, load) {
   const polyB = bB.polygon.map(([x, y]) => [x - x0, upH + (y <= 2 ? -1 : y)]);
   const filled = fillPolygon(polyA, w, h);
   fillPolygon(polyB, w, h).forEach((v, i) => { if (v) filled[i] = 1; });
+  repararAfunilamento(filled, w, h, upH); // o polígono estreita perto da emenda e apagava metade das letras da linha cortada
   const inside = erode(filled, w, h, 3);
+  // caixas das falas: a letra que o detector de texto achou nunca é apagada pela máscara do polígono (ela cortava "HOW D", "SNEA")
+  const doBalaoB = (t) => t.balloonId === bB.id || (t.balloonId == null && t.bbox[0] + t.bbox[2] / 2 >= bB.bbox[0] && t.bbox[0] + t.bbox[2] / 2 <= bB.bbox[0] + bB.bbox[2] && t.bbox[1] + t.bbox[3] / 2 >= bB.bbox[1] && t.bbox[1] + t.bbox[3] / 2 <= bB.bbox[1] + bB.bbox[3]);
+  const caixas = [
+    ...A.texts.filter((t) => unit.textIds.includes(t.id)).map((t) => [t.bbox[0] - x0, t.bbox[1] - topA, t.bbox[2], t.bbox[3]]),
+    ...B.texts.filter(doBalaoB).map((t) => [t.bbox[0] - x0, upH + t.bbox[1], t.bbox[2], t.bbox[3]]),
+  ].map(([bx, by, bw, bh]) => [Math.max(0, Math.floor(bx - PAD - 3)), Math.max(0, Math.floor(by - PAD - 3)), Math.ceil(bw + 2 * (PAD + 3)), Math.ceil(bh + 2 * (PAD + 3))]);
+  for (const [bx, by, bw, bh] of caixas) for (let y = by; y < Math.min(h, by + bh); y++) for (let x = bx; x < Math.min(w, bx + bw); x++) inside[y * w + x] = 1;
   for (let i = 0; i < data.length; i++) if (!inside[i]) data[i] = 255;
+  const meio = Math.max(24, Math.round(0.04 * w)); // letra cortada pela emenda pode não ter caixa em nenhum dos dois lados
+  manterSoTexto(data, w, h, caixas, [upH - meio, upH + meio], { altMaxFaixa: Math.max(80, 3.5 * meio) }); // contorno, rabinho e hachuras que sobraram dentro da máscara
   let x1 = w, y1 = h, x2 = -1, y2 = -1;
   for (let i = 0; i < data.length; i++) if (data[i] < 140) { const x = i % w, y = (i / w) | 0; if (x < x1) x1 = x; if (x > x2) x2 = x; if (y < y1) y1 = y; if (y > y2) y2 = y; }
   const raw = sharp(data, { raw: { width: w, height: h, channels: 1 } });
@@ -231,9 +276,20 @@ export async function cropUnit(unit, pages, load) {
   const lowerH = Math.min(om.height, unit.join.bbox[1] + unit.join.bbox[3] + PAD);
   const lower = await other.clone().extract({ left, top: 0, width, height: lowerH }).png().toBuffer();
   const heights = [meta.height - top, lowerH];
-  return sharp({ create: { width, height: heights[0] + heights[1], channels: 3, background: '#fff' } })
+  const costurado = await sharp({ create: { width, height: heights[0] + heights[1], channels: 3, background: '#fff' } })
     .composite([{ input: upper, top: 0, left: 0 }, { input: lower, top: heights[0], left: 0 }])
     .png().toBuffer();
+  // só o texto das duas metades fica: o contorno e o rabinho de balões vizinhos que entraram na faixa viram letras falsas no OCR
+  const parceiro = pages[unit.joinIndex].texts.find((t) => t.id === unit.join.textId);
+  const caixas = [
+    ...pages[unit.pageIndex].texts.filter((t) => unit.textIds.includes(t.id)).map((t) => [t.bbox[0] - left, t.bbox[1] - top, t.bbox[2], t.bbox[3]]),
+    ...(parceiro ? [[parceiro.bbox[0] - left, heights[0] + parceiro.bbox[1], parceiro.bbox[2], parceiro.bbox[3]]] : []),
+  ].map(([bx, by, bw, bh]) => [Math.max(0, Math.floor(bx - PAD - 3)), Math.max(0, Math.floor(by - PAD - 3)), Math.ceil(bw + 2 * (PAD + 3)), Math.ceil(bh + 2 * (PAD + 3))]);
+  if (!caixas.length) return costurado;
+  const g = await sharp(costurado).greyscale().raw().toBuffer({ resolveWithObject: true });
+  const meio = Math.max(24, Math.round(0.04 * width));
+  manterSoTexto(g.data, g.info.width, g.info.height, caixas, [heights[0] - meio, heights[0] + meio], { altMaxFaixa: Math.max(80, 3.5 * meio) });
+  return sharp(g.data, { raw: { width: g.info.width, height: g.info.height, channels: 1 } }).png().toBuffer();
 }
 
 // Ajustes para o Tesseract: cinza, contraste, ampliação (letra pequena lê pior) e margem branca.

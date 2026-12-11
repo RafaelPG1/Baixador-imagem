@@ -16,6 +16,7 @@
 import { isWord } from '../ocr/lexicon.js';
 import { fracaoNaEscrita } from '../idioma.js';
 import { MARGEM, distanciaAoContorno, inPolygon } from './regiao.js';
+import { CONFIANCA_MIN_EMENDA, analisarLeitura } from './leitura-suspeita.js';
 
 export const CONFIANCA_MIN = 50; // o OCR já chama de "duvidosa" a palavra com confiança < 50 (ocr/manga.js)
 export const CONFIANCA_MIN_CJK = 60; // mesmo valor que ocr.js usa para acreditar numa leitura 'revisar' de japonês/coreano
@@ -30,8 +31,20 @@ export function textoAutorizado(o, { lang = 'en', editada = false } = {}) {
   if (editada || o.edited || o.status === 'editado') return { ok: true };
   const text = String(o.text ?? '').trim();
   if (!text) return { ok: false, motivo: 'sem-texto' };
-  if (o.status === 'ok') return { ok: true }; // sem palavra duvidosa e todas com confiança 50+
   const conf = Number(o.confidence ?? 0);
+  // Etapa 2: leitura corrompida ou truncada não autoriza limpeza, nem com status 'ok' (o léxico é tolerante demais para ver o lixo).
+  // As regras antigas rodam primeiro e mantêm seus motivos; `maisRigor` só ACRESCENTA recusas. A fala segue disponível para tradução e
+  // revisão: só a limpeza da imagem original é recusada.
+  const costurada = Boolean(o.joinedWith); // fala que atravessa a emenda entre duas imagens: dois recortes colados, risco maior
+  const maisRigor = () => {
+    if (lang === 'en') {
+      const sinais = analisarLeitura(text, { costurada });
+      if (sinais.length) return { ok: false, motivo: sinais[0].codigo, detalhe: sinais[0].detalhe, sinais: sinais.map((x) => x.codigo) };
+    }
+    if (costurada && Number.isFinite(o.confidence) && conf < CONFIANCA_MIN_EMENDA) return { ok: false, motivo: 'emenda-incerta', detalhe: `confiança ${Math.round(conf)} abaixo de ${CONFIANCA_MIN_EMENDA} numa fala costurada` };
+    return { ok: true };
+  };
+  if (o.status === 'ok') return maisRigor(); // sem palavra duvidosa e todas com confiança 50+
   if (lang !== 'en') {
     const letras = (text.match(/\p{L}/gu) ?? []).length;
     if (letras < 2 || fracaoNaEscrita(text, lang) < 0.8) return { ok: false, motivo: 'texto-ilegivel' };
@@ -41,7 +54,7 @@ export function textoAutorizado(o, { lang = 'en', editada = false } = {}) {
   const reais = palavras.filter((w) => isWord(w.toLowerCase())).length;
   if (!palavras.length || (text.match(/[A-Za-z]/g) ?? []).length < 3 || reais < PALAVRAS_REAIS_MIN * palavras.length) return { ok: false, motivo: 'texto-ilegivel' };
   if (conf < CONFIANCA_MIN) return { ok: false, motivo: 'confianca-baixa' };
-  return { ok: true };
+  return maisRigor();
 }
 
 // A caixa [x, y, w, h] inteira (os quatro cantos) está dentro do polígono do balão ou a até `margem` px do contorno, dentro da imagem
@@ -90,7 +103,7 @@ export function autorizarLimpeza({ unidade, traducao, balao, validacao, modo, la
   if (!unidade || !['balloon', 'narration'].includes(unidade.kind) || unidade.balloonId == null) return recusa('fora-de-balao');
   if (!balao?.polygon?.length) return recusa('sem-balao');
   const texto = textoAutorizado(unidade, { lang, editada: Boolean(traducao?.editada) });
-  if (!texto.ok) return recusa(texto.motivo);
+  if (!texto.ok) return recusa(texto.motivo, texto.detalhe ? { detalhe: texto.detalhe } : {});
   const evidencias = ['texto-legivel'];
   let polygon = balao.polygon, nivel = 'fraca';
   if (modo === 'modelo') {

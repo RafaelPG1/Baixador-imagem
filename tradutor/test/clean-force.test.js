@@ -134,7 +134,7 @@ test('cleanChapter: só fala de balão é escrita à força; sem balão, balão 
   const ocr = { pages: [{ units: [
     unit('u1', { bbox: [20, 20, 120, 12] }),
     unit('u2', { bbox: [20, 60, 120, 12], balloonId: 99 }),
-    unit('u3', { bbox: [20, 100, 120, 12], balloonId: 1, joinedWith: { page: 2, textId: 'x' } }),
+    unit('u3', { bbox: [20, 100, 120, 12], balloonId: 1, text: 'LOOK OUT BEHIND YOU', joinedWith: { page: 2, textId: 'x' } }), // fala costurada: texto inglês real (a Etapa 2 recusa palavra desconhecida numa emenda)
     unit('u4', { bbox: [30, 210, 100, 20], balloonId: 1 }),
     unit('u5', { kind: 'free_text', bbox: [220, 40, 100, 12], text: 'WATCH OUT BEHIND YOU' }),
     unit('u6', { bbox: [20, 150, 50, 10] }),

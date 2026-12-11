@@ -10,6 +10,7 @@ import { apagar, tracos } from './apagar.js';
 import { isWord } from '../ocr/lexicon.js';
 import { fracaoNaEscrita, normalizar } from '../idioma.js';
 import { MARGEM } from './regiao.js';
+import { MOTIVOS_DE_LEITURA } from './leitura-suspeita.js';
 import { TETO_APAGADO, autorizarLimpeza, autorizarMetadeSeguinte, caixaNoBalao, exigirAutorizacao, modoDeAutorizacao } from './autorizacao.js';
 import { createDetectorDeBaloes } from './baloes-modelo.js';
 import { baloesSemPoligono, validarBaloes } from './validar-baloes.js';
@@ -360,7 +361,16 @@ export async function cleanChapter({ results3, ocrFile, translationFile, outDir,
       const flag = t.status === 'erro' ? 'erro' : t.status === 'revisar' || o?.status === 'revisar' ? 'revisar' : 'ok';
       if (flag !== 'ok') stats.flagged++;
       // `motivo` (opcional) é só diagnóstico: por que a limpeza foi recusada. `reason` continua sendo um dos valores que o leitor já conhece.
-      const tooltip = (reason, motivo) => { stats.tooltip++; if (reason === 'duvida') { stats.duvida++; stats.recusadas[motivo ?? '?'] = (stats.recusadas[motivo ?? '?'] ?? 0) + 1; } out.units.push({ id: t.id, mode: 'tooltip', flag, reason, ...(motivo ? { motivo } : {}) }); };
+      // Recusa por leitura suspeita: a fala entra na revisão mesmo que o OCR a tenha dado como 'ok' (flag) e o `detalhe` diz o que foi visto.
+      const tooltip = (reason, motivo, detalhe) => {
+        stats.tooltip++;
+        let f = flag;
+        if (reason === 'duvida') {
+          stats.duvida++; stats.recusadas[motivo ?? '?'] = (stats.recusadas[motivo ?? '?'] ?? 0) + 1;
+          if (f === 'ok' && MOTIVOS_DE_LEITURA.has(motivo)) { f = 'revisar'; stats.flagged++; }
+        }
+        out.units.push({ id: t.id, mode: 'tooltip', flag: f, reason, ...(motivo ? { motivo } : {}), ...(detalhe ? { detalhe } : {}) });
+      };
       if (t.status === 'copiado') { out.units.push({ id: t.id, mode: 'nenhum', flag }); continue; }
       if (t.status === 'erro' || !t.translation) { tooltip('erro'); continue; }
       // Só se apaga dentro de balão (+ margem): a região lida tem de pertencer a um balão detectado. Fora disso, ou na dúvida, o original fica
@@ -385,7 +395,7 @@ export async function cleanChapter({ results3, ocrFile, translationFile, outDir,
       // Portão único (autorizacao.js): balão validado por evidência independente do OCR + texto legível. Sem isso nada é apagado: o original
       // fica e a tradução vai para o tooltip. A limpeza só enxerga `balaoAut`, o polígono já recortado pelo que foi autorizado.
       aut = autorizarLimpeza({ unidade: o, traducao: t, balao: balloon, validacao: (await validacaoDe(page))?.mapa, modo, lang, textosDaPagina: page.texts ?? [] });
-      if (!aut.ok) { tooltip('duvida', aut.motivo); continue; }
+      if (!aut.ok) { tooltip('duvida', aut.motivo, aut.detalhe); continue; }
       const balaoAut = { ...balloon, polygon: aut.regiao.polygon };
       let c, join = null;
       if (o.joinedWith) {

@@ -81,6 +81,23 @@ async function capitulo(rgb, balloons, units, translations) {
   return { doc, outDir, by: Object.fromEntries(doc.pages[0].units.map((u) => [u.id, u])) };
 }
 
+test('cleanChapter (Etapa 2): leitura suja com status ok fica intacta e vai para revisão com o detalhe; a leitura limpa do outro balão continua sendo limpa', async () => {
+  const rgb = page([120, 140, 170]);
+  paint(rgb, 20, 20, 170, 120, [255, 255, 255]); glyphs(rgb, 40, 60, 120, 12, [10, 10, 10]); glyphs(rgb, 50, 85, 100, 12, [10, 10, 10]);
+  paint(rgb, 220, 160, 170, 120, [255, 255, 255]); glyphs(rgb, 240, 200, 120, 12, [10, 10, 10]); glyphs(rgb, 250, 225, 100, 12, [10, 10, 10]);
+  const b1 = { id: 1, kind: 'balloon', polygon: [[20, 20], [190, 20], [190, 140], [20, 140]], bbox: [20, 20, 170, 120] };
+  const b2 = { id: 2, kind: 'balloon', polygon: [[220, 160], [390, 160], [390, 280], [220, 280]], bbox: [220, 160, 170, 120] };
+  const u = (id, balloonId, bbox, text) => ({ id, kind: 'balloon', balloonId, bbox, text, status: 'ok', confidence: 96 });
+  const tr = (id) => ({ id, file: '001.png', source: 'X', translation: 'TEXTO TRADUZIDO', status: 'ok' });
+  const { by } = await capitulo(rgb, [b1, b2], [u('u1', 1, [40, 55, 120, 37], 'OUCH!! YOU SHE/ COWARD'), u('u2', 2, [240, 200, 120, 37], "I CAN'T BELIEVE YOU DID THAT!")], [tr('u1'), tr('u2')]);
+  assert.equal(by.u1.mode, 'tooltip');
+  assert.equal(by.u1.reason, 'duvida');
+  assert.equal(by.u1.motivo, 'leitura-suja');
+  assert.equal(by.u1.flag, 'revisar', 'o OCR deu "ok", mas a leitura é suspeita: vai para revisão');
+  assert.match(by.u1.detalhe, /\//);
+  assert.equal(by.u2.mode, 'balao', 'a leitura limpa do outro balão continua sendo apagada');
+});
+
 test('cleanChapter: falso balão com leitura de lixo (u1) fica intacto; balão verdadeiro na mesma página (u2) continua sendo limpo', async () => {
   const rgb = page([120, 140, 170]);                                      // arte
   paint(rgb, 20, 20, 180, 120, [250, 250, 250]);                          // região clara de arte (parede) que a detecção tomou por balão
