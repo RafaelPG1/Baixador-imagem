@@ -90,6 +90,80 @@ _JS_TUDO_PRONTO = """
 }
 """
 
+# Mapa vertical da página, para provar (ou não) que o fim do conteúdo foi alcançado. Não basta contar <img>: um site pode ainda não ter
+# criado as próximas imagens (espaços vazios, <div>/<canvas> que viram <img> depois, lotes que chegam devagar).
+#   lacunas    px vazios ENTRE imagens já carregadas (onde ainda falta uma imagem)
+#   semSrc     <img> existentes mas ainda sem endereço (data-src por trocar)
+#   esqueletos spinners/esqueletos do site; canvas: <canvas> grandes (o atalho não vale com eles)
+#   cauda      px de página depois da última imagem; marcador: há "próximo capítulo"/comentários/rodapé abaixo da última imagem
+#   lacunaY/alvoY posição (px do documento) do primeiro buraco / da primeira imagem sem endereço
+_JS_LAYOUT = """
+() => {
+  const W = innerWidth, alt = Math.max(document.documentElement.scrollHeight, 1);
+  const minL = Math.min(200, W * 0.3);
+  const topo = (r) => r.top + scrollY;
+  const AT = ['data-src', 'data-lazy-src', 'data-original', 'data-lazy'];
+  const fixo = (e) => { for (let k = 0; e && k < 8; k++, e = e.parentElement) { const p = getComputedStyle(e).position; if (p === 'fixed' || p === 'sticky') return true; } return false; };
+  const faixas = [];
+  let semSrc = 0, alvoY = null;
+  for (const i of document.images) {
+    const r = i.getBoundingClientRect(), u = i.currentSrc || i.src;
+    if (!u) { if (AT.some(a => i.getAttribute(a))) { semSrc++; if (alvoY === null) alvoY = topo(r); } continue; }
+    if (!i.complete || i.naturalWidth <= 1) continue;
+    if (r.width >= minL && r.height >= 100) faixas.push([topo(r), topo(r) + r.height]);
+  }
+  const canvas = [...document.querySelectorAll('canvas')].filter(e => { const r = e.getBoundingClientRect(); return r.width >= minL && r.height >= 100; });
+  for (const e of canvas) { const r = e.getBoundingClientRect(); faixas.push([topo(r), topo(r) + r.height]); }
+  faixas.sort((a, b) => a[0] - b[0]);
+  const altos = faixas.map(f => f[1] - f[0]).sort((a, b) => a - b);
+  const mediana = altos.length ? altos[altos.length >> 1] : 0;
+  const minLacuna = Math.max(120, mediana * 0.5);
+  let fundo = 0, lacunas = 0, lacunaY = null;
+  faixas.forEach((f, k) => {
+    if (k > 0 && f[0] - fundo > minLacuna) { const g = f[0] - fundo; lacunas += g; if (lacunaY === null) lacunaY = fundo + g / 2; }
+    fundo = Math.max(fundo, f[1]);
+  });
+  const SEL = '[class*="spinner" i],[class*="loading" i],[class*="loader" i],[class*="skeleton" i],[class*="shimmer" i],[aria-busy="true"],[role="progressbar"],progress';
+  const esqueletos = [];
+  for (const e of document.querySelectorAll(SEL)) {
+    if (e === document.body || e === document.documentElement) continue;
+    const r = e.getBoundingClientRect();
+    if (r.width < minL * 0.5 || r.height < 40 || r.height > alt * 0.5) continue;
+    const cs = getComputedStyle(e);
+    if (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity) < 0.05) continue;
+    const classe = (e.className && e.className.baseVal !== undefined) ? e.className.baseVal : String(e.className || '');
+    esqueletos.push(e.tagName.toLowerCase() + '.' + classe.trim().slice(0, 50));
+    if (esqueletos.length >= 10) break;
+  }
+  const FIM = /(pr[óo]xim|next|siguiente|suivant|coment[aá]rios?|comments?)/i;
+  let marcador = false, vistos = 0, topoFim = alt;       // topoFim: onde acaba o conteúdo depois da última imagem (1º sinal de fim abaixo dela, ou o fim da página)
+  if (faixas.length) {
+    for (const e of document.querySelectorAll('a[href],button,[role=button],footer,h1,h2,h3,h4,[class*=comment i],[id*=comment i]')) {
+      if (++vistos > 3000) break;
+      const r = e.getBoundingClientRect();
+      if (r.width < 4 || r.height < 4 || topo(r) < fundo - 8 || fixo(e)) continue;
+      const t = ((e.getAttribute('aria-label') || '') + ' ' + (e.innerText || '')).trim().slice(0, 60);
+      if (e.tagName === 'FOOTER' || FIM.test(t) || e.matches('[class*=comment i],[id*=comment i]')) { marcador = true; topoFim = Math.max(topo(r), fundo); break; }
+    }
+  }
+  // Espaço vazio DEPOIS da última imagem carregada (espaços que ainda vão virar imagem) também é buraco; um anúncio ou margem não chega a isso.
+  const trilha = Math.max(topoFim - fundo, 0);
+  if (trilha > Math.max(250, mediana * 0.8)) { lacunas += trilha; if (lacunaY === null) lacunaY = fundo + Math.min(trilha / 2, 600); }
+  return {n: faixas.length, lacunas: lacunas, lacunaY: lacunaY, alvoY: alvoY, fundo: fundo, alt: alt, cauda: alt - fundo,
+          semSrc: semSrc, canvas: canvas.length, esqueletos: esqueletos, marcador: marcador};
+}
+"""
+# [total de <img>, quantas carregadas, altura da página]: muda quando a página ganha conteúdo.
+_JS_ASSINATURA = """
+() => { let c = 0; for (const i of document.images) if (i.complete && i.naturalWidth > 0) c++; return [document.images.length, c, document.documentElement.scrollHeight]; }
+"""
+
+# Fim da descida: quanto tempo a página precisa ficar parada (sem nada novo, sem buracos) no fundo. Com sinal de fim (próximo capítulo, comentários,
+# rodapé abaixo da última imagem) basta pouco; sem sinal, espera mais. Nos dois casos cresce com a maior demora que ESTE site já mostrou na descida.
+JANELA_FIM_COM_MARCADOR = 1.5
+JANELA_FIM_SEM_MARCADOR = 8.0
+FATOR_LATENCIA = 2.0
+
 # Uma nova tentativa (só uma) nas imagens que falharam ao carregar.
 _JS_REINTENTAR = """
 () => {
@@ -2173,6 +2247,9 @@ class SessaoManual:
         pagina.wait_for_timeout(120 if rapido else 300)
         calmos = 0                                    # (opção C) passos seguidos em que nada estava carregando
         prontos, n_prontas, sem_atalho_ate = 0, None, 0   # parada antecipada: passos seguidos com o mesmo nº de imagens, todas carregadas
+        lat = 0.0                                     # maior silêncio que ESTE site teve entre duas novidades (aprendido na descida)
+        sig_ant, t_novidade = None, time.monotonic()
+        recusou = None
         for passo in range(1, 20000):
             capturador.checar()
             if time.monotonic() > limite:
@@ -2199,6 +2276,12 @@ class SessaoManual:
             ignoradas = max(ignoradas, int(leitura["ignoradas"]))
             if not self._ingerir(capturador, pagina, contexto, respostas, leitura["lista"], c):
                 break
+            sig = self._assinatura(pagina, c)
+            if sig != sig_ant:                        # a página ganhou conteúdo: o tempo parado antes disso é a demora do site
+                agora = time.monotonic()
+                if sig_ant is not None and agora - t_novidade > 1.5:
+                    lat = max(lat, min(agora - t_novidade, float(parado_s)))
+                sig_ant, t_novidade = sig, agora
             if passo % 10 == 0:
                 self._registrar(
                     f"Descendo{' (C, passo ' + format(fator, '.2f') + ' da tela)' if rapido else ''}… passo {passo}, {len(self.colecao.para_tela())} imagem(ns) na lista "
@@ -2209,14 +2292,22 @@ class SessaoManual:
                 prontos = prontos + 1 if (n and n == n_prontas) else (1 if n else 0)
                 n_prontas = n
                 if prontos >= 3:
-                    veredito = self._confirmar_fim(capturador, pagina, contexto, respostas, rede, c, ignorar, parado_s, detectar, rapido, n)
-                    if veredito is True:
-                        self._registrar(f"As {n} imagem(ns) da página já estavam carregadas e o fim da página não trouxe nada novo: parei de descer.")
-                        chegou = True
-                        break
-                    if veredito is None:
-                        break
-                    prontos, sem_atalho_ate = 0, passo + 25    # apareceu algo novo: segue a descida normal e só tenta de novo mais adiante
+                    # "Todas as <img> carregadas" não prova nada se o site ainda nem criou as próximas: só vale com o mapa da página fechado.
+                    provado, motivos = self._prova_de_fim(self._layout(pagina), c, atalho=True)
+                    if not provado:
+                        if motivos != recusou:
+                            recusou = motivos
+                            self._registrar("Não parei antes do fim da página: " + "; ".join(motivos) + ". Sigo descendo.")
+                        prontos, sem_atalho_ate = 0, passo + 25
+                    else:
+                        veredito = self._confirmar_fim(capturador, pagina, contexto, respostas, rede, c, ignorar, parado_s, detectar, rapido, lat)
+                        if veredito is True:
+                            self._registrar(f"As {n} imagem(ns) da página já estavam carregadas, o mapa da página não tem buracos e o fim não trouxe nada novo: parei de descer.")
+                            chegou = True
+                            break
+                        if veredito is None:
+                            break
+                        prontos, sem_atalho_ate = 0, passo + 25    # apareceu algo novo: segue a descida normal e só tenta de novo mais adiante
             y_depois = pagina.evaluate("window.scrollY")
             no_fim = pagina.evaluate(
                 "window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 2"
@@ -2225,8 +2316,16 @@ class SessaoManual:
             if no_fim:
                 estavel += 1
                 if estavel >= 2:
-                    chegou = True
-                    break
+                    # Estar no fundo não é o fim: o site pode estar devagar. Só termina com a página parada, sem buracos e sem nada carregando.
+                    veredito = self._confirmar_fundo(capturador, pagina, contexto, respostas, rede, c, ignorar, parado_s, detectar, rapido, lat)
+                    if veredito == "fim":
+                        chegou = True
+                        break
+                    if veredito in ("lista-cheia", "estagnou"):
+                        break
+                    lat = max(lat, min(c.pop("silencio_ate_novo", 0.0), float(parado_s)))   # "novo": chegou algo depois de um silêncio
+                    sig_ant, t_novidade, estavel = None, time.monotonic(), 0
+                    continue
                 pagina.wait_for_timeout(500 if rapido else 1200)   # chance de aparecer mais conteúdo no fim
             else:
                 estavel = 0
@@ -2236,24 +2335,114 @@ class SessaoManual:
         pagina.evaluate("window.scrollTo(0, 0)")
         return chegou, ignoradas
 
-    def _confirmar_fim(self, capturador, pagina, contexto, respostas, rede, c: Dict[str, Any], ignorar: bool, parado_s: int, detectar: bool, rapido: bool, n: int) -> Optional[bool]:
-        """Confere se dá para parar a descida: vai ao fim da página, espera e relê duas vezes. True = nada mudou (pode parar);
-        False = o número de imagens mudou ou algo carregou (volta ao ponto e continua descendo); None = a leitura mandou parar."""
-        y = pagina.evaluate("window.scrollY")
-        pagina.evaluate("window.scrollTo(0, document.documentElement.scrollHeight)")
-        pagina.wait_for_timeout(500 if rapido else 1000)
-        for _ in range(2):
+    def _layout(self, pagina) -> Dict[str, Any]:
+        """Mapa vertical da página (`_JS_LAYOUT`). Se a leitura falhar, devolve um mapa que NÃO prova o fim."""
+        from playwright.sync_api import Error as ErroPlaywright
+
+        try:
+            return pagina.evaluate(_JS_LAYOUT)
+        except ErroPlaywright:
+            return {"n": 0, "lacunas": 1, "semSrc": 0, "canvas": 0, "esqueletos": [], "marcador": False, "cauda": 1e9, "falhou": True}
+
+    def _assinatura(self, pagina, c: Dict[str, Any]) -> tuple:
+        from playwright.sync_api import Error as ErroPlaywright
+
+        try:
+            return tuple(pagina.evaluate(_JS_ASSINATURA)) + (c.get("novas", 0),)
+        except ErroPlaywright:
+            return (-1,)
+
+    @staticmethod
+    def _prova_de_fim(lay: Dict[str, Any], c: Dict[str, Any], atalho: bool = False) -> Tuple[bool, List[str]]:
+        """A página mostra TODO o conteúdo? Devolve (sim/não, motivos do não). Não olha o relógio.
+
+        Sempre exige: nenhuma <img> ainda sem endereço, nenhum buraco entre imagens carregadas e nenhum indicador de carregamento.
+        O atalho (parar sem percorrer a página) exige mais: nenhum <canvas> grande e um sinal de que a página acaba depois da última imagem.
+        """
+        motivos: List[str] = []
+        if lay.get("falhou"):
+            return False, ["não consegui ler o mapa da página"]
+        if not lay.get("n"):
+            motivos.append("nenhuma imagem de página carregada ainda")
+        if lay.get("semSrc"):
+            motivos.append(f"{lay['semSrc']} imagem(ns) ainda sem endereço (carregam ao rolar)")
+        if lay.get("lacunas", 0) > 0:
+            motivos.append(f"{int(lay['lacunas'])} px sem imagem entre imagens já carregadas")
+        esqueletos = [e for e in lay.get("esqueletos", []) if e not in c.get("sinais_fixos", ())]
+        if esqueletos:
+            motivos.append(f"indicador de carregamento na página ({esqueletos[0]})")
+        if atalho:
+            if lay.get("canvas"):
+                motivos.append("a página usa <canvas>")
+            if lay.get("n") and not (lay.get("marcador") or lay.get("cauda", 1e9) <= 150):
+                motivos.append("nada indica o fim do capítulo depois da última imagem")
+        return not motivos, motivos
+
+    @staticmethod
+    def _janela_de_silencio(lay: Dict[str, Any], lat: float, parado_s: float) -> float:
+        """Quanto tempo a página precisa ficar parada no fundo antes de eu aceitar que acabou."""
+        base = JANELA_FIM_COM_MARCADOR if lay.get("marcador") else JANELA_FIM_SEM_MARCADOR
+        return min(max(base, FATOR_LATENCIA * lat), max(float(parado_s), base))
+
+    def _confirmar_fundo(
+        self, capturador, pagina, contexto, respostas, rede, c: Dict[str, Any], ignorar: bool, parado_s: int,
+        detectar: bool, rapido: bool, lat: float, atalho: bool = False,
+    ) -> str:
+        """Estou no fundo da página: é mesmo o fim?  'fim' | 'novo' | 'lista-cheia' | 'estagnou'.
+
+        Repete até haver evidência: espera o que está carregando, lê e guarda o que chegou, e só aceita o fim quando a página ficou parada (sem
+        imagens novas, sem altura nova) por `_janela_de_silencio` E o mapa dela não tem buracos nem imagens sem endereço. Com buracos, em vez de
+        desistir vai até eles (o carregamento por rolagem pode depender de a imagem aparecer na tela) e só se rende depois de `parado_s`
+        segundos SEM NENHUMA novidade. Qualquer novidade devolve 'novo' (a descida continua) e guarda em c["silencio_ate_novo"] o tempo que o site levou.
+        """
+        t0 = time.monotonic()
+        ref = self._assinatura(pagina, c)
+        avisou = False
+        while True:
             capturador.checar()
             self._esperar_pagina(capturador, pagina, rede, float(parado_s), c, indicadores=detectar, teto_s=max(120.0, 4.0 * parado_s), rapido=rapido)
             pagina.evaluate(_JS_PREPARAR_LAZY)
             leitura = pagina.evaluate(_JS_COLETAR, {"ignorar": ignorar})
             if not self._ingerir(capturador, pagina, contexto, respostas, leitura["lista"], c):
-                return None
-            if pagina.evaluate(_JS_TUDO_PRONTO) != n:
-                pagina.evaluate("(y) => window.scrollTo(0, y)", y)
-                return False
-            pagina.wait_for_timeout(600 if rapido else 1200)
-        return bool(pagina.evaluate("window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 2"))
+                return "lista-cheia"
+            if self._assinatura(pagina, c) != ref:
+                c["silencio_ate_novo"] = time.monotonic() - t0
+                return "novo"
+            lay = self._layout(pagina)
+            provado, motivos = self._prova_de_fim(lay, c, atalho)
+            parado = time.monotonic() - t0
+            if provado and parado >= self._janela_de_silencio(lay, lat, parado_s):
+                return "fim"
+            if not provado:
+                if parado >= float(parado_s):
+                    self._registrar(f"Não consegui confirmar o fim da página ({'; '.join(motivos)}); nada novo apareceu em {int(parado)} s.")
+                    return "estagnou"
+                if not avisou:
+                    avisou = True
+                    self._registrar(f"Cheguei ao fundo, mas ainda não é o fim: {'; '.join(motivos)}. Aguardando…")
+            alvo = None if provado else (lay.get("lacunaY") if lay.get("lacunaY") is not None else lay.get("alvoY"))
+            if alvo is not None:
+                pagina.evaluate("(y) => window.scrollTo(0, Math.max(y - innerHeight / 2, 0))", alvo)
+            else:   # sobe um pouco e volta: reacende carregadores que dependem de um novo evento de rolagem
+                pagina.evaluate("window.scrollBy(0, -Math.round(innerHeight * 0.5))")
+                pagina.wait_for_timeout(150)
+                pagina.evaluate("window.scrollTo(0, document.documentElement.scrollHeight)")
+            pagina.wait_for_timeout(400 if rapido else 800)
+
+    def _confirmar_fim(self, capturador, pagina, contexto, respostas, rede, c: Dict[str, Any], ignorar: bool, parado_s: int, detectar: bool, rapido: bool, lat: float) -> Optional[bool]:
+        """Parada antecipada (a página já parecia completa): vai ao fim e confirma com `_confirmar_fundo`.
+        True = confirmado (pode parar); False = apareceu algo/não deu para provar (volta ao ponto e continua descendo); None = a lista encheu."""
+        y = pagina.evaluate("window.scrollY")
+        pagina.evaluate("window.scrollTo(0, document.documentElement.scrollHeight)")
+        pagina.wait_for_timeout(500 if rapido else 1000)
+        veredito = self._confirmar_fundo(capturador, pagina, contexto, respostas, rede, c, ignorar, parado_s, detectar, rapido, lat, atalho=True)
+        if veredito == "fim":
+            return True
+        if veredito == "lista-cheia":
+            return None
+        c.pop("silencio_ate_novo", None)
+        pagina.evaluate("(y) => window.scrollTo(0, y)", y)
+        return False
 
     def _sondar_ausentes(self, capturador, pagina, contexto, respostas, c: Dict[str, Any]) -> int:
         """Tenta obter os números que faltam numa sequência (p-004 entre p-003 e p-005)."""

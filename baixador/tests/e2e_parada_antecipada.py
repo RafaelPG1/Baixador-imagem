@@ -1,8 +1,9 @@
 """Descida da busca com um Chromium de verdade e sites locais: para cedo só quando tudo já carregou; nunca em sites que carregam ao rolar."""
 import io, os, sys, threading
+from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest import mock
-sys.path.insert(0, "/home/claude/proj")
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from PIL import Image
 from playwright.sync_api import sync_playwright
 from baixador.navegador.manual import SessaoManual
@@ -34,9 +35,15 @@ class Cap:
 res = []
 def ok(n, c, e=""): res.append(c); print("OK  " if c else "FALHOU", n, e)
 def descer(pg, caminho, **k):
-    s = SessaoManual(); passos = []; logs = []
+    s = SessaoManual(); passos = []; logs = []; na_confirmacao = [0]
     pg.goto(f"http://127.0.0.1:{porta}{caminho}"); pg.wait_for_timeout(600)
-    with mock.patch.object(SessaoManual, "_ingerir", lambda self, *a: passos.append(1) or True), \
+    original = SessaoManual._confirmar_fundo
+    def confirmar(self, *a, **kw):      # a confirmação no fundo também lê a página; só os passos de ROLAGEM contam como "passos"
+        na_confirmacao[0] += 1
+        try: return original(self, *a, **kw)
+        finally: na_confirmacao[0] -= 1
+    with mock.patch.object(SessaoManual, "_ingerir", lambda self, *a: (None if na_confirmacao[0] else passos.append(1)) or True), \
+         mock.patch.object(SessaoManual, "_confirmar_fundo", confirmar), \
          mock.patch.object(SessaoManual, "_esperar_pagina", lambda self, *a, **kw: True), mock.patch.object(SessaoManual, "_registrar", lambda self, m: logs.append(m)):
         chegou, _ = s._descer(Cap(), pg, None, None, None, {}, True, 5, False, 0.95, rapido=k.get("rapido", True))
     return chegou, len(passos), logs, pg.evaluate("document.images.length")
