@@ -59,12 +59,27 @@ export function montarRastro({ idioma = 'en', motor = null, pipeline = null, res
       resumo.falasLidas++; resumo.ocr[o.status] = (resumo.ocr[o.status] ?? 0) + 1;
       if (t) resumo.traducao[t.status] = (resumo.traducao[t.status] ?? 0) + 1;
       if (t?.mode) (resumo.traducaoModos ??= {})[t.mode] = (resumo.traducaoModos[t.mode] ?? 0) + 1; // lote / lote-dividido / individual
-      if (r) resumo.limpeza[r.mode === 'tooltip' ? `tooltip:${r.reason}` : r.mode] = (resumo.limpeza[r.mode === 'tooltip' ? `tooltip:${r.reason}` : r.mode] ?? 0) + 1;
+      const chaveLimpeza = r && (r.sobreposto ? `sobreposta:${r.reason}` : r.mode === 'tooltip' ? `tooltip:${r.reason}` : r.mode); // sobreposta = original mantido, tradução por cima (Etapa 5)
+      if (r) resumo.limpeza[chaveLimpeza] = (resumo.limpeza[chaveLimpeza] ?? 0) + 1;
+      // Exibição: a tradução aparece na imagem? Uma fala traduzida de diálogo que não aparece é o defeito que a Etapa 5 existe para impedir.
+      if (r) {
+        const forma = r.exibicao?.forma ?? (r.mode === 'tooltip' ? 'nenhuma' : r.mode === 'nenhum' ? 'copiada' : 'limpa-e-reescrita');
+        (resumo.exibicao ??= {})[forma] = (resumo.exibicao[forma] ?? 0) + 1;
+        if (forma === 'nenhuma' && t?.translation) {
+          const motivo = r.exibicao?.motivo ?? 'sem-motivo-registrado';
+          resumo.traduzidasSemExibicao ??= { total: 0, porMotivo: {}, ids: [] };
+          resumo.traduzidasSemExibicao.total++; resumo.traduzidasSemExibicao.ids.push(o.id);
+          resumo.traduzidasSemExibicao.porMotivo[motivo] = (resumo.traduzidasSemExibicao.porMotivo[motivo] ?? 0) + 1;
+        }
+      }
       return {
         id: o.id, tipo: o.kind, origem: o.source, balaoId: o.balloonId ?? null, bbox: o.bbox,
         ocr: { status: o.status, motor: o.engine, confianca: o.confidence, texto: o.text, ...(o.bruto ? { bruto: o.bruto } : {}), ...(o.motivoVazio ? { motivoVazio: o.motivoVazio } : {}), ...(o.doubtful?.length ? { duvidosas: o.doubtful } : {}), ...(o.edited ? { editado: true } : {}) },
         traducao: t ? { status: t.status, ...(t.mode ? { modo: t.mode } : {}), ...(t.error ? { erro: t.error } : {}), ...(t.editada ? { editada: true } : {}), texto: t.translation } : null,
-        limpeza: r ? { modo: r.mode, ...(r.reason ? { motivo: r.reason } : {}), ...(r.motivo ? { detalhe: r.motivo } : {}), ...(r.autorizacao ? { autorizacao: r.autorizacao } : {}) } : null,
+        // `categoria` = onde a decisão parou (r.reason); `motivo` = o código específico da recusa (r.motivo); `detalhe` = o que foi visto. (Antes `motivo` era a
+        // categoria e `detalhe` era o código específico: o nome errado levava a ler "duvida" como se fosse a causa.)
+        limpeza: r ? { modo: r.mode, ...(r.limpeza?.feita != null ? { feita: r.limpeza.feita } : {}), ...(r.reason ? { categoria: r.reason } : {}), ...(r.motivo ? { motivo: r.motivo } : {}), ...(r.detalhe ? { detalhe: r.detalhe } : {}), ...(r.limpeza?.mensagem ? { mensagem: r.limpeza.mensagem } : {}), ...(r.autorizacao ? { autorizacao: r.autorizacao } : {}) } : null,
+        exibicao: r ? (r.exibicao ?? { forma: r.mode === 'tooltip' ? 'nenhuma' : r.mode === 'nenhum' ? 'copiada' : 'limpa-e-reescrita' }) : null,
         ...d,
       };
     });
@@ -108,6 +123,6 @@ export async function gerarRastro({ results, ocrFile, translationFile, renderFil
     doc = { formato: 1, gerado: new Date().toISOString(), erro: String(err.message ?? err), registro: registro.slice(-LIMITE_REGISTRO) };
   }
   await writeFile(path.join(outDir, 'rastro.json'), JSON.stringify(doc));
-  if (doc.resumo) log(`Rastro: ${doc.resumo.falasLidas} falas; OCR ${JSON.stringify(doc.resumo.ocr)}; tradução ${JSON.stringify(doc.resumo.traducao)}${doc.resumo.traducaoModos ? ` (modos ${JSON.stringify(doc.resumo.traducaoModos)})` : ''}${doc.resumo.quedasDeLote ? `; ${doc.resumo.quedasDeLote.lotesComQueda} lote(s) com queda ${JSON.stringify(doc.resumo.quedasDeLote.porCodigo)}` : ''}; ${doc.casos[3] ? `${Object.values(doc.casos[3].porMotivo).reduce((a, b) => a + b, 0)} sem leitura` : ''}.`);
+  if (doc.resumo) log(`Rastro: ${doc.resumo.falasLidas} falas; OCR ${JSON.stringify(doc.resumo.ocr)}; tradução ${JSON.stringify(doc.resumo.traducao)}${doc.resumo.traducaoModos ? ` (modos ${JSON.stringify(doc.resumo.traducaoModos)})` : ''}${doc.resumo.quedasDeLote ? `; ${doc.resumo.quedasDeLote.lotesComQueda} lote(s) com queda ${JSON.stringify(doc.resumo.quedasDeLote.porCodigo)}` : ''}${doc.resumo.exibicao ? `; exibição ${JSON.stringify(doc.resumo.exibicao)}` : ''}${doc.resumo.traduzidasSemExibicao ? `; ${doc.resumo.traduzidasSemExibicao.total} traduzida(s) SEM aparecer na imagem ${JSON.stringify(doc.resumo.traduzidasSemExibicao.porMotivo)}` : ''}; ${doc.casos[3] ? `${Object.values(doc.casos[3].porMotivo).reduce((a, b) => a + b, 0)} sem leitura` : ''}.`);
   return doc;
 }

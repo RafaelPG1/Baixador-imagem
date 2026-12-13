@@ -47,7 +47,7 @@ test('montarRastro: cada fala recebe o destino certo e os 6 casos são contados 
   assert.equal(f['p001-b2'].ocr.bruto, 'KYAAH', 'o que o Tesseract leu fica registrado mesmo com a leitura recusada');
   assert.deepEqual([f['p001-b3'].destino, f['p001-b3'].caso], ['copiada-sem-letras', 4]);
   assert.deepEqual([f['p001-b4'].destino, f['p001-b4'].caso, f['p001-b4'].motivo], ['sem-traducao-valida', 5, 'o modelo não respondeu']);
-  assert.equal(f['p001-t5'].origem, 'etapa3'); assert.deepEqual(f['p001-t5'].limpeza, { modo: 'tooltip', motivo: 'fora-de-balao' });
+  assert.equal(f['p001-t5'].origem, 'etapa3'); assert.deepEqual(f['p001-t5'].limpeza, { modo: 'tooltip', categoria: 'fora-de-balao' }); assert.deepEqual(f['p001-t5'].exibicao, { forma: 'nenhuma' });
   assert.deepEqual(r.casos[1].candidatosRejeitadosNaDeteccao, { 'solidez-baixa': 1, 'pouca-tinta': 1 });
   assert.equal(r.casos[1].modeloSemPoligono, 1);
   assert.equal(r.casos[2].baloesSemTexto, 1); assert.deepEqual(r.paginas[0].baloesSemTexto, [5]);
@@ -125,4 +125,22 @@ test('resumirRastro: texto legível com os 6 casos, as falas com problema (texto
   assert.match(t, /balão 2 \(balloon\): sem-caixa-do-modelo/);
   assert.match(t, /Balões sem texto: p1: 5/);
   assert.match(resumirRastro({ erro: 'x' }), /erro ao montar: x/);
+});
+
+test('montarRastro (Etapa 5): cada etapa separada, com os nomes certos, e o resumo da exibição aponta fala traduzida que não aparece na imagem', () => {
+  const render2 = { modo: 'modelo', pages: [{ file: '001.png', units: [
+    { id: 'p001-b1', mode: 'balao', autorizacao: { modo: 'modelo', nivel: 'forte' }, limpeza: { feita: true }, exibicao: { visivel: true, forma: 'limpa-e-reescrita', mensagem: 'ok' } },
+    { id: 'p001-b4', mode: 'texto', sobreposto: true, reason: 'duvida', motivo: 'leitura-suja', detalhe: 'símbolo "/"', limpeza: { feita: false, categoria: 'duvida', motivo: 'leitura-suja', detalhe: 'símbolo "/"', mensagem: 'Original mantido: lixo.' }, exibicao: { visivel: true, forma: 'sobreposta', mensagem: 'por cima' } },
+    { id: 'p001-t5', mode: 'tooltip', reason: 'fora-de-balao', limpeza: { feita: false, categoria: 'fora-de-balao', mensagem: 'sem balão' }, exibicao: { visivel: false, forma: 'nenhuma', motivo: 'efeito-sonoro', mensagem: 'efeito' } },
+  ] }] };
+  const translation2 = { units: [{ id: 'p001-b1', status: 'ok', translation: 'OLÁ' }, { id: 'p001-b4', status: 'ok', translation: 'ADEUS' }, { id: 'p001-t5', status: 'revisar', mode: 'individual', translation: 'ESPERE' }] };
+  const r = montarRastro({ idioma: 'en', motor: 'local', pipeline: 8, results, ocr, translation: translation2, render: render2, validacao, leitor, registro: [] });
+  const f = Object.fromEntries(r.paginas[0].falas.map((x) => [x.id, x]));
+  // `categoria` = onde a decisão parou, `motivo` = o código específico, `detalhe` = o que foi visto (antes `motivo` era a categoria e `detalhe` o código)
+  assert.deepEqual(f['p001-b4'].limpeza, { modo: 'texto', feita: false, categoria: 'duvida', motivo: 'leitura-suja', detalhe: 'símbolo "/"', mensagem: 'Original mantido: lixo.' });
+  assert.equal(f['p001-b4'].exibicao.forma, 'sobreposta');
+  assert.equal(f['p001-b1'].limpeza.feita, true);
+  assert.deepEqual(r.resumo.exibicao, { 'limpa-e-reescrita': 1, sobreposta: 1, nenhuma: 1 });
+  assert.deepEqual(r.resumo.limpeza, { balao: 1, 'sobreposta:duvida': 1, 'tooltip:fora-de-balao': 1 });
+  assert.deepEqual(r.resumo.traduzidasSemExibicao, { total: 1, porMotivo: { 'efeito-sonoro': 1 }, ids: ['p001-t5'] });
 });

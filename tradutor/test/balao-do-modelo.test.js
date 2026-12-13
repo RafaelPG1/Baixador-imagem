@@ -113,18 +113,29 @@ test('planejarSobreposicao (p23, pixels reais): a fala de diálogo que o clássi
   assert.ok(r.fontMax >= 16 && r.fontMax <= 120);
 });
 
-test('planejarSobreposicao: efeito sonoro, leitura suja, região absurda e texto vazio NÃO recebem tradução por cima', () => {
+test('planejarSobreposicao: efeito sonoro, região absurda e texto vazio NÃO recebem tradução por cima; leitura suja SIM (com `suspeita`, para revisão)', () => {
   const W = 940, H = 1000, rgb = Buffer.alloc(W * H * 3, 255);
   const base = { kind: 'model_text', balloonId: null, bbox: [100, 100, 300, 80] };
   const plano = (o) => planejarSobreposicao({ unidade: { ...base, ...o }, pagina: {}, rgb, W, H });
   assert.deepEqual([plano({ text: 'THWACK' }).ok, plano({ text: 'THWACK' }).motivo], [false, 'efeito-sonoro']);
+  assert.equal(plano({ text: '>WOOSH' }).motivo, 'efeito-sonoro', 'efeito sonoro lido com lixo continua efeito sonoro');
   const suja = plano({ text: 'HOW You SHE/ COWARD?!' });
-  assert.deepEqual([suja.ok, suja.motivo, suja.revisar], [false, 'leitura-suja', true]);
+  assert.equal(suja.ok, true, 'o inglês sem tradução visível é pior que uma tradução a revisar');
+  assert.equal(suja.suspeita.motivo, 'leitura-suja');
   assert.equal(plano({ text: 'LOOK OUT!', bbox: [0, 0, 900, 900] }).motivo, 'regiao-invalida');
   assert.equal(plano({ text: '' }).ok, false);
   const ok = plano({ text: 'LOOK OUT BEHIND YOU!' });
   assert.equal(ok.ok, true, 'sem balão do modelo, ainda há localização (a caixa do texto)');
+  assert.equal(ok.suspeita, undefined);
   assert.ok(ok.box[0] <= 100 && ok.box[0] + ok.box[2] >= 400);
+});
+
+test('planejarSobreposicao: o balão clássico de uma limpeza recusada serve de recipiente (`recipiente`)', () => {
+  const W = 940, H = 1000, rgb = Buffer.alloc(W * H * 3, 255);
+  const r = planejarSobreposicao({ unidade: { kind: 'balloon', balloonId: 1, bbox: [300, 300, 200, 60], text: 'LOOK OUT BEHIND YOU!' }, pagina: {}, rgb, W, H, recipiente: { bbox: [250, 250, 300, 160], score: 1 } });
+  assert.equal(r.ok, true);
+  const [x, y, w, h] = r.box;
+  assert.ok(x >= 250 && y >= 250 && x + w <= 550 && y + h <= 410 && x <= 300 && x + w >= 500, 'dentro do balão e cobrindo o texto');
 });
 
 test('planejarSobreposicao: fundo escuro troca a cor da tinta; fala costurada usa o balão do modelo encolhido', () => {

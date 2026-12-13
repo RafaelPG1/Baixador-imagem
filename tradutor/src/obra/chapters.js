@@ -9,19 +9,19 @@ import { listPages } from '../vision/pages.js';
 // Etapas na ordem. Cada uma grava o seu arquivo principal na própria pasta: <outDir>/<pasta>/<arquivo>.
 export const STAGES = [
   { id: 'etapa3', dir: 'etapa3', file: 'results.json', since: 1 },
-  { id: 'etapa8', dir: 'etapa8', file: 'results.json', since: 7 },
-  { id: 'etapa4a', dir: 'etapa4a', file: 'ocr.json', since: 4 },
-  { id: 'etapa4b', dir: 'etapa4b', file: 'traducao.json', since: 4 },
-  { id: 'etapa4c', dir: 'etapa4c', file: 'view.json', since: 4 },
-  { id: 'etapa6', dir: 'etapa6', file: 'render.json', since: 6 },
-  { id: 'leitor', dir: 'leitor', file: 'leitor.json', since: 6 },
-  { id: 'rastro', dir: 'rastro', file: 'rastro.json', since: 7 }, // trilha de cada texto; é a única pasta de etapa que sobrevive à publicação (como <capítulo>/traducao/rastro.json)
+  { id: 'etapa8', dir: 'etapa8', file: 'results.json', since: 8 },
+  { id: 'etapa4a', dir: 'etapa4a', file: 'ocr.json', since: 8 },
+  { id: 'etapa4b', dir: 'etapa4b', file: 'traducao.json', since: 8 },
+  { id: 'etapa4c', dir: 'etapa4c', file: 'view.json', since: 8 },
+  { id: 'etapa6', dir: 'etapa6', file: 'render.json', since: 8 },
+  { id: 'leitor', dir: 'leitor', file: 'leitor.json', since: 8 },
+  { id: 'rastro', dir: 'rastro', file: 'rastro.json', since: 8 }, // trilha de cada texto; é a única pasta de etapa que sobrevive à publicação (como <capítulo>/traducao/rastro.json)
 ];
 
 // Sobe quando uma etapa muda de jeito que invalida resultados antigos. Cada etapa tem `since`: a versão a partir da qual o
 // resultado dela vale. Capítulo feito por versão mais velha refaz só as etapas com `since` maior (a etapa 3 não é refeita);
 // a 4b reaproveita o cache dos lotes que não mudaram.
-export const PIPELINE_VERSION = 7; // 7: a Etapa 8 também usa os textos do modelo de balões (e grava as detecções); a limpeza só apaga com balão validado. Capítulos
+export const PIPELINE_VERSION = 8; // 8: emendas e recortes do OCR corrigidos, autorização de limpeza mais rigorosa, textos e balões do modelo aproveitados, tradução com contexto/glossário e a tradução sempre visível por cima do original quando a limpeza é recusada (capítulos feitos antes refazem da Etapa 8 em diante, sem refazer a Etapa 3). 7: a Etapa 8 também usa os textos do modelo de balões (e grava as detecções); a limpeza só apaga com balão validado. Capítulos
 // feitos antes refazem da Etapa 8 em diante (OCR, tradução em cache, limpeza), sem refazer a Etapa 3. A detecção por fatias de imagens muito verticais
 // (Etapa 3) só vale para capítulos feitos de novo ("refazer").
 

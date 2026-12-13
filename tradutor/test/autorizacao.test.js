@@ -19,6 +19,17 @@ const count = (patch) => { let n = 0; for (let i = 3; i < patch.length; i += 4) 
 
 const LIXO = 'DOO HZ SEs CAL Sores Ba TA A A pe Ze Leaves en: VC'; // leitura real de um print do projeto: Tesseract 26%, revisar
 
+// Etapa 5: recusar a limpeza NÃO tira a tradução da imagem: o original fica (nenhum pixel pintado, verificado abaixo) e a tradução é desenhada por cima.
+const sobreposta = (r, mensagem) => {
+  assert.equal(r.mode, 'texto');
+  assert.equal(r.sobreposto, true);
+  assert.equal(r.limpeza.feita, false);
+  assert.equal(r.exibicao.visivel, true);
+  assert.equal(r.exibicao.forma, 'sobreposta');
+  assert.ok(r.box[2] > 0 && r.box[3] > 0);
+  if (mensagem) assert.match(r.limpeza.mensagem, mensagem);
+};
+
 test('textoAutorizado: leitura de lixo com confiança baixa é recusada; o léxico sozinho não basta (75% do lixo conta como palavra)', () => {
   assert.deepEqual(textoAutorizado({ text: LIXO, status: 'revisar', confidence: 26 }), { ok: false, motivo: 'texto-ilegivel' }); // 9/12 = 75% < 80%
   assert.equal(textoAutorizado({ text: LIXO, status: 'revisar', confidence: 70 }).ok, false, 'confiança alta com lixo também não passa');
@@ -90,7 +101,7 @@ test('cleanChapter (Etapa 2): leitura suja com status ok fica intacta e vai para
   const u = (id, balloonId, bbox, text) => ({ id, kind: 'balloon', balloonId, bbox, text, status: 'ok', confidence: 96 });
   const tr = (id) => ({ id, file: '001.png', source: 'X', translation: 'TEXTO TRADUZIDO', status: 'ok' });
   const { by } = await capitulo(rgb, [b1, b2], [u('u1', 1, [40, 55, 120, 37], 'OUCH!! YOU SHE/ COWARD'), u('u2', 2, [240, 200, 120, 37], "I CAN'T BELIEVE YOU DID THAT!")], [tr('u1'), tr('u2')]);
-  assert.equal(by.u1.mode, 'tooltip');
+  sobreposta(by.u1, /lixo/);
   assert.equal(by.u1.reason, 'duvida');
   assert.equal(by.u1.motivo, 'leitura-suja');
   assert.equal(by.u1.flag, 'revisar', 'o OCR deu "ok", mas a leitura é suspeita: vai para revisão');
@@ -111,7 +122,7 @@ test('cleanChapter: falso balão com leitura de lixo (u1) fica intacto; balão v
   const { doc, outDir, by } = await capitulo(rgb, [falso, certo],
     [u('u1', 1, [90, 90, 40, 25], LIXO, 'revisar', 26), u('u2', 2, [240, 200, 120, 37], "I CAN'T BELIEVE YOU DID THAT!", 'ok', 96)],
     [tr('u1'), tr('u2')]);
-  assert.equal(by.u1.mode, 'tooltip');
+  sobreposta(by.u1, /não parece palavras/);
   assert.equal(by.u1.reason, 'duvida');
   assert.equal(by.u1.motivo, 'texto-ilegivel');
   assert.equal(by.u1.flag, 'revisar');
@@ -129,7 +140,7 @@ test('cleanChapter: balão sem tinta achada + leitura de lixo não cai na limpez
   paint(rgb, 20, 20, 150, 100, [255, 255, 255]); // "balão" liso, sem letra nenhuma
   const balao = { id: 1, kind: 'balloon', polygon: [[20, 20], [170, 20], [170, 120], [20, 120]], bbox: [20, 20, 150, 100] };
   const { by, outDir } = await capitulo(rgb, [balao], [{ id: 'u1', kind: 'balloon', balloonId: 1, bbox: [40, 40, 100, 30], text: LIXO, status: 'revisar', confidence: 26 }], [{ id: 'u1', file: '001.png', source: 'X', translation: 'T', status: 'ok' }]);
-  assert.equal(by.u1.mode, 'tooltip');
+  sobreposta(by.u1);
   assert.equal(by.u1.reason, 'duvida');
   await assert.rejects(stat(path.join(outDir, 'limpeza', '001.png')), 'sem pixel pintado não há PNG de limpeza');
 });
@@ -140,7 +151,7 @@ test('cleanChapter: limpeza "à força" só vale com a caixa INTEIRA dentro do b
   const balao = { id: 1, kind: 'balloon', polygon: [[20, 200], [140, 200], [140, 280], [20, 280]], bbox: [20, 200, 120, 80] };
   // o centro da caixa está dentro do balão, mas a caixa se estende muito para fora dele
   const { by } = await capitulo(rgb, [balao], [{ id: 'u1', kind: 'balloon', balloonId: 1, bbox: [30, 230, 330, 60], text: "I CAN'T BELIEVE YOU DID THAT!", status: 'ok', confidence: 90 }], [{ id: 'u1', file: '001.png', source: 'X', translation: 'T', status: 'ok' }]);
-  assert.equal(by.u1.mode, 'tooltip');
+  sobreposta(by.u1, /caixa do texto não está inteira dentro do balão/);
   assert.equal(by.u1.motivo, 'caixa-fora-do-balao');
 });
 
@@ -226,7 +237,8 @@ test('cleanChapter com modelo: título legível sobre região clara (falso balã
   const doc = await cleanChapter({ validador, results3: files.r, ocrFile: files.o, translationFile: files.t, outDir, log() {} });
   const by = Object.fromEntries(doc.pages[0].units.map((x) => [x.id, x]));
   assert.equal(doc.modo, 'modelo');
-  assert.deepEqual([by.u1.mode, by.u1.reason, by.u1.motivo], ['tooltip', 'duvida', 'balao-nao-validado']);
+  sobreposta(by.u1, /não foi confirmado pelo detector de balões/);
+  assert.deepEqual([by.u1.reason, by.u1.motivo], ['duvida', 'balao-nao-validado']);
   assert.equal(by.u2.mode, 'balao');
   assert.deepEqual([by.u2.autorizacao.modo, by.u2.autorizacao.nivel], ['modelo', 'forte']);
   assert.equal(doc.stats.recusadas['balao-nao-validado'], 1);

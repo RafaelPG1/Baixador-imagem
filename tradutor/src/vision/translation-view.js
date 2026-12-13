@@ -41,7 +41,7 @@ export function buildView({ results, translation, ocr = null, results3Dir, outDi
     page.units.push({
       id: u.id, order: order + 1, balloonId: u.balloonId, textIds: u.textIds, bbox: u.bbox,
       source: u.source, translation: u.translation, status: u.status, error: u.error ?? null, editada: u.editada ?? false, mode: u.mode, glossary: u.glossary ?? [],
-      ocr: o ? { status: o.status, engine: o.engine, confidence: o.confidence, edited: o.edited, joinedWith: o.joinedWith } : null,
+      ocr: o ? { status: o.status, engine: o.engine, confidence: o.confidence, edited: o.edited, joinedWith: o.joinedWith, kind: o.kind, origem: o.source ?? null, ...(o.balaoModelo ? { balaoModelo: { id: o.balaoModelo.id, score: o.balaoModelo.score } } : {}), ...(o.separadaDoBalao != null ? { separadaDoBalao: o.separadaDoBalao } : {}) } : null, // kind/origem: de onde veio a detecção (Etapa 5)
     });
   }
   for (const a of ocr?.avisos ?? (ocr?.aviso ? [ocr.aviso] : [])) warnings.push(a); // idioma que não combina com o texto lido, muitas regiões sem texto reconhecido

@@ -28,7 +28,7 @@ async function folha({ page, orig, patch, validacao, ocrUnits, render, y0, y1, W
   const p4 = ocrUnits.filter((u) => dentro(u.bbox)).map((u) => r(u.bbox, '#c000c0') + `<text x="${u.bbox[0]}" y="${u.bbox[1] - 3}" fill="#c000c0">${esc(u.id)} ${esc(u.status ?? '')}${u.confidence != null ? ' ' + u.confidence : ''}</text>`).join('');
   const aut = render.filter((u) => u.autorizacao);
   const p5 = aut.map((u) => `<g><text x="4" y="0" fill="none">${esc(u.id)}</text></g>`).join('') + cand.filter((b) => render.some((u) => u.autorizacao && u.balloonId === b.id)).map((b) => `<polygon points="${poly(b.polygon)}" fill="rgba(16,160,16,.20)" stroke="#10a010" stroke-width="${sw}"/>`).join('');
-  const recusadas = render.filter((u) => u.mode === 'tooltip' && u.reason === 'duvida');
+  const recusadas = render.filter((u) => (u.mode === 'tooltip' || u.sobreposto) && u.reason === 'duvida'); // recusadas pela autorização (com a tradução por cima ou só tooltip)
   const p5b = recusadas.map((u) => { const o = ocrUnits.find((x) => x.id === u.id); return o && dentro(o.bbox) ? r(o.bbox, '#e02020') + `<text x="${o.bbox[0]}" y="${o.bbox[1] - 3}" fill="#e02020">${esc(u.motivo ?? '')}</text>` : ''; }).join('');
   const png = (svg) => sharp(Buffer.from(svg)).png().toBuffer();
   const cortar = (buf) => sharp(buf).extract({ left: 0, top: y0, width: W, height: h }).toBuffer();

@@ -213,6 +213,40 @@ def _falas_usuario(pagina: Dict[str, Any], largura: float, altura: float) -> Lis
     return saida
 
 
+def _txt(valor: Any, limite: int) -> str:
+    return str(valor if valor is not None else "")[:limite]
+
+
+def _limpeza_admin(r: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Por que a limpeza foi (ou não) feita: o motivo ESPECÍFICO e a mensagem pronta do processamento, não só a categoria (`reason`)."""
+    l = r.get("limpeza")
+    if not isinstance(l, dict):
+        return None
+    return {
+        "feita": l.get("feita") if isinstance(l.get("feita"), bool) else None, "forcada": bool(l.get("forcada")),
+        "categoria": _txt(l.get("categoria"), 24), "motivo": _txt(l.get("motivo"), 60), "detalhe": _txt(l.get("detalhe"), 200), "mensagem": _txt(l.get("mensagem"), 420),
+    }
+
+
+def _exibicao_admin(r: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Se a tradução aparece na imagem e de que forma (limpa e reescrita, por cima do original, ou não aparece e por quê)."""
+    x = r.get("exibicao")
+    if not isinstance(x, dict):
+        return None
+    return {
+        "visivel": bool(x.get("visivel")), "forma": _txt(x.get("forma"), 24), "motivo": _txt(x.get("motivo"), 40),
+        "mensagem": _txt(x.get("mensagem"), 320), **({"aviso": _txt(x.get("aviso"), 300)} if x.get("aviso") else {}),
+    }
+
+
+def _deteccao_admin(ocr: Dict[str, Any], balao_id: Any) -> Dict[str, Any]:
+    """De onde veio a fala: tipo de detecção, origem e se há balão (clássico ou confirmado pelo modelo)."""
+    return {
+        "tipo": _txt(ocr.get("kind"), 16), "origem": _txt(ocr.get("origem"), 12), "balaoId": balao_id,
+        "modelo": isinstance(ocr.get("balaoModelo"), dict), "separada": ocr.get("separadaDoBalao") is not None,
+    }
+
+
 def _falas_admin(pagina: Dict[str, Any], largura: float, altura: float) -> List[Dict[str, Any]]:
     """Leitura da BIBLIOTECA (verificação): tudo que serve para conferir cada fala (original, status, OCR, região, motivo)."""
     saida: List[Dict[str, Any]] = []
@@ -234,6 +268,9 @@ def _falas_admin(pagina: Dict[str, Any], largura: float, altura: float) -> List[
                 "confianca": round(_num(ocr.get("confidence"), 0, 100, 0.0), 1), "editado": bool(ocr.get("edited")),
             } if ocr else None,
             "junta": bool(r.get("join")),
+            # cinco etapas separadas (detecção, OCR, tradução, limpeza, exibição): o leitor mostra cada uma com o seu motivo real
+            "deteccao": _deteccao_admin(ocr, u.get("balloonId") if isinstance(u.get("balloonId"), int) else None) if ocr else None,
+            "limpeza": _limpeza_admin(r), "exibicao": _exibicao_admin(r), "sobreposto": bool(r.get("sobreposto")),
         })
     return saida
 

@@ -63,19 +63,24 @@ export function caixaDaSobreposicao(bbox, balaoModelo, W, H, { costurada = false
   return [Math.round(x0), Math.round(y0), Math.round(x1 - x0), Math.round(y1 - y0)];
 }
 
-// unidade: unidade do OCR (kind 'model_text' ou fala separada de balão que se toca); pagina: results.json da página; rgb/W/H: pixels da página.
-// Devolve { ok: true, box, ink, stroke, fontMax } ou { ok: false, motivo, detalhe, revisar }.
-export function planejarSobreposicao({ unidade, pagina, rgb, W, H }) {
+// unidade: unidade do OCR (qualquer fala de diálogo: balão, narração, texto do modelo ou fala separada); pagina: results.json da página; rgb/W/H: pixels
+// da página; recipiente: { bbox, score } do balão que contém a fala quando há um (o polígono clássico de um balão com limpeza recusada, por exemplo);
+// sem ele vale o balão do modelo da própria unidade. `incluirEfeitos`: também traduz por cima o que parece efeito sonoro (padrão: só fala). Devolve { ok: true, box, ink, stroke, fontMax, perfil, suspeita? } ou { ok: false, motivo, detalhe }.
+// Etapa 5: uma leitura suspeita NÃO impede a tradução de aparecer (o inglês sem tradução visível é pior que uma tradução a revisar): `suspeita`
+// diz o que foi visto e quem chama marca a fala para revisão.
+export function planejarSobreposicao({ unidade, pagina, rgb, W, H, recipiente = null, incluirEfeitos = false }) {
   const texto = String(unidade.text ?? '').trim();
   if (!texto) return { ok: false, motivo: 'sem-texto' };
-  const sinais = analisarLeitura(texto, { costurada: Boolean(unidade.joinedWith) });
-  if (sinais.length) return { ok: false, motivo: sinais[0].codigo, detalhe: sinais[0].detalhe, revisar: true }; // não se escreve por cima da arte uma leitura suja
-  if (eEfeitoSonoro(texto)) return { ok: false, motivo: 'efeito-sonoro', detalhe: 'uma palavra fora do vocabulário comum: efeito sonoro, não fala' };
+  if (!incluirEfeitos && eEfeitoSonoro(texto)) return { ok: false, motivo: 'efeito-sonoro', detalhe: 'uma palavra fora do vocabulário comum: efeito sonoro, não fala' };
   const bbox = unidade.bbox;
   if (!bbox || bbox[2] < 8 || bbox[3] < 8 || bbox[2] * bbox[3] > MAX_FRACAO_PAGINA * W * H) return { ok: false, motivo: 'regiao-invalida', detalhe: 'sem localização suficiente para escrever a tradução' };
-  const balao = unidade.balaoModelo ?? null;
+  const sinais = analisarLeitura(texto, { costurada: Boolean(unidade.joinedWith) });
+  const balao = recipiente ?? unidade.balaoModelo ?? null;
   const box = caixaDaSobreposicao(bbox, balao, W, H, { costurada: Boolean(unidade.joinedWith) });
   if (box[2] < 8 || box[3] < 8) return { ok: false, motivo: 'regiao-invalida', detalhe: 'caixa da tradução vazia' };
   const cores = coresDaSobreposicao(rgb, W, H, bbox);
-  return { ok: true, box, ink: cores.ink, stroke: cores.stroke, fontMax: Math.round(Math.min(120, Math.max(16, 0.42 * box[3]))), perfil: [] };
+  return {
+    ok: true, box, ink: cores.ink, stroke: cores.stroke, fontMax: Math.round(Math.min(120, Math.max(16, 0.42 * box[3]))), perfil: [],
+    ...(sinais.length ? { suspeita: { motivo: sinais[0].codigo, detalhe: sinais[0].detalhe } } : {}),
+  };
 }

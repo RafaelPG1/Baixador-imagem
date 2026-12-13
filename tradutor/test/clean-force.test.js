@@ -119,7 +119,7 @@ test('fitFlexible: texto absurdo ainda devolve algo desenhável (vaza no tamanho
 });
 
 // ---- Etapa 6 completa: nenhuma fala com tradução fica só em tooltip
-test('cleanChapter: só fala de balão é escrita à força; sem balão, balão inexistente, emenda sem par e texto sobre a arte ficam intactos (tooltip)', async () => {
+test('cleanChapter: só fala de balão é escrita à força; sem balão, balão inexistente, emenda sem par e texto sobre a arte ficam intactos e com a tradução por cima', async () => {
   const dir = await mkdtemp(path.join(tmpdir(), 'force-'));
   const rgb = page([255, 255, 255]);
   paint(rgb, 20, 20, 120, 12, [0, 0, 0]);                                 // u1: texto preto sem balão detectado
@@ -130,7 +130,7 @@ test('cleanChapter: só fala de balão é escrita à força; sem balão, balão 
   await sharp(Buffer.from(rgb), { raw: { width: W, height: H, channels: 3 } }).png().toFile(path.join(dir, '001.png'));
   const balloon = { id: 1, polygon: [[20, 200], [140, 200], [140, 280], [20, 280]], bbox: [20, 200, 120, 80], kind: 'balloon' }; // balão vazio (sem tinta)
   const results = { pages: [{ number: 1, file: '001.png', base: '001', width: W, height: H, original: '001.png', balloons: [balloon], texts: [] }] };
-  const unit = (id, over) => ({ id, kind: 'balloon', balloonId: null, bbox: [20, 20, 120, 12], text: 'TEXTO', status: 'ok', ...over });
+  const unit = (id, over) => ({ id, kind: 'balloon', balloonId: null, bbox: [20, 20, 120, 12], text: 'WATCH OUT NOW', status: 'ok', ...over }); // frase inglesa real: 'TEXTO' (uma palavra fora do vocabulário) valeria como efeito sonoro
   const ocr = { pages: [{ units: [
     unit('u1', { bbox: [20, 20, 120, 12] }),
     unit('u2', { bbox: [20, 60, 120, 12], balloonId: 99 }),
@@ -147,11 +147,16 @@ test('cleanChapter: só fala de balão é escrita à força; sem balão, balão 
   const doc = await cleanChapter({ validador: null, results3: files.r, ocrFile: files.o, translationFile: files.t, outDir, log() {} });
   const by = Object.fromEntries(doc.pages[0].units.map((u) => [u.id, u]));
   // Regra nova: só se apaga dentro de balão (+5 px). Fora dele, sem balão ou fora do balão ao qual diz pertencer, o original fica e só há tooltip.
-  assert.deepEqual(['u1', 'u2', 'u3', 'u5'].map((id) => [by[id].mode, by[id].reason]), [['tooltip', 'fora-de-balao'], ['tooltip', 'sem-balao'], ['tooltip', 'emenda'], ['tooltip', 'fora-de-balao']]);
+  // Etapa 5: o original continua intacto (asserções de pixel abaixo), mas a tradução aparece por cima em todas as falas de diálogo, com a categoria real da recusa
+  assert.deepEqual(['u1', 'u2', 'u3', 'u5'].map((id) => [by[id].mode, by[id].reason, by[id].sobreposto]), [['texto', 'fora-de-balao', true], ['texto', 'sem-balao', true], ['texto', 'emenda', true], ['texto', 'fora-de-balao', true]]);
+  assert.ok(['u1', 'u2', 'u3', 'u5'].every((id) => by[id].limpeza.feita === false && by[id].exibicao.visivel === true && by[id].exibicao.forma === 'sobreposta'));
+  assert.equal(by.u5.flag, 'revisar', 'frase solta sobre a arte: aparece, mas para conferir se é fala');
   assert.equal(by.u4.mode, 'texto'); // dentro do balão, sem tinta achada: limpeza forçada, limitada à caixa do texto lido
   assert.equal(by.u4.reason, 'sem-tinta');
   assert.equal(by.u6.mode, 'tooltip');
   assert.equal(by.u6.reason, 'erro');
+  assert.equal(by.u6.exibicao.visivel, false);
+  assert.equal(by.u6.exibicao.motivo, 'sem-traducao');
   assert.equal(doc.stats.forced, 1);
   assert.ok((await stat(path.join(outDir, 'limpeza', '001.png'))).size > 0);
   const png = await sharp(path.join(outDir, 'limpeza', '001.png')).raw().toBuffer({ resolveWithObject: true });

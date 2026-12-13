@@ -12,6 +12,7 @@ import { fracaoNaEscrita, normalizar } from '../idioma.js';
 import { MARGEM } from './regiao.js';
 import { MOTIVOS_DE_LEITURA } from './leitura-suspeita.js';
 import { planejarSobreposicao } from './sobreposicao.js';
+import { SEM_EXIBICAO, mensagemDaExibicao, mensagemDaLimpeza } from './motivos.js';
 import { TETO_APAGADO, autorizarLimpeza, autorizarMetadeSeguinte, caixaNoBalao, exigirAutorizacao, modoDeAutorizacao } from './autorizacao.js';
 import { createDetectorDeBaloes } from './baloes-modelo.js';
 import { baloesSemPoligono, validarBaloes } from './validar-baloes.js';
@@ -297,7 +298,9 @@ function cleanJoint({ A, B, bA, bB, patches, autorizacao }) {
 // Lê 3 (balões), 4a (tipo da região) e 4b (tradução). Não refaz OCR nem tradução. Grava em outDir:
 // render.json (o que fazer em cada fala) e limpeza/<página>.png (pixels apagados).
 // `validador`: detector de balões por modelo (createDetectorDeBaloes). Não informado = usa o modelo instalado, se houver; null = sem modelo.
-export async function cleanChapter({ results3, ocrFile, translationFile, outDir, log = console.log, validador }) {
+// `efeitosNaImagem` (ou a variável de ambiente EFEITOS_NA_IMAGEM=1): também desenha a tradução dos efeitos sonoros (THWACK, SWOOSH) por cima da arte. Padrão
+// desligado: efeito sonoro não é fala e fica só no tooltip, com o motivo escrito.
+export async function cleanChapter({ results3, ocrFile, translationFile, outDir, log = console.log, validador, efeitosNaImagem = process.env.EFEITOS_NA_IMAGEM === '1' }) {
   const results = await readJson(results3);
   const ocr = await readJson(ocrFile);
   const lang = normalizar(ocr.idioma);
@@ -361,56 +364,68 @@ export async function cleanChapter({ results3, ocrFile, translationFile, outDir,
       const o = ocrById.get(t.id);
       const flag = t.status === 'erro' ? 'erro' : t.status === 'revisar' || o?.status === 'revisar' ? 'revisar' : 'ok';
       if (flag !== 'ok') stats.flagged++;
-      // `motivo` (opcional) é só diagnóstico: por que a limpeza foi recusada. `reason` continua sendo um dos valores que o leitor já conhece.
-      // Recusa por leitura suspeita: a fala entra na revisão mesmo que o OCR a tenha dado como 'ok' (flag) e o `detalhe` diz o que foi visto.
-      const tooltip = (reason, motivo, detalhe) => {
-        stats.tooltip++;
+      // Etapa 5: a LIMPEZA e a EXIBIÇÃO são decisões separadas. `limpeza` diz se o original foi apagado e, se não, o motivo REAL; `exibicao` diz se a
+      // tradução aparece na imagem. Recusar a limpeza nunca esconde a tradução: fala de diálogo traduzida é desenhada por cima do original
+      // (modo 'texto', `sobreposto: true`, nenhum pixel alterado). Só fica sem tradução na imagem o que não é diálogo, é efeito sonoro, não tem tradução
+      // ou não tem onde escrever, e então `exibicao.motivo` diz por quê. `reason` (categoria) e `motivo`/`detalhe` (específicos) continuam como o leitor conhecia.
+      // Diálogo: balão, narração, texto do modelo e fala separada de balão que se toca. Texto solto (`free_text`) só conta se for uma FRASE lida com segurança
+      // (2+ palavras, OCR ok): uma palavra solta sobre a arte é letreiro ou efeito, não fala, e fica no tooltip (exibicao.motivo 'texto-da-arte').
+      const soltoFrase = Boolean(o && o.kind === 'free_text' && o.separadaDoBalao == null && o.status === 'ok' && (String(o.text ?? '').match(/\p{L}{2,}/gu) ?? []).length >= 2);
+      const ehDialogo = Boolean(o && (['balloon', 'narration', 'model_text'].includes(o.kind) || o.separadaDoBalao != null || soltoFrase));
+      const recusar = async (reason, motivo, detalhe, balloon = null) => {
         let f = flag;
+        if (!detalhe && reason === 'fora-de-balao' && o?.separadaDoBalao != null) detalhe = 'fala separada de um balão que se toca: o polígono clássico não é só dela';
         if (reason === 'duvida') {
           stats.duvida++; stats.recusadas[motivo ?? '?'] = (stats.recusadas[motivo ?? '?'] ?? 0) + 1;
           if (f === 'ok' && MOTIVOS_DE_LEITURA.has(motivo)) { f = 'revisar'; stats.flagged++; }
         }
-        out.units.push({ id: t.id, mode: 'tooltip', flag: f, reason, ...(motivo ? { motivo } : {}), ...(detalhe ? { detalhe } : {}) });
+        const limpeza = { feita: false, categoria: reason, ...(motivo ? { motivo } : {}), ...(detalhe ? { detalhe } : {}), mensagem: mensagemDaLimpeza({ categoria: reason, motivo, detalhe }) };
+        const base = { id: t.id, reason, ...(motivo ? { motivo } : {}), ...(detalhe ? { detalhe } : {}), limpeza };
+        let semExibicao = ehDialogo ? null : 'texto-da-arte';
+        if (ehDialogo) {
+          const A = await load(page);
+          const plano = A ? planejarSobreposicao({ unidade: o, pagina: page, rgb: A.rgb, W: A.W, H: A.H, recipiente: balloon ? { bbox: balloon.bbox, score: 1 } : null, incluirEfeitos: efeitosNaImagem }) : { ok: false, motivo: 'regiao-invalida' };
+          if (plano.ok) {
+            if ((plano.suspeita || soltoFrase) && f === 'ok') { f = 'revisar'; stats.flagged++; } // frase solta sobre a arte: confira se é fala
+            stats.sobrepostas++;
+            out.units.push({ ...base, mode: 'texto', flag: f, join: null, sobreposto: true, autorizacao: { modo: 'sobreposicao', nivel: 'nenhum', limpeza: false }, box: plano.box, bg: null, ink: plano.ink, stroke: plano.stroke, fontMax: plano.fontMax, upper: upperRatio(t.source) >= 0.8, perfil: [],
+              exibicao: { visivel: true, forma: 'sobreposta', mensagem: mensagemDaExibicao('sobreposta'), ...(plano.suspeita ? { aviso: `leitura suspeita (${plano.suspeita.motivo}: ${plano.suspeita.detalhe}): a tradução pode estar errada, revise` } : soltoFrase ? { aviso: 'texto fora de balão traduzido por cima: confira se é fala' } : {}) } });
+            return;
+          }
+          semExibicao = plano.motivo;
+        }
+        stats.tooltip++;
+        out.units.push({ ...base, mode: 'tooltip', flag: f, exibicao: { visivel: false, forma: 'nenhuma', motivo: semExibicao, mensagem: mensagemDaExibicao('nenhuma', SEM_EXIBICAO[semExibicao] ?? semExibicao) } });
       };
-      if (t.status === 'copiado') { out.units.push({ id: t.id, mode: 'nenhum', flag }); continue; }
-      if (t.status === 'erro' || !t.translation) { tooltip('erro'); continue; }
-      // Só se apaga dentro de balão (+ margem): a região lida tem de pertencer a um balão detectado. Fora disso, ou na dúvida, o original fica
-      // como está e a tradução aparece só no tooltip. A limpeza "à força" (cleanForce) vale só para fala de balão cuja limpeza fina falhou,
-      // e nunca sai da caixa do texto lido.
+      if (t.status === 'copiado') { out.units.push({ id: t.id, mode: 'nenhum', flag, limpeza: { feita: false, categoria: 'copiado', mensagem: 'Sem letras no idioma de origem: nada para apagar.' }, exibicao: { visivel: true, forma: 'copiada', mensagem: mensagemDaExibicao('copiada') } }); continue; }
+      if (t.status === 'erro' || !t.translation) {
+        stats.tooltip++;
+        out.units.push({ id: t.id, mode: 'tooltip', flag, reason: 'erro', limpeza: { feita: false, categoria: 'erro', mensagem: 'Sem tradução: não há o que escrever, e o original foi mantido.' }, exibicao: { visivel: false, forma: 'nenhuma', motivo: 'sem-traducao', mensagem: mensagemDaExibicao('nenhuma', SEM_EXIBICAO['sem-traducao']) } });
+        continue;
+      }
+      // Só se apaga dentro de balão (+ margem): a região lida tem de pertencer a um balão detectado e validado. Fora disso, ou na dúvida, o original fica
+      // como está (nenhum pixel é pintado) e a tradução é desenhada por cima. A limpeza "à força" (cleanForce) vale só para fala de balão cuja limpeza
+      // fina falhou, e nunca sai da caixa do texto lido.
       let aut = null; // recibo de autorizarLimpeza (definido adiante, antes de qualquer limpeza)
       const resumoAut = () => ({ modo: aut.modo, nivel: aut.nivel, evidencias: aut.evidencias });
       const force = async (reason, balloon) => {
         const A = balloon && o?.bbox && await load(page);
-        if (!A) return tooltip(reason);
-        if (!caixaNoBalao(balloon, o.bbox, { W: A.W, H: A.H })) return tooltip(reason, 'caixa-fora-do-balao'); // a caixa inteira tem de estar no balão (+MARGEM px), não só o centro
+        if (!A) return recusar(reason, undefined, undefined, balloon);
+        if (!caixaNoBalao(balloon, o.bbox, { W: A.W, H: A.H })) return recusar(reason, 'caixa-fora-do-balao', undefined, balloon); // a caixa inteira tem de estar no balão (+MARGEM px), não só o centro
         const patch = patches.get(page.file) ?? patches.set(page.file, new Uint8Array(A.W * A.H * 4)).get(page.file);
         const c = cleanForce({ rgb: A.rgb, W: A.W, H: A.H, bbox: o.bbox, patch, lineHint: String(o.text ?? '').split('\n').filter(Boolean).length || 1, autorizacao: aut });
-        if (c.empty) return tooltip(reason);
+        if (c.empty) return recusar(reason, undefined, undefined, balloon);
         stats.cleaned++; stats.forced++;
-        out.units.push({ id: t.id, mode: 'texto', flag, join: null, reason, autorizacao: resumoAut(), box: c.box, bg: c.bg, ink: c.ink, stroke: c.stroke, fontMax: c.fontMax, lines: c.lines, upper: upperRatio(t.source) >= 0.8 });
+        out.units.push({ id: t.id, mode: 'texto', flag, join: null, reason, limpeza: { feita: true, forcada: true, categoria: reason, mensagem: 'O original foi apagado só dentro da caixa do texto lido (limpeza forçada) e a tradução escrita no lugar.' }, exibicao: { visivel: true, forma: 'limpa-e-reescrita', mensagem: mensagemDaExibicao('limpa-e-reescrita') }, autorizacao: resumoAut(), box: c.box, bg: c.bg, ink: c.ink, stroke: c.stroke, fontMax: c.fontMax, lines: c.lines, upper: upperRatio(t.source) >= 0.8 });
       };
-      // Etapa 3: texto que o modelo achou (`model_text`) e fala separada de balões que se tocam não têm balão validado, então NADA é apagado:
-      // a tradução é desenhada por cima do original (modo 'texto' sem patch). Efeito sonoro, leitura suspeita ou região sem localização continuam só no tooltip.
-      if (o && o.balloonId == null && (o.kind === 'model_text' || o.separadaDoBalao != null)) {
-        const A = await load(page);
-        if (A) {
-          const plano = planejarSobreposicao({ unidade: o, pagina: page, rgb: A.rgb, W: A.W, H: A.H });
-          if (plano.ok) {
-            stats.sobrepostas++;
-            out.units.push({ id: t.id, mode: 'texto', flag, join: null, reason: 'sobreposto', sobreposto: true, autorizacao: { modo: 'sobreposicao', nivel: 'nenhum', limpeza: false }, box: plano.box, bg: null, ink: plano.ink, stroke: plano.stroke, fontMax: plano.fontMax, upper: upperRatio(t.source) >= 0.8, perfil: [] });
-          } else if (plano.revisar) tooltip('duvida', plano.motivo, plano.detalhe);
-          else tooltip('fora-de-balao', plano.motivo, plano.detalhe);
-          continue;
-        }
-      }
-      if (!o || !['balloon', 'narration'].includes(o.kind) || o.balloonId == null) { tooltip('fora-de-balao'); continue; }
+      if (!o || !['balloon', 'narration'].includes(o.kind) || o.balloonId == null) { await recusar('fora-de-balao'); continue; } // sem balão clássico: o modelo e as falas separadas também caem aqui
       const balloon = page.balloons.find((b) => b.id === o.balloonId);
       const A = await load(page);
-      if (!balloon || !A) { tooltip('sem-balao'); continue; }
+      if (!balloon || !A) { await recusar('sem-balao'); continue; }
       // Portão único (autorizacao.js): balão validado por evidência independente do OCR + texto legível. Sem isso nada é apagado: o original
       // fica e a tradução vai para o tooltip. A limpeza só enxerga `balaoAut`, o polígono já recortado pelo que foi autorizado.
       aut = autorizarLimpeza({ unidade: o, traducao: t, balao: balloon, validacao: (await validacaoDe(page))?.mapa, modo, lang, textosDaPagina: page.texts ?? [] });
-      if (!aut.ok) { tooltip('duvida', aut.motivo, aut.detalhe); continue; }
+      if (!aut.ok) { await recusar('duvida', aut.motivo, aut.detalhe, balloon); continue; }
       const balaoAut = { ...balloon, polygon: aut.regiao.polygon };
       let c, join = null;
       if (o.joinedWith) {
@@ -421,17 +436,17 @@ export async function cleanChapter({ results3, ocrFile, translationFile, outDir,
         const B = bB && (await load(next));
         if (!B || B.W !== A.W) { await force('emenda', balaoAut); continue; }
         const metade = autorizarMetadeSeguinte({ balao: bB, virtual: Boolean(o.joinedWith.polygon), validacao: (await validacaoDe(next))?.mapa, modo });
-        if (!metade.ok) { tooltip('duvida', metade.motivo); continue; }
+        if (!metade.ok) { await recusar('duvida', metade.motivo, undefined, balloon); continue; }
         c = cleanJoint({ A, B, bA: balaoAut, bB: { ...bB, polygon: metade.polygon }, patches, autorizacao: aut });
         join = { file: next.file, balloonId: bB.id };
       } else {
         const patch = patches.get(page.file) ?? patches.set(page.file, new Uint8Array(A.W * A.H * 4)).get(page.file);
         c = cleanUnit({ rgb: A.rgb, W: A.W, H: A.H, polygon: balaoAut.polygon, bbox: o.bbox, patch, autorizacao: aut });
       }
-      if (c.empty) { if (c.duvida) tooltip('duvida', c.motivo); else await force('sem-tinta', balaoAut); continue; }
+      if (c.empty) { if (c.duvida) await recusar('duvida', c.motivo, undefined, balloon); else await force('sem-tinta', balaoAut); continue; }
       stats.cleaned++;
       if (join) stats.joined++;
-      out.units.push({ id: t.id, mode: o.kind === 'narration' ? 'narracao' : 'balao', flag, join, autorizacao: resumoAut(), box: c.box, perfil: c.perfil, bg: c.bg, ink: c.ink, fontMax: c.fontMax, lines: c.lines, upper: upperRatio(t.source) >= 0.8 });
+      out.units.push({ id: t.id, mode: o.kind === 'narration' ? 'narracao' : 'balao', flag, join, limpeza: { feita: true, mensagem: 'O original foi apagado e a tradução escrita no lugar.' }, exibicao: { visivel: true, forma: 'limpa-e-reescrita', mensagem: mensagemDaExibicao('limpa-e-reescrita') }, autorizacao: resumoAut(), box: c.box, perfil: c.perfil, bg: c.bg, ink: c.ink, fontMax: c.fontMax, lines: c.lines, upper: upperRatio(t.source) >= 0.8 });
       } finally { // todo `continue` acima passa por aqui
         feitasPag++;
         if (Date.now() - tFala > 5000) log(`página ${pi + 1}/${results.pages.length}: fala ${feitasPag}/${falas.length} levou ${((Date.now() - tFala) / 1000).toFixed(1)} s`);
@@ -456,6 +471,6 @@ export async function cleanChapter({ results3, ocrFile, translationFile, outDir,
     await detector?.close?.();
   }
   await writeFile(path.join(outDir, 'render.json'), JSON.stringify(doc, null, 2));
-  log(`${stats.units} falas: ${stats.cleaned} escritas (${stats.joined} balões cortados entre imagens, ${stats.free ?? 0} textos soltos, ${stats.forced} escritas à força, ${stats.sobrepostas} sobrepostas sem limpeza), ${stats.tooltip} só com tooltip (${stats.duvida} por dúvida: original preservado), ${stats.flagged} marcadas (revisar/erro) → ${path.join(outDir, 'render.json')}`);
+  log(`${stats.units} falas: ${stats.cleaned} escritas (${stats.joined} balões cortados entre imagens, ${stats.free ?? 0} textos soltos, ${stats.forced} escritas à força), ${stats.sobrepostas} traduzidas por cima do original sem limpeza (${stats.duvida} limpezas recusadas por dúvida na leitura), ${stats.tooltip} sem tradução na imagem (só tooltip: efeito sonoro, sem tradução ou sem localização), ${stats.flagged} marcadas (revisar/erro) → ${path.join(outDir, 'render.json')}`);
   return doc;
 }
