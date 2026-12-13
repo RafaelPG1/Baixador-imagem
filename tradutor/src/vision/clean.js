@@ -11,6 +11,7 @@ import { isWord } from '../ocr/lexicon.js';
 import { fracaoNaEscrita, normalizar } from '../idioma.js';
 import { MARGEM } from './regiao.js';
 import { MOTIVOS_DE_LEITURA } from './leitura-suspeita.js';
+import { planejarSobreposicao } from './sobreposicao.js';
 import { TETO_APAGADO, autorizarLimpeza, autorizarMetadeSeguinte, caixaNoBalao, exigirAutorizacao, modoDeAutorizacao } from './autorizacao.js';
 import { createDetectorDeBaloes } from './baloes-modelo.js';
 import { baloesSemPoligono, validarBaloes } from './validar-baloes.js';
@@ -306,7 +307,7 @@ export async function cleanChapter({ results3, ocrFile, translationFile, outDir,
   const trByFile = new Map();
   for (const u of translation.units) trByFile.set(u.file, [...(trByFile.get(u.file) ?? []), u]);
   await mkdir(path.join(outDir, 'limpeza'), { recursive: true });
-  const stats = { units: 0, cleaned: 0, joined: 0, tooltip: 0, flagged: 0, forced: 0, duvida: 0, recusadas: {} };
+  const stats = { units: 0, cleaned: 0, joined: 0, tooltip: 0, flagged: 0, forced: 0, duvida: 0, sobrepostas: 0, recusadas: {} };
   // As detecções do modelo normalmente já vêm gravadas na página pela Etapa 8 (`page.modelo`): reaproveita, sem carregar o modelo de novo.
   const gravado = results.pages.some((p) => p.modelo?.deteccoes);
   const detector = validador === undefined ? (gravado ? null : await createDetectorDeBaloes({ log })) : validador;
@@ -388,6 +389,20 @@ export async function cleanChapter({ results3, ocrFile, translationFile, outDir,
         stats.cleaned++; stats.forced++;
         out.units.push({ id: t.id, mode: 'texto', flag, join: null, reason, autorizacao: resumoAut(), box: c.box, bg: c.bg, ink: c.ink, stroke: c.stroke, fontMax: c.fontMax, lines: c.lines, upper: upperRatio(t.source) >= 0.8 });
       };
+      // Etapa 3: texto que o modelo achou (`model_text`) e fala separada de balões que se tocam não têm balão validado, então NADA é apagado:
+      // a tradução é desenhada por cima do original (modo 'texto' sem patch). Efeito sonoro, leitura suspeita ou região sem localização continuam só no tooltip.
+      if (o && o.balloonId == null && (o.kind === 'model_text' || o.separadaDoBalao != null)) {
+        const A = await load(page);
+        if (A) {
+          const plano = planejarSobreposicao({ unidade: o, pagina: page, rgb: A.rgb, W: A.W, H: A.H });
+          if (plano.ok) {
+            stats.sobrepostas++;
+            out.units.push({ id: t.id, mode: 'texto', flag, join: null, reason: 'sobreposto', sobreposto: true, autorizacao: { modo: 'sobreposicao', nivel: 'nenhum', limpeza: false }, box: plano.box, bg: null, ink: plano.ink, stroke: plano.stroke, fontMax: plano.fontMax, upper: upperRatio(t.source) >= 0.8, perfil: [] });
+          } else if (plano.revisar) tooltip('duvida', plano.motivo, plano.detalhe);
+          else tooltip('fora-de-balao', plano.motivo, plano.detalhe);
+          continue;
+        }
+      }
       if (!o || !['balloon', 'narration'].includes(o.kind) || o.balloonId == null) { tooltip('fora-de-balao'); continue; }
       const balloon = page.balloons.find((b) => b.id === o.balloonId);
       const A = await load(page);
@@ -441,6 +456,6 @@ export async function cleanChapter({ results3, ocrFile, translationFile, outDir,
     await detector?.close?.();
   }
   await writeFile(path.join(outDir, 'render.json'), JSON.stringify(doc, null, 2));
-  log(`${stats.units} falas: ${stats.cleaned} escritas (${stats.joined} balões cortados entre imagens, ${stats.free ?? 0} textos soltos, ${stats.forced} escritas à força), ${stats.tooltip} só com tooltip (${stats.duvida} por dúvida: original preservado), ${stats.flagged} marcadas (revisar/erro) → ${path.join(outDir, 'render.json')}`);
+  log(`${stats.units} falas: ${stats.cleaned} escritas (${stats.joined} balões cortados entre imagens, ${stats.free ?? 0} textos soltos, ${stats.forced} escritas à força, ${stats.sobrepostas} sobrepostas sem limpeza), ${stats.tooltip} só com tooltip (${stats.duvida} por dúvida: original preservado), ${stats.flagged} marcadas (revisar/erro) → ${path.join(outDir, 'render.json')}`);
   return doc;
 }

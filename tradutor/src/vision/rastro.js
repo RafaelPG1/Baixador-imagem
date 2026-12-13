@@ -29,6 +29,8 @@ export function montarRastro({ idioma = 'en', motor = null, pipeline = null, res
   const noLeitor = leitor ? new Set((leitor.pages ?? []).flatMap((p) => (p.units ?? []).map((u) => u.id))) : null;
   const casos = { 1: { modeloSemPoligono: 0, candidatosRejeitadosNaDeteccao: {} }, 2: { baloesSemTexto: 0 }, 3: { porMotivo: {} }, 4: { porMotivo: {} }, 5: { porMotivo: {} }, 6: { ids: [] } };
   const resumo = { paginas: 0, baloesCandidatos: 0, baloesValidados: null, textosEtapa3: 0, textosDoDetectorDeTexto: 0, textosDoModelo: 0, falasLidas: 0, ocr: {}, traducao: {}, limpeza: {} };
+  // Etapa 4: por que lotes de tradução caíram (código e mensagem de cada falha, fim da resposta do modelo): vem de traducao.json → stats
+  if (translation?.stats?.quedas) resumo.quedasDeLote = { ...translation.stats.quedas, lotes: (translation.stats.lotes ?? []).filter((l) => l.quedas?.length).map((l) => ({ n: l.n, falas: l.falas, modo: l.modo, quedas: l.quedas })) };
   const paginas = [];
   for (const rp of results?.pages ?? []) {
     resumo.paginas++;
@@ -56,6 +58,7 @@ export function montarRastro({ idioma = 'en', motor = null, pipeline = null, res
       if (d.caso === 6) casos[6].ids.push(o.id);
       resumo.falasLidas++; resumo.ocr[o.status] = (resumo.ocr[o.status] ?? 0) + 1;
       if (t) resumo.traducao[t.status] = (resumo.traducao[t.status] ?? 0) + 1;
+      if (t?.mode) (resumo.traducaoModos ??= {})[t.mode] = (resumo.traducaoModos[t.mode] ?? 0) + 1; // lote / lote-dividido / individual
       if (r) resumo.limpeza[r.mode === 'tooltip' ? `tooltip:${r.reason}` : r.mode] = (resumo.limpeza[r.mode === 'tooltip' ? `tooltip:${r.reason}` : r.mode] ?? 0) + 1;
       return {
         id: o.id, tipo: o.kind, origem: o.source, balaoId: o.balloonId ?? null, bbox: o.bbox,
@@ -105,6 +108,6 @@ export async function gerarRastro({ results, ocrFile, translationFile, renderFil
     doc = { formato: 1, gerado: new Date().toISOString(), erro: String(err.message ?? err), registro: registro.slice(-LIMITE_REGISTRO) };
   }
   await writeFile(path.join(outDir, 'rastro.json'), JSON.stringify(doc));
-  if (doc.resumo) log(`Rastro: ${doc.resumo.falasLidas} falas; OCR ${JSON.stringify(doc.resumo.ocr)}; tradução ${JSON.stringify(doc.resumo.traducao)}; ${doc.casos[3] ? `${Object.values(doc.casos[3].porMotivo).reduce((a, b) => a + b, 0)} sem leitura` : ''}.`);
+  if (doc.resumo) log(`Rastro: ${doc.resumo.falasLidas} falas; OCR ${JSON.stringify(doc.resumo.ocr)}; tradução ${JSON.stringify(doc.resumo.traducao)}${doc.resumo.traducaoModos ? ` (modos ${JSON.stringify(doc.resumo.traducaoModos)})` : ''}${doc.resumo.quedasDeLote ? `; ${doc.resumo.quedasDeLote.lotesComQueda} lote(s) com queda ${JSON.stringify(doc.resumo.quedasDeLote.porCodigo)}` : ''}; ${doc.casos[3] ? `${Object.values(doc.casos[3].porMotivo).reduce((a, b) => a + b, 0)} sem leitura` : ''}.`);
   return doc;
 }

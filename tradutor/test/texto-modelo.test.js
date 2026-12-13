@@ -66,7 +66,10 @@ test('ponta a ponta: texto que o clássico não achou chega ao OCR e à traduç�
   assert.equal(tr.units.length, 1); assert.match(tr.units[0].translation, /^PT:/);
   const doc = await cleanChapter({ validador: null, results3: path.join(dir, 'etapa8', 'results.json'), ocrFile: path.join(dir, 'etapa4a', 'ocr.json'), translationFile: path.join(dir, 'etapa4b', 'traducao.json'), outDir: path.join(dir, 'etapa6'), log() {} });
   const r = doc.pages[0].units[0];
-  assert.deepEqual([r.mode, r.reason], ['tooltip', 'fora-de-balao']);
+  // Etapa 3: a tradução aparece na imagem (por cima do original), mas isso NÃO é limpeza: nenhum pixel é pintado (asserções abaixo) e a autorização diz que não há limpeza
+  assert.deepEqual([r.mode, r.reason, r.sobreposto], ['texto', 'sobreposto', true]);
+  assert.equal(r.autorizacao.limpeza, false);
+  assert.ok(r.box[2] > 0 && r.box[3] > 0);
   assert.equal(doc.modo, 'modelo', 'as detecções gravadas pela Etapa 8 bastam: o modelo não é carregado de novo');
   assert.equal(doc.pages[0].patch ?? null, null);
   await assert.rejects(stat(path.join(dir, 'etapa6', 'limpeza', '001.png')), 'nada foi pintado');

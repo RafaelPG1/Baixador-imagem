@@ -1,15 +1,29 @@
 import { TranslationError } from '../errors.js';
 import { loopedTail } from '../repeticao.js';
 import { IDIOMAS, PADRAO, normalizar } from '../idioma.js';
+import { vazamento } from '../vision/contexto-traducao.js';
 
 // Formato de prompt do TranslateGemma. Fica numa constante para ajustar sem mexer no resto.
 // `source`: idioma original ('en' é o padrão; o texto do prompt em inglês não muda). TranslateGemma entende ja e ko.
-const prompt = (text, source = PADRAO) => {
+// Etapa 4: `extras` ({ termos, nota, previas }, de vision/contexto-traducao.js) acrescenta o que o modelo precisa saber da OBRA: que é fala de
+// mangá/manhwa, a nota do glossário, os termos fixos que a fala usa e as falas anteriores da cena (só como contexto). Sem `extras` o prompt é
+// exatamente o de sempre.
+export const blocoDeContexto = (extras) => {
+  if (!extras) return '';
+  const L = ['The text is dialogue from a manhwa/manga. Translate it as natural, spoken Brazilian Portuguese that fits the scene, never word by word.'];
+  if (extras.nota) L.push(`About this work: ${extras.nota}`);
+  if (extras.termos?.length) L.push(`Fixed terms of this work (always use exactly these Portuguese terms): ${extras.termos.map(([t, pt]) => `"${t}" = "${pt}"`).join('; ')}.`);
+  if (extras.previas?.length) L.push(`The previous lines of the same scene, only for context (do not translate or repeat them):\n${extras.previas.map((p) => `EN: ${p.en}\nPT: ${p.pt}`).join('\n')}`);
+  return `${L.join('\n')}\n`;
+};
+
+export const prompt = (text, source = PADRAO, extras = null) => {
   const lang = IDIOMAS[normalizar(source)].ingles;
   return `You are a professional ${lang} (${normalizar(source)}) to Brazilian Portuguese (pt-BR) translator. ` +
     `Your goal is to accurately convey the meaning and nuances of the original ${lang} text ` +
     'while adhering to Portuguese grammar, vocabulary, and cultural sensitivities.\n' +
-    'Produce only the Portuguese translation, without any additional explanations or commentary. ' +
+    'Produce only the Portuguese translation, without any additional explanations or commentary.' +
+    (extras ? `\n${blocoDeContexto(extras)}` : ' ') +
     `Please translate the following ${lang} text into Portuguese:\n\n\n` +
     text;
 };
@@ -49,7 +63,7 @@ export function createLocal({ model = 'translategemma:4b', url = 'http://127.0.0
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({
             model,
-            messages: [{ role: 'user', content: prompt(text, opts.source) }],
+            messages: [{ role: 'user', content: prompt(text, opts.source, opts.contexto) }],
             stream: true, // com stream o servidor responde na hora e não estoura o timeout de cabeçalho em textos longos
             keep_alive: '10m',
             options: { ...sampling, num_ctx: 4096, num_predict: numPredictFor(text, opts.source) },
@@ -100,6 +114,8 @@ export function createLocal({ model = 'translategemma:4b', url = 'http://127.0.0
       if (doneReason && doneReason !== 'stop') throw Object.assign(fail('TRUNCATED', `A resposta do Ollama foi cortada (${doneReason}); não foi usada.`), { partial: out });
       out = out.trim();
       if (!out) throw fail('EMPTY_RESPONSE', 'O modelo não devolveu tradução. Tente de novo.');
+      const vazou = opts.contexto ? vazamento(out, opts.contexto) : null; // repetiu a instrução ou a fala de contexto: não vale como tradução
+      if (vazou) throw Object.assign(fail('LEAK', `${vazou}; a resposta não foi usada.`), { partial: out });
       return out;
     },
   };

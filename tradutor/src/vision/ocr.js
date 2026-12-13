@@ -14,6 +14,7 @@ import { erode, fillPolygon } from './clean.js';
 import { progresso } from '../progresso.js';
 import { balaoDoTexto } from './regiao.js';
 import { filtrarPorAncora } from './ancoras.js';
+import { separarPeloModelo } from './balao-do-modelo.js';
 import { FRACAO_MINIMA_NA_EMENDA, continuidadeNaEmenda, manterSoTexto, mesmaRegiao, repararAfunilamento, separarFalas } from './emenda-recorte.js';
 
 const PAD = 3; // margem em volta do texto: mais que isso traz contorno do balão e piora a leitura (CER 11% → 6%)
@@ -117,6 +118,14 @@ const insideReadBalloon = (p, t) => {
   return p.balloons.some((b) => cx >= b.bbox[0] && cx <= b.bbox[0] + b.bbox[2] && cy >= b.bbox[1] && cy <= b.bbox[1] + b.bbox[3] && p.texts.some((o) => o.balloonId === b.id && BALLOON_TEXT.includes(o.kind)));
 };
 
+// Balão do modelo (RT-DETR) a que a fala pertence, quando todos os textos dela caem no mesmo: { id, bbox, score }. Só localização, nunca autoriza limpeza.
+const modeloDoTexto = (p, ts) => {
+  const ids = new Set(ts.map((t) => t.baloesModeloId));
+  if (ids.size !== 1 || ids.has(undefined) || ids.has(null)) return null;
+  const b = p.baloesModelo?.find((x) => x.id === [...ids][0]);
+  return b ? { id: b.id, bbox: b.bbox, score: b.score } : null;
+};
+
 // Unidades de leitura de uma página: uma por balão (todas as falas dentro dele, juntas) e uma por texto solto/efeito.
 // Texto cortado pela emenda (continues "next"/"prev") vira uma unidade só, lida numa imagem costurada.
 // `stats.fora` conta os textos soltos/efeitos descartados por estarem fora de qualquer balão (+5 px): arte, não fala.
@@ -137,8 +146,11 @@ export function buildUnits(pages, stats = {}) {
       const next = pages[i + 1];
       const partner = next?.texts.filter((q) => q.continues === 'prev' && !inPair.has(`${i + 1}:${q.balloonId}`)).sort((a, b) => overlapX(b.bbox, t.bbox) - overlapX(a.bbox, t.bbox))[0];
       if (partner && overlapX(partner.bbox, t.bbox) > 0) {
-        t.partner = { index: i + 1, text: partner };
+        // As outras linhas do MESMO balão do modelo na página de baixo ("COWARD?!" depois de "...KNIFE LIKE A") fazem parte da mesma fala.
+        const irmaos = partner.baloesModeloId == null ? [] : next.texts.filter((q) => q.id !== partner.id && q.baloesModeloId === partner.baloesModeloId && !q.continues && !shared.has(`${i + 1}:${q.id}`) && !inPair.has(`${i + 1}:${q.balloonId}`));
+        t.partner = { index: i + 1, text: partner, irmaos };
         shared.add(`${i + 1}:${partner.id}`);
+        for (const q of irmaos) shared.add(`${i + 1}:${q.id}`);
       }
     }
   }
@@ -164,7 +176,7 @@ export function buildUnits(pages, stats = {}) {
     const separadas = new Map();
     for (const [key, ts] of [...byBalloon]) {
       if (!key.startsWith('b') || ts.length < 2) continue;
-      const grupos = separarFalas(ts);
+      const grupos = separarPeloModelo(ts, p.baloesModelo) ?? separarFalas(ts);
       if (grupos.length < 2) continue;
       const bid = ts[0].balloonId;
       const base = (g) => Math.max(...g.map((t) => t.bbox[1] + t.bbox[3]));
@@ -203,9 +215,10 @@ export function buildUnits(pages, stats = {}) {
         bbox: union(ts.map((t) => t.bbox)),
         orientation: first.orientation,
         regionCertainty: first.certainty,
+        ...(modeloDoTexto(p, ts) ? { balaoModelo: modeloDoTexto(p, ts) } : {}),
         join: pair
           ? { page: pages[pair.index].number, textId: lowerText?.id ?? null, balloonId: pair.balloon.id, bbox: pair.balloon.bbox, balloon: true, ...(pair.balloon.virtual ? { virtual: true, polygon: pair.balloon.polygon } : {}) }
-          : link ? { page: pages[link.partner.index].number, textId: link.partner.text.id, bbox: link.partner.text.bbox } : null,
+          : link ? { page: pages[link.partner.index].number, textId: link.partner.text.id, bbox: union([link.partner.text.bbox, ...link.partner.irmaos.map((q) => q.bbox)]), ...(link.partner.irmaos.length ? { textIds: [link.partner.text.id, ...link.partner.irmaos.map((q) => q.id)] } : {}) } : null,
         joinIndex: pair ? pair.index : link ? link.partner.index : null,
       });
     }
@@ -280,10 +293,10 @@ export async function cropUnit(unit, pages, load) {
     .composite([{ input: upper, top: 0, left: 0 }, { input: lower, top: heights[0], left: 0 }])
     .png().toBuffer();
   // só o texto das duas metades fica: o contorno e o rabinho de balões vizinhos que entraram na faixa viram letras falsas no OCR
-  const parceiro = pages[unit.joinIndex].texts.find((t) => t.id === unit.join.textId);
+  const idsBaixo = unit.join.textIds ?? [unit.join.textId];
   const caixas = [
     ...pages[unit.pageIndex].texts.filter((t) => unit.textIds.includes(t.id)).map((t) => [t.bbox[0] - left, t.bbox[1] - top, t.bbox[2], t.bbox[3]]),
-    ...(parceiro ? [[parceiro.bbox[0] - left, heights[0] + parceiro.bbox[1], parceiro.bbox[2], parceiro.bbox[3]]] : []),
+    ...pages[unit.joinIndex].texts.filter((t) => idsBaixo.includes(t.id)).map((t) => [t.bbox[0] - left, heights[0] + t.bbox[1], t.bbox[2], t.bbox[3]]),
   ].map(([bx, by, bw, bh]) => [Math.max(0, Math.floor(bx - PAD - 3)), Math.max(0, Math.floor(by - PAD - 3)), Math.ceil(bw + 2 * (PAD + 3)), Math.ceil(bh + 2 * (PAD + 3))]);
   if (!caixas.length) return costurado;
   const g = await sharp(costurado).greyscale().raw().toBuffer({ resolveWithObject: true });
@@ -414,6 +427,7 @@ export async function ocrChapter(resultsFile, outDir, { lang = 'en', reader = la
       peak = Math.max(peak, process.memoryUsage().rss);
       const entry = {
         id: u.id, page: u.page, file: u.file, kind: u.kind, balloonId: u.balloonId, textIds: u.textIds, bbox: u.bbox, source: u.detOnly ? 'etapa8' : 'etapa3',
+        ...(u.separadaDoBalao != null ? { separadaDoBalao: u.separadaDoBalao } : {}), ...(u.balaoModelo ? { balaoModelo: u.balaoModelo } : {}), // Etapa 1/3: fala separada de balão que se toca; balão do modelo (só localização)
         orientation: u.orientation, joinedWith: u.join ? { page: u.join.page, textId: u.join.textId, ...(u.join.balloon ? { balloonId: u.join.balloonId } : {}), ...(u.join.virtual ? { polygon: u.join.polygon, bbox: u.join.bbox } : {}) } : null,
         text: r.text, ocrText: r.text, status: r.status, engine: r.engine, confidence: r.confidence, doubtful: r.doubtful ?? [], edited: false,
         // rastreabilidade: o que o Tesseract leu e, se a região saiu vazia, por quê (antes o texto lido sumia junto com o status)

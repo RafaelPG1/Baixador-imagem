@@ -9,6 +9,8 @@ import { RETRY_LEVELS } from '../services/local.js';
 import { degenerate, squeezeRuns } from '../repeticao.js';
 import { PADRAO, direitaParaEsquerda, normalizar, temLetras } from '../idioma.js';
 import { filtrarPorAncora, lerAnteriores } from './ancoras.js';
+import { MAX_PREVIAS, extrasDoPedido, lerGlossario, problemasDaTraducao, registroDeQueda } from './contexto-traducao.js';
+import { analisarLeitura } from './leitura-suspeita.js';
 
 const BATCH = 8; // falas por lote
 const CONTEXT = 3; // falas anteriores mostradas como contexto
@@ -37,10 +39,10 @@ export function unicas(units) {
   return { reps, copia };
 }
 
-const CACHE_VERSION = 2; // mude ao trocar o formato do prompt: invalida o cache (2: repetições longas da origem são reduzidas antes de ir ao modelo)
+const CACHE_VERSION = 3; // mude ao trocar o formato do prompt: invalida o cache (2: repetições longas da origem são reduzidas antes de ir ao modelo; 3: glossário/contexto da obra no prompt e lote dividido)
 // Só estes erros justificam tentar de outro jeito (fala por fala, amostragem alternativa). Resposta ruim, repetição e resposta
 // cortada são problemas DESTE texto; Ollama fora do ar, modelo ausente, limite ou timeout aborta a execução (o cache permite retomar).
-const RECOVERABLE = new Set(['BAD_BATCH', 'EMPTY_RESPONSE', 'REPETITION', 'TRUNCATED']);
+const RECOVERABLE = new Set(['BAD_BATCH', 'EMPTY_RESPONSE', 'REPETITION', 'TRUNCATED', 'LEAK']); // LEAK: o modelo repetiu a instrução/contexto do pedido (Etapa 4)
 
 
 // Falas a traduzir, na ordem de leitura (páginas em ordem; dentro da página, de cima para baixo e da esquerda para a direita).
@@ -68,7 +70,10 @@ export function makeBatches(units, { size = BATCH, context = CONTEXT, maxChars =
     let n = 0;
     let chars = 0;
     while (i + n < todo.length && n < size && (n === 0 || chars + todo[i + n].source.length <= maxChars)) chars += todo[i + n++].source.length;
-    batches.push({ context: todo.slice(Math.max(0, i - context), i), units: todo.slice(i, i + n) });
+    // Contexto: as falas anteriores com leitura LIMPA. Uma leitura suja de OCR (aspas soltas, letras trocadas) como contexto contamina o lote seguinte,
+    // que é onde a resposta numerada costuma se desfazer (Etapa 4).
+    const anteriores = todo.slice(0, i).filter((u) => analisarLeitura(u.source).length === 0);
+    batches.push({ context: context > 0 ? anteriores.slice(-context) : [], units: todo.slice(i, i + n) });
     i += n;
   }
   return batches;
@@ -115,7 +120,7 @@ export function cacheValido(entry, batch) {
 export const comIdsAtuais = (entry, batch) => ({ ...entry, results: batch.units.map((u, i) => ({ ...entry.results[i], id: u.id })) });
 
 const snip = (s, n = 70) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
-const friendly = (e) => (e.code === 'REPETITION' ? 'o modelo entrou em repetição e não saiu dela nas tentativas' : e.code === 'TRUNCATED' ? 'a resposta do Ollama veio cortada nas tentativas' : e.message);
+const friendly = (e) => (e.code === 'REPETITION' ? 'o modelo entrou em repetição e não saiu dela nas tentativas' : e.code === 'TRUNCATED' ? 'a resposta do Ollama veio cortada nas tentativas' : e.code === 'LEAK' ? 'o modelo repetiu a instrução do pedido em vez de traduzir' : e.message);
 
 // Frases de um texto (para o último recurso de uma fala que não sai inteira).
 export function splitSentences(text) {
@@ -128,19 +133,27 @@ export function splitSentences(text) {
 // Uma fala sozinha, com tentativas. Falha recuperável (repetição, resposta cortada, vazia ou defeituosa) tenta de novo com
 // amostragem alternativa; se ainda falhar e a fala tiver mais de uma frase, traduz frase por frase. Nunca devolve resposta
 // incompleta: ou vem a tradução inteira, ou lança o último erro.
-export async function translateOne(source, engine, translateFn, { log, label = '', split = true } = {}) {
-  const levels = engine === 'local' ? RETRY_LEVELS : 1; // só o motor local muda de amostragem
+// Etapa 4: `contexto` ({ glossario, previas, lang }) leva o contexto da OBRA junto (só no motor local): glossário, nota e as falas anteriores já
+// traduzidas. Se o modelo repetir a instrução do pedido (LEAK), a tentativa seguinte vai com menos contexto (só termos; depois o prompt cru de
+// sempre). `info` (opcional) recebe { nivel: 'completo' | 'termos' | 'nenhum', tentativas }.
+export async function translateOne(source, engine, translateFn, { log, label = '', split = true, contexto = null, info = null } = {}) {
+  const local = engine === 'local';
+  const levels = local ? RETRY_LEVELS : 1; // só o motor local muda de amostragem
+  let nivel = local && contexto ? 0 : 2;
   let last;
   for (let retry = 0; retry < levels; retry++) {
+    const extras = local && contexto ? extrasDoPedido({ fontes: [source], ...contexto, nivel }) : null;
     try {
-      const t = (await translateFn(squeezeRuns(source), engine, { retry })).translation.trim();
+      const t = (await translateFn(squeezeRuns(source), engine, extras ? { retry, contexto: extras } : { retry })).translation.trim();
       if (!t) throw new TranslationError('EMPTY_RESPONSE', 'O modelo não devolveu tradução.', 502);
       if (degenerate(source, t)) throw new TranslationError('REPETITION', 'A tradução saiu repetitiva.', 502);
       if (retry) log?.(`  ${label}recuperada na tentativa ${retry + 1}/${levels} (amostragem alternativa)`);
+      if (info) { info.nivel = extras ? (nivel === 0 ? 'completo' : 'termos') : 'nenhum'; info.tentativas = retry + 1; }
       return t;
     } catch (e) {
       if (!RECOVERABLE.has(e.code)) throw e;
       last = e;
+      if (e.code === 'LEAK' && nivel < 2) nivel++;
       log?.(`  ${label}tentativa ${retry + 1}/${levels} falhou: ${e.message}${e.partial ? ` | fim da resposta: «${e.partial.slice(-60).replace(/\s+/g, ' ')}»` : ''}`);
     }
   }
@@ -148,7 +161,8 @@ export async function translateOne(source, engine, translateFn, { log, label = '
   if (parts.length > 1) {
     try {
       const out = [];
-      for (const [i, part] of parts.entries()) out.push(await translateOne(part, engine, translateFn, { log, label: `${label}frase ${i + 1}/${parts.length} `, split: false }));
+      const sub = contexto ? { ...contexto, previas: [] } : null; // as frases de uma mesma fala não repetem as falas anteriores como contexto
+      for (const [i, part] of parts.entries()) out.push(await translateOne(part, engine, translateFn, { log, label: `${label}frase ${i + 1}/${parts.length} `, split: false, contexto: sub, info }));
       log?.(`  ${label}recuperada traduzindo frase por frase`);
       return out.join(' ');
     } catch (e) {
@@ -159,32 +173,106 @@ export async function translateOne(source, engine, translateFn, { log, label = '
   throw last;
 }
 
-// Traduz um lote. Primeiro tudo junto; se a resposta não passar na validação (ou o modelo repetir/cortar), cada fala vai sozinha
-// (modo "individual", com tentativas). Uma fala que ainda falhar fica com status "erro" e sem tradução, nunca com a tradução de
-// outra nem com uma tradução pela metade. O capítulo segue: só erro de infraestrutura (Ollama fora do ar...) aborta.
-export async function translateBatch(batch, engine, translateFn, log) {
-  try {
-    const items = [...batch.context, ...batch.units];
-    const all = parseBatch((await translateFn(buildBatchText(batch), engine)).translation, items.length);
+// A fala entra na "memória da cena" (contexto das próximas)? Só leitura limpa: lixo de OCR no contexto contamina a tradução seguinte.
+const lembravel = (source, traducao) => Boolean(traducao) && analisarLeitura(source).length === 0;
+
+// Traduz um lote. Primeiro tudo junto (com o glossário e a nota da obra no prompt); se a resposta não passar na validação (ou o modelo repetir,
+// cortar ou repetir a instrução), a Etapa 4 NÃO joga o lote inteiro para fala por fala: tenta o mesmo lote sem o bloco de contexto, depois o divide
+// ao meio (cada metade com as falas anteriores como contexto) e só as falas que ainda falharem vão sozinhas, e mesmo assim com as falas anteriores
+// da cena e o glossário. Uma fala que ainda falhar fica com status "erro" e sem tradução, nunca com a tradução de outra nem pela metade. O capítulo
+// segue: só erro de infraestrutura (Ollama fora do ar...) aborta.
+// Devolve { mode: 'lote' | 'lote-dividido' | 'individual', results, detalhes (um por resultado: { via, nivel?, corrigida? }), quedas (cada falha:
+// escopo, ids, código, mensagem, fim da resposta), reason (a 1ª queda, texto) }.
+// Opções: glossario ({ termos, nota } de lerGlossario), memoria ([{ en, pt }] das falas anteriores do capítulo), lang.
+export async function translateBatch(batch, engine, translateFn, log, { glossario = null, memoria = [], lang = PADRAO } = {}) {
+  const local = engine === 'local';
+  const quedas = [];
+  const memo = [...memoria];
+  const ultimas = () => memo.slice(-MAX_PREVIAS);
+  const extrasLote = (b) => (local ? extrasDoPedido({ fontes: [...b.context, ...b.units].map((u) => u.source), glossario, previas: [], lang, nivel: 1 }) : null);
+  const lembrar = (u, traducao) => { if (lembravel(u.source, traducao)) memo.push({ en: u.source, pt: traducao }); };
+
+  const tentarLote = async (b, extras) => {
+    const items = [...b.context, ...b.units];
+    const resposta = await (extras ? translateFn(buildBatchText(b), engine, { contexto: extras }) : translateFn(buildBatchText(b), engine));
+    const all = parseBatch(resposta.translation, items.length);
     items.forEach((u, i) => {
       if (degenerate(u.source, all[i])) throw new TranslationError('REPETITION', `A fala [${i + 1}] saiu repetitiva na resposta do lote.`, 502);
     });
-    return { mode: 'lote', results: batch.units.map((u, i) => ({ id: u.id, translation: all[batch.context.length + i] })) };
-  } catch (err) {
-    if (!RECOVERABLE.has(err.code)) throw err;
-    log?.(`lote: ${err.message}${err.partial ? ` | fim da resposta: «${err.partial.slice(-60).replace(/\s+/g, ' ')}»` : ''} → traduzindo as ${batch.units.length} falas uma a uma`);
-    const results = [];
-    for (const u of batch.units) {
+    return b.units.map((u, i) => ({ id: u.id, translation: all[b.context.length + i], via: 'lote' }));
+  };
+
+  // devolve um item por fala: { id, translation | error, via }
+  const resolver = async (b, profundidade) => {
+    const escopo = profundidade ? 'metade' : 'lote';
+    const extras = extrasLote(b);
+    // Só o lote INTEIRO tenta de novo sem o bloco de contexto (se ele for o culpado, é aqui que aparece); as metades vão uma vez só, com ele.
+    for (const [tentativa, comExtras] of (extras && !profundidade ? [true, false] : [Boolean(extras)]).entries()) {
       try {
-        results.push({ id: u.id, translation: await translateOne(u.source, engine, translateFn, { log, label: `fala ${u.id} «${snip(u.source, 50)}» ` }) });
-      } catch (e) {
-        if (!RECOVERABLE.has(e.code)) throw e;
-        log?.(`  fala ${u.id} «${snip(u.source, 50)}» ficou SEM tradução: ${friendly(e)}`);
-        results.push({ id: u.id, error: friendly(e) });
+        const r = await tentarLote(b, comExtras ? extras : null);
+        if (profundidade) r.forEach((x) => { x.via = 'lote-dividido'; });
+        for (const [i, x] of r.entries()) lembrar(b.units[i], x.translation);
+        return r;
+      } catch (err) {
+        if (!RECOVERABLE.has(err.code)) throw err;
+        quedas.push(registroDeQueda(err, { escopo, ids: b.units.map((u) => u.id), tentativa: tentativa + 1 }));
+        log?.(`${escopo}${profundidade ? ` de ${b.units.length} falas` : ''}${comExtras ? ' (com glossário/contexto)' : ''}: ${err.message}${err.partial ? ` | fim da resposta: «${err.partial.slice(-60).replace(/\s+/g, ' ')}»` : ''}`);
       }
     }
-    return { mode: 'individual', reason: err.message, results };
+    if (b.units.length >= 4) {
+      const meio = Math.ceil(b.units.length / 2);
+      const A = { context: b.context, units: b.units.slice(0, meio) };
+      const resto = b.units.slice(meio);
+      log?.(`  dividindo as ${b.units.length} falas em ${A.units.length} + ${resto.length} para achar a que derruba o lote`);
+      const ra = await resolver(A, profundidade + 1);
+      // contexto da 2ª metade: só falas que já passaram num lote numerado; a que falhou (a suspeita de derrubar o lote) não pode servir de contexto
+      const boasDeA = A.units.filter((u, i) => ra[i].via !== 'individual' && ra[i].translation);
+      const B = { context: [...b.context, ...boasDeA].slice(-CONTEXT), units: resto };
+      return [...ra, ...(await resolver(B, profundidade + 1))];
+    }
+    log?.(`  traduzindo as ${b.units.length} falas uma a uma, com as falas anteriores da cena e o glossário`);
+    const out = [];
+    for (const u of b.units) {
+      const info = {};
+      try {
+        const t = await translateOne(u.source, engine, translateFn, { log, label: `fala ${u.id} «${snip(u.source, 50)}» `, contexto: local ? { glossario, previas: ultimas(), lang } : null, info });
+        out.push({ id: u.id, translation: t, via: 'individual', nivel: info.nivel });
+        lembrar(u, t);
+      } catch (e) {
+        if (!RECOVERABLE.has(e.code)) throw e;
+        quedas.push(registroDeQueda(e, { escopo: 'fala', ids: [u.id] }));
+        log?.(`  fala ${u.id} «${snip(u.source, 50)}» ficou SEM tradução: ${friendly(e)}`);
+        out.push({ id: u.id, error: friendly(e), via: 'individual' });
+      }
+    }
+    return out;
+  };
+
+  const itens = await resolver(batch, 0);
+
+  // Termo do glossário que ficou de fora da tradução: uma nova tentativa só dessa fala, com o glossário e as falas anteriores no prompt.
+  if (local && glossario?.termos.length) {
+    for (const [i, x] of itens.entries()) {
+      if (!x.translation) continue;
+      const u = batch.units[i];
+      const falta = (t) => problemasDaTraducao(u.source, t, glossario, lang).filter((q) => q.codigo === 'glossario').length;
+      if (!falta(x.translation)) continue;
+      try {
+        const t = await translateOne(u.source, engine, translateFn, { log, label: `fala ${u.id} (termo do glossário) `, contexto: { glossario, previas: ultimas(), lang } });
+        if (falta(t) < falta(x.translation)) { x.translation = t; x.corrigida = true; log?.(`  fala ${u.id}: termo do glossário corrigido na nova tentativa`); }
+      } catch (e) { if (!RECOVERABLE.has(e.code)) throw e; }
+    }
   }
+
+  const individuais = itens.some((x) => x.via === 'individual');
+  const mode = individuais ? 'individual' : itens.some((x) => x.via === 'lote-dividido') ? 'lote-dividido' : 'lote';
+  return {
+    mode,
+    results: itens.map((x) => (x.error ? { id: x.id, error: x.error } : { id: x.id, translation: x.translation })),
+    detalhes: itens.map((x) => ({ via: x.via, ...(x.nivel ? { nivel: x.nivel } : {}), ...(x.corrigida ? { corrigida: true } : {}) })),
+    quedas,
+    ...(quedas.length ? { reason: quedas[0].mensagem } : {}),
+  };
 }
 
 // Termos do glossário (glossario.json: { "TERMO": "tradução" }) que a fala tem e a tradução não usou → marcar para revisão.
@@ -192,7 +280,7 @@ export function glossaryMisses(source, translation, glossary, lang = PADRAO) {
   const esc = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   // inglês: palavra inteira (como sempre). Japonês/coreano não têm espaço entre palavras: o termo vale se aparece no texto.
   const tem = (term) => (lang === PADRAO || /^[\x00-\x7F]+$/.test(term) ? new RegExp(`\\b${esc(term)}\\b`, 'i').test(source) : source.includes(term));
-  return Object.entries(glossary).filter(([term, pt]) => tem(term) && !translation.toLowerCase().includes(pt.toLowerCase())).map(([t]) => t);
+  return Object.entries(glossary).filter(([term, pt]) => !/^__.+__$/.test(term) && typeof pt === 'string' && tem(term) && !translation.toLowerCase().includes(pt.toLowerCase())).map(([t]) => t); // chaves __x__ são metadados da obra (lerGlossario)
 }
 
 // Edições feitas à mão (edicoes.json: { "id da fala": "texto" }) valem sobre qualquer tradução, inclusive ao refazer o capítulo.
@@ -220,6 +308,7 @@ export async function translateChapter(ocrFile, outDir, { engine, translateFn = 
   const atuais = new Map(ocr.pages.flatMap((p) => p.units).map((u) => [u.id, { file: u.file, bbox: u.bbox }]));
   const fixesAll = await readJson(path.join(base, 'correcoes.json'), {});
   const glossary = await readJson(path.join(base, 'glossario.json'), {});
+  const glossario = lerGlossario(glossary); // { termos, nota }: o que vai ao prompt do modelo local (Etapa 4)
   const editsAll = await readJson(path.join(base, 'edicoes.json'), {});
   const fx = filtrarPorAncora(fixesAll, atuais, anteriores), ed = filtrarPorAncora(editsAll, atuais, anteriores);
   const fixes = fx.validos, edits = ed.validos;
@@ -237,22 +326,37 @@ export async function translateChapter(ocrFile, outDir, { engine, translateFn = 
 
   const done = new Map(); // id → { translation | error, mode, batch }
   const stats = { units: units.length, batches: batches.length, cached: 0, translated: 0, individual: 0, errors: 0, ...(copia.size ? { repetidas: copia.size } : {}) };
+  stats.glossario = { termos: glossario.termos.length, nota: Boolean(glossario.nota) };
+  const lotes = []; // por lote: como foi traduzido e, se caiu, o motivo de cada queda (código, mensagem, fim da resposta)
+  const memoria = []; // falas anteriores do capítulo já traduzidas: o contexto da cena para o que vier depois (inclusive quando o lote cai para fala por fala)
   const t0 = Date.now();
   for (const [i, batch] of batches.entries()) {
     const file = path.join(outDir, 'cache', `${batchKey(batch, provider, glossary, lang)}.json`);
     let entry = await readJson(file, null).catch(() => null); // cache de lote ilegível (queda de energia no meio da gravação): traduz o lote de novo
     if (entry && !cacheValido(entry, batch)) { stats.cacheInvalido = (stats.cacheInvalido ?? 0) + 1; entry = null; log(`lote ${i + 1}/${batches.length}: cache antigo ou de outras falas não foi usado; traduzindo de novo`); }
-    if (entry) { stats.cached++; entry = comIdsAtuais(entry, batch); }
+    if (entry) { stats.cached++; entry = { ...comIdsAtuais(entry, batch), cache: true }; }
     else {
-      entry = await translateBatch(batch, engine, traduzir, log);
+      entry = await translateBatch(batch, engine, traduzir, log, { glossario, memoria: memoria.slice(-MAX_PREVIAS), lang });
       if (entry.results.every((r) => !r.error)) await writeFileDurable(file, JSON.stringify({ ...entry, fontes: batch.units.map((u) => u.source) }, null, 2)); // lote com erro não é guardado: roda de novo
       stats.translated++;
       log(`lote ${i + 1}/${batches.length}: ${batch.units.length} falas (${entry.mode}) — ${((Date.now() - t0) / 1000).toFixed(0)} s`);
     }
     if (entry.mode === 'individual') stats.individual++;
+    lotes.push({ n: i + 1, falas: batch.units.length, modo: entry.mode, ...(entry.cache ? { cache: true } : {}), ...(entry.quedas?.length ? { quedas: entry.quedas } : {}) });
     progresso({ etapa: 'etapa4b', feitas: i + 1, total: batches.length });
-    for (const r of entry.results) done.set(r.id, { ...r, mode: entry.mode, batch: i + 1 });
+    entry.results.forEach((r, k) => {
+      const det = entry.detalhes?.[k] ?? {};
+      done.set(r.id, { ...r, mode: det.via ?? entry.mode, ...(det.nivel ? { contexto: det.nivel } : {}), ...(det.corrigida ? { corrigida: true } : {}), batch: i + 1 });
+      if (lembravel(batch.units[k].source, r.translation)) memoria.push({ en: batch.units[k].source, pt: r.translation });
+    });
   }
+  const todasQuedas = lotes.flatMap((l) => l.quedas ?? []);
+  if (todasQuedas.length) {
+    stats.quedas = { lotesComQueda: lotes.filter((l) => l.quedas?.length).length, total: todasQuedas.length, porCodigo: {} };
+    for (const q of todasQuedas) stats.quedas.porCodigo[q.codigo] = (stats.quedas.porCodigo[q.codigo] ?? 0) + 1;
+    log(`quedas de lote: ${stats.quedas.lotesComQueda} lote(s) com falha, ${JSON.stringify(stats.quedas.porCodigo)} (detalhe em traducao.json → stats.lotes)`);
+  }
+  stats.lotes = lotes;
 
   for (const [dup, rep] of copia) if (done.has(rep)) done.set(dup, done.get(rep)); // fala repetida: a mesma tradução da primeira (e o mesmo status)
   const out = applyEdits(units.map((u) => {
@@ -261,7 +365,8 @@ export async function translateChapter(ocrFile, outDir, { engine, translateFn = 
     if (!r) return { ...base, translation: u.source, status: 'copiado', mode: null, batch: null }; // só números/pontuação
     if (r.error) { stats.errors++; return { ...base, translation: null, status: 'erro', error: r.error, mode: r.mode, batch: r.batch }; }
     const misses = glossaryMisses(u.source, r.translation, glossary, lang);
-    return { ...base, translation: r.translation, status: misses.length || r.mode === 'individual' ? 'revisar' : 'ok', glossary: misses, mode: r.mode, batch: r.batch };
+    const problemas = problemasDaTraducao(u.source, r.translation, null, lang); // fala devolvida sem traduzir etc.
+    return { ...base, translation: r.translation, status: misses.length || problemas.length || r.mode === 'individual' ? 'revisar' : 'ok', glossary: misses, ...(problemas.length ? { problemas } : {}), mode: r.mode, ...(r.contexto ? { contexto: r.contexto } : {}), ...(r.corrigida ? { corrigidaPeloGlossario: true } : {}), batch: r.batch };
   }), edits);
   const doc = { generatedAt: new Date().toISOString(), engine, provider, ...(lang !== PADRAO ? { idioma: lang } : {}), ...(avisos.length ? { avisos } : {}), source: path.relative(outDir, ocrFile).split(path.sep).join('/'), stats, units: out };
   await writeFile(path.join(outDir, 'traducao.json'), JSON.stringify(doc, null, 2));

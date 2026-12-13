@@ -9,6 +9,7 @@ import { createTextDetector } from './textdet.js';
 import { mergeDetections } from './textmerge.js';
 import { createDetectorDeBaloes } from './baloes-modelo.js';
 import { incorporarTextosDoModelo } from './texto-modelo.js';
+import { anotarBaloesDoModelo, juntarEmendasDoModelo } from './balao-do-modelo.js';
 
 // `baloes`: detector de balões por modelo (baloes-modelo.js). Não informado = usa o modelo instalado, se houver; null = sem modelo. Ele aparece aqui
 // para dar ao OCR os textos (text_bubble) que a detecção clássica não entregou; as detecções ficam gravadas em cada página (`modelo`) para a Etapa 6.
@@ -40,6 +41,7 @@ export async function detectText(results3, outDir, { detector, baloes, log = con
         const m = incorporarTextosDoModelo(page, r.deteccoes);
         for (const k of Object.keys(totalModelo)) totalModelo[k] += m.stats[k];
         page = { ...page, texts: m.texts, balloons: m.balloons, modelo: { nome: baloes.nome ?? baloes.id, id: baloes.id, sha256: baloes.sha256 ?? null, janelas: r.janelas, ms: r.ms, deteccoes: r.deteccoes, textos: m.stats, descartes: m.descartes } };
+        page = anotarBaloesDoModelo(page); // Etapa 3: a que balão do modelo cada texto pertence (só localização; `balloons` não muda)
       }
       pages.push(page);
     }
@@ -47,11 +49,15 @@ export async function detectText(results3, outDir, { detector, baloes, log = con
     await detector?.close?.();
     await baloes?.close?.();
   }
+  // Etapa 3: pedaços de texto do modelo nas duas pontas de uma emenda que são o mesmo balão passam a ser lidos juntos (continues next/prev)
+  const emendas = juntarEmendasDoModelo(pages);
+  pages.splice(0, pages.length, ...emendas.pages);
   await mkdir(outDir, { recursive: true });
   const doc = { ...results, generatedAt: new Date().toISOString(), source: path.relative(outDir, results3).split(path.sep).join('/'), detector: detector?.name ?? null, baloes: baloes ? { id: baloes.id, nome: baloes.nome ?? baloes.id, sha256: baloes.sha256 ?? null } : null, stats: { ...total, ...(baloes ? { modelo: totalModelo } : {}), ms: Date.now() - t0 }, pages };
   await writeFile(path.join(outDir, 'results.json'), JSON.stringify(doc, null, 2));
   if (detector) log(`${total.detected} regiões do detector de texto: ${total.covered} já achadas, ${total.attached} soltos religados a um balão, ${total.extended} completaram texto existente, ${total.added} novas (${total.inBalloon} em balão), ${total.discarded} descartadas — ${((Date.now() - t0) / 1000).toFixed(1)} s`);
   if (baloes) log(`Detector de balões: ${totalModelo.modeloTextos} textos de balão; ${totalModelo.novos} novos sem balão clássico (vão para OCR e tradução, sem limpeza), ${totalModelo.promovidos} textos soltos promovidos, ${totalModelo.emBalao} dentro de balões clássicos (${totalModelo.estendidos} recortes estendidos, ${totalModelo.adicionados} blocos acrescentados, ${totalModelo.recusados} recusados por saírem do balão ou crescerem demais), ${totalModelo.cobertos} já cobertos, ${totalModelo.descartados} descartados.`);
+  if (baloes && emendas.juntados) log(`${emendas.juntados} texto(s) do modelo cortado(s) na emenda entre páginas foram ligados (o OCR lê as duas metades juntas).`);
   if (!detector && !baloes) log('Etapa 8 sem detectores.');
   return doc;
 }
