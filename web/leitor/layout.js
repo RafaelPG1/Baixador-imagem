@@ -101,6 +101,12 @@
     if (line) lines.push(line);
     return lines;
   }
+  // Limite de redução: a fonte NUNCA fica abaixo de 75% do tamanho original da fala (fonteMax). Se nem nesse tamanho a fala cabe, ela
+  // mantém o tamanho e passa um pouco do balão: legível é melhor que encaixado. Nenhuma palavra é cortada ou removida.
+  var PISO_FONTE = 0.75;
+  function pisoDaFonte(fontMax) { return Math.ceil(fontMax * PISO_FONTE); }
+  // Margem de segurança nas bordas da região interna do balão (o perfil já é o miolo, sem contorno): cada lado perde esta fração do corpo da letra.
+  var MARGEM_BALAO = 0.1;
   function fitShape(measure, text, caixa, perfil, o) {
     var words = text.trim().split(/\s+/).filter(Boolean);
     var lineHeight = o.lineHeight == null ? 1.12 : o.lineHeight;
@@ -117,6 +123,7 @@
         if (topo < yTop - 1 || topo + bloco > yBot + 1) { if (topo + bloco / 2 > yBot) break; continue; }
         var larg = [];
         for (var i = 0; i < n; i++) larg.push(largurasDoPerfil(perfil, cx, topo + i * lh, topo + (i + 1) * lh));
+        larg = larg.map(function (x) { return Math.max(0, x - 2 * size * MARGEM_BALAO); });   // região de referência = balão menos a margem
         if (larg.some(function (x) { return x < size * 0.8; })) continue;
         var lines = quebrar(measure, words, size, larg);
         if (lines && lines.length <= n) {
@@ -132,16 +139,10 @@
   function fitBalao(measure, text, caixa, opcoes) {
     var o = opcoes || {};
     var fontMax = o.fontMax == null ? 40 : o.fontMax;
-    var fontMin = o.fontMin == null ? 10 : o.fontMin;
-    var piso = Math.max(fontMin, Math.round(fontMax * 0.55));         // piso confortável; abaixo disso o texto vaza em vez de encolher
-    var base = { fontMax: fontMax, lineHeight: o.lineHeight };
-    var r = fitShape(measure, text, caixa, o.perfil, { fontMax: fontMax, lineHeight: o.lineHeight, piso: piso });
+    var piso = pisoDaFonte(fontMax);                                  // 75% do original: abaixo disso o texto vaza em vez de encolher
+    var r = fitShape(measure, text, caixa, o.perfil, { fontMax: fontMax, lineHeight: o.lineHeight, piso: piso });   // reduz de 1 em 1 px, do original até o piso
     if (r) return r;
-    if (o.perfil && o.perfil.length >= 2) {                           // ainda dentro do balão, mas até o piso absoluto
-      r = fitShape(measure, text, caixa, o.perfil, { fontMax: Math.min(fontMax, piso), lineHeight: o.lineHeight, piso: fontMin });
-      if (r) return r;
-    }
-    // vaza: a caixa cresce aos poucos (nunca mais que 2x) mantendo a fonte no piso confortável
+    // vaza: a caixa cresce aos poucos (nunca mais que 2x) mantendo a fonte no piso
     var opts = { fontMax: fontMax, fontMin: piso, lineHeight: o.lineHeight, alvo: 1 };
     var fatores = [1, 1.1, 1.2, 1.35, 1.5, 1.75, 2], melhor = null;
     for (var i = 0; i < fatores.length; i++) {
@@ -151,7 +152,7 @@
       if (!f.overflow) return f;
       melhor = f;
     }
-    melhor.size = Math.max(fontMin, melhor.size);                      // última saída: piso absoluto, aceitando pequeno excesso
+    melhor.size = Math.max(piso, melhor.size);                         // última saída: o piso, aceitando pequeno excesso
     melhor.lines = wrap(measure, text.trim().split(/\s+/).filter(Boolean), melhor.size, melhor.caixa[2]);
     return melhor;
   }
@@ -221,8 +222,8 @@
       colisoes(res.map(function (r) { return retangulos(measure, r, 1); })).forEach(function (c) { envolvidas[c.i] = envolvidas[c.j] = true; });
       var mudou = false;
       Object.keys(envolvidas).forEach(function (k) {
-        var r = res[k], novo = Math.floor(r.size * 0.92);
-        if (novo < (o.fontMin == null ? 10 : o.fontMin)) return;
+        var r = res[k], piso = pisoDaFonte(r.fonteMax), novo = Math.max(piso, Math.floor(r.size * 0.92));
+        if (novo >= r.size) return;                                    // já no piso de 75%: não encolhe mais
         var words = falas[k].texto.trim().split(/\s+/).filter(Boolean), larg = r.caixa[2];
         r.size = novo; r.lines = wrap(measure, words, novo, Math.max(larg, r.lines.reduce(function (m, l) { return Math.max(m, measure(l, novo)); }, 0)));
         r.caixa = [r.caixa[0], r.caixa[1] + r.caixa[3] / 2 - r.lines.length * novo * r.lineHeight / 2, r.caixa[2], r.lines.length * novo * r.lineHeight];
@@ -233,7 +234,7 @@
     return res;
   }
 
-  var api = { wrap: wrap, fitText: fitText, fitFlexible: fitFlexible, fitBalao: fitBalao, fitPagina: fitPagina, colisoes: colisoes, retangulos: retangulos };
+  var api = { PISO_FONTE: PISO_FONTE, pisoDaFonte: pisoDaFonte, wrap: wrap, fitText: fitText, fitFlexible: fitFlexible, fitBalao: fitBalao, fitPagina: fitPagina, colisoes: colisoes, retangulos: retangulos };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else raiz.LeitorLayout = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
