@@ -1694,7 +1694,7 @@ class SessaoManual:
                     endereco = nova.url or "(carregando)"
                     nova.close()
                     self._registrar(f"Aba nova bloqueada (provável anúncio): {endereco[:120]}")
-                    pagina.bring_to_front()
+                    self._foco_no_site(pagina)
                 except Exception:
                     pass
 
@@ -2065,13 +2065,19 @@ class SessaoManual:
             except ErroPlaywright:
                 anuncio = True
         try:
-            pagina.bring_to_front()
+            self._foco_no_site(pagina)
             if legitimo and pagina.url == antes:
                 self._registrar("O site abriu o próximo capítulo em outra aba; abrindo na aba principal.")
                 pagina.goto(legitimo, wait_until="commit", timeout=TEMPO_ABERTURA_MS)
         except ErroPlaywright:
             pass
         return anuncio
+
+    def _foco_no_site(self, pagina) -> None:
+        """Devolve o foco à aba do site, mas só no modo manual: `bring_to_front` também puxa a janela do navegador para a frente de tudo,
+        e no automático isso tirava a pessoa do que ela estava fazendo. Ao fechar a aba de anúncio o Chromium já volta para a aba de origem."""
+        if not self.automatico_ativo:
+            pagina.bring_to_front()
 
     def _resultado(self, ok: bool, mensagem: str) -> None:
         """Registra no andamento e guarda o resultado de "passar o capítulo" (o automático consulta isto)."""

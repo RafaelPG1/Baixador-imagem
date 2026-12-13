@@ -71,9 +71,10 @@
     larguras = {};
     var porImagem = [];
     textos.forEach(function (x) { var k = porImagem.indexOf(x.medidas); if (k < 0) { porImagem.push(x.medidas); k = porImagem.length - 1; } (porImagem[k].itens = porImagem[k].itens || []).push(x); });
+    var referencia = window.LeitorLayout.fonteDeReferencia(textos.map(function (x) { return x.fala; }));   // letra típica do capítulo inteiro
     porImagem.forEach(function (medidas) {
       var itens = medidas.itens; delete medidas.itens;
-      var res = window.LeitorLayout.fitPagina(medir, itens.map(function (x) { return { texto: textoDaFala(x.fala), caixa: x.fala.caixa, fonteMax: x.fala.fonteMax, perfil: x.fala.perfil }; }), medidas);
+      var res = window.LeitorLayout.fitPagina(medir, itens.map(function (x) { return { texto: textoDaFala(x.fala), caixa: x.fala.caixa, fonteMax: x.fala.fonteMax, perfil: x.fala.perfil }; }), medidas, { referencia: referencia });
       itens.forEach(function (x, i) { escrever(x.g, x.fala, res[i]); });
     });
   }
