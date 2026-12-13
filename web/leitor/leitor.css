@@ -76,6 +76,17 @@ body.numeros .fim { padding: 40px 16px 24px; text-align: center; color: var(--su
 .vazio { padding: 64px 16px; text-align: center; color: var(--suave); }
 @media (prefers-reduced-motion: reduce) { #progresso button::before { transition: none; } }
 
+/* ---- escala da interface separada da escala das páginas.
+   Com o zoom do navegador reduzido (ex.: 33% para ver as páginas pequenas), tudo encolhe junto. O leitor.js mede o zoom (--ui = 1/devicePixelRatio
+   quando < 1) e a INTERFACE compensa com `zoom`: botões, painéis, números, avisos e textos ficam no tamanho normal; as páginas (main) não são
+   tocadas e continuam na escala escolhida. Sem zoom reduzido, --ui = 1 e nada muda. Valores em vw/vh dentro da interface são divididos por --ui. */
+#pq-num, #retomado, #progresso, #navcap, #fim, .vazio { zoom: var(--ui, 1); }
+/* Botões laterais (.fl: pílula, coluna e painéis): acompanham o zoom do navegador, mas nunca ficam abaixo de 75% do tamanho normal (--ui-bt). */
+.fl { zoom: var(--ui-bt, 1); }
+#painel-lista, #painel-ajustes { width: min(300px, calc((100vw - 96px) / var(--ui-bt, 1))); }
+#painel-lista { max-height: calc(72vh / var(--ui-bt, 1)); }
+#retomado { max-width: calc((100vw - 32px) / var(--ui, 1)); }
+
 /* ---- aviso de leitura retomada e painel de ajustes */
 #retomado { position: fixed; z-index: 30; left: 50%; bottom: max(16px, env(safe-area-inset-bottom)); transform: translateX(-50%); max-width: calc(100vw - 32px); padding: 10px 14px;
   border-radius: 10px; color: #e7ebf1; background: rgba(33, 37, 44, .96); border: 1px solid rgba(255,255,255,.14); box-shadow: 0 6px 22px rgba(0,0,0,.4); font-size: .9rem; }

@@ -27,6 +27,7 @@ from urllib.parse import urljoin, urlsplit
 
 from baixador.nucleo import energia, seguranca
 from baixador.navegador import capitulos_site as cs
+from baixador.navegador import comix
 from baixador.nucleo.sequencia import dimensoes_suspeitas, numeros_ausentes
 from baixador.navegador.captura import Capturador, _resumo
 from baixador.nucleo.erros import (
@@ -48,6 +49,7 @@ MAX_SONDAS = 40                       # tentativas de obter números que faltam 
 MODOS_BUSCA = ("carregamento", "rapido")   # B (cuidadosa) e C (rápida e adaptativa, a padrão)
 MAX_LINHAS_LOG = 2000
 TEMPO_ABERTURA_MS = 30_000
+TENTATIVAS_PROXIMO = 4                # 1 tentativa + 3 repetições quando um anúncio atrapalha o "próximo"
 
 # Imagens com endereço que ainda não terminaram de carregar.
 _JS_PENDENTES = "() => [...document.images].filter(i => (i.currentSrc || i.src) && !i.complete).length"
@@ -737,6 +739,8 @@ class SessaoManual:
         self._ultima_acao_fim = 0.0                       # quando terminou o último comando do navegador (próximo/procurar/...)
         self._capas_para_o_fim: List[Tuple[Path, str]] = []
         self._principal = None
+        self._abas_no_avanco: Optional[List[Any]] = None   # lista só durante o "próximo": abas que surgirem são julgadas depois
+        self._redirect_bloqueado = False
         self._salvando = threading.Lock()
         self.colecao = Colecao()
         self.estado = "ocioso"   # ocioso | abrindo | aguardando | procurando | fechado | erro
@@ -1449,7 +1453,7 @@ class SessaoManual:
                 except RuntimeError as erro:
                     manter_aberto = True
                     return self._parar_aviso(f"não consegui pedir o próximo capítulo ({erro}).", baixados, parou_em=ultimo)
-                estado = self._esperar_estado(("procurando",), 60)
+                estado = self._esperar_estado(("procurando",), 240)
                 if self._cancelado():
                     manter_aberto = not self._fechar.is_set()
                     return self._definir_aviso("Cancelado: o automático parou antes de baixar mais capítulos.") if manter_aberto else None
@@ -1683,6 +1687,9 @@ class SessaoManual:
                 """Anúncios que abrem outra aba: fecha a aba nova e devolve o foco ao site."""
                 if not bloquear_abas or nova is pagina or pagina.is_closed() or self._aba_propria or nova in self._abas_proprias:
                     return                                     # a aba aberta pelo próprio programa (ex.: página da obra) não é anúncio
+                if self._abas_no_avanco is not None:
+                    self._abas_no_avanco.append(nova)          # durante o "próximo": só decide quando a aba tiver endereço
+                    return
                 try:
                     endereco = nova.url or "(carregando)"
                     nova.close()
@@ -1712,7 +1719,8 @@ class SessaoManual:
                             and req.url.startswith(("http://", "https://"))
                         ):
                             self._registrar(f"Redirecionamento para outro site bloqueado: {req.url[:120]}")
-                            rota.abort()
+                            self._redirect_bloqueado = True
+                            rota.abort("aborted")              # "aborted" mantém a página atual (sem tela de erro)
                             return
                     except Exception:
                         pass
@@ -1908,7 +1916,8 @@ class SessaoManual:
 
         self._proximo_tipo = "erro"
         try:
-            pagina = self._pagina_ativa(contexto)
+            principal = self._principal
+            pagina = principal if self._varrer and principal is not None and not principal.is_closed() else self._pagina_ativa(contexto)
             antes = pagina.url
             modelo = cs.modelo_url(antes)
             indice = self._indice_do_site(contexto, pagina, antes)
@@ -1927,60 +1936,82 @@ class SessaoManual:
                 return self._resultado(False, decisao.mensagem)
             if decisao.aviso:
                 self._registrar(f"Atenção: {decisao.aviso}")
-            destino, status = "", 0
-            if decisao.tipo == "lista" and decisao.item is not None:
-                destino = decisao.item.url
-                if not mesmo_site(destino, antes):
-                    return self._resultado(False, "A lista de capítulos aponta para outro site; não segui (proteção contra anúncios).")
-                self._registrar(f"Próximo na lista do site: capítulo {decisao.item.numero}. Abrindo…")
-                resposta = pagina.goto(destino, wait_until="commit", timeout=TEMPO_ABERTURA_MS)
-                status = int(resposta.status) if resposta is not None else 0
-            else:                                                 # sem lista confiável: procura o botão, mas confere a chegada
-                achado = pagina.evaluate(JS_PROXIMO)
-                if not achado:
-                    return self._resultado(False, "Não encontrei o botão de próximo capítulo nesta página. Passe pelo navegador mesmo.")
-                href = achado.get("href") or ""
-                self._registrar(f"Controle encontrado: “{achado.get('texto') or href[:80]}”. Passando de capítulo…")
-                if href and not href.startswith(("http://", "https://")):
-                    href = ""
-                if href and not mesmo_site(href, antes):
-                    return self._resultado(False, "O botão leva para outro site; não segui (proteção contra anúncios).")
-                destino = href
-                if achado.get("marcado"):
+            for tentativa in range(1, TENTATIVAS_PROXIMO + 1):
+                destino, status, anuncios = "", 0, False
+                self._redirect_bloqueado = False
+                self._abas_no_avanco = [] if self._varrer else None
+                if tentativa > 1:
+                    self._registrar(f"Anúncio atrapalhou; tentando avançar de novo ({tentativa} de {TENTATIVAS_PROXIMO})…")
+                if decisao.tipo == "lista" and decisao.item is not None:
+                    destino = decisao.item.url
+                    if not mesmo_site(destino, antes):
+                        return self._resultado(False, "A lista de capítulos aponta para outro site; não segui (proteção contra anúncios).")
+                    self._registrar(f"Próximo na lista do site: capítulo {decisao.item.numero}. Abrindo…")
                     try:
-                        pagina.locator("[data-baixador-prox]").first.click(timeout=4000)
+                        resposta = pagina.goto(destino, wait_until="commit", timeout=TEMPO_ABERTURA_MS)
                     except ErroPlaywright:
-                        if href:                                   # clique barrado (sobreposição): vai direto ao endereço
-                            resposta = pagina.goto(href, wait_until="commit", timeout=TEMPO_ABERTURA_MS)
-                            status = int(resposta.status) if resposta is not None else 0
-                elif href:
-                    resposta = pagina.goto(href, wait_until="commit", timeout=TEMPO_ABERTURA_MS)
+                        if self._redirect_bloqueado and tentativa < TENTATIVAS_PROXIMO:
+                            continue
+                        raise
                     status = int(resposta.status) if resposta is not None else 0
-                fim = time.monotonic() + 10
-                while time.monotonic() < fim and pagina.url == antes and not self._fechar.is_set():
-                    pagina.wait_for_timeout(100)
-                if pagina.url == antes:
-                    return self._resultado(False, "Cliquei, mas a página não mudou. Pode ser o último capítulo ou o site pede outra ação.")
-            try:
-                pagina.wait_for_load_state("domcontentloaded", timeout=8000)
-            except ErroPlaywright:
-                pass
-            status = status or self._status_da_pagina(pagina)
-            self._ultima_acao_fim = time.monotonic()
-            self._atualizar_info(contexto, forcar=True)
-            novo = cs.identificar_atual(pagina.url, self._titulo(pagina), modelo, indice)
-            from baixador.biblioteca import capa
-
-            raiz_site = "{0.scheme}://{0.netloc}/".format(urlsplit(antes))
-            ok, motivo = cs.validar_chegada(
-                atual.numero, destino, pagina.url, novo, indice, status, esperado=decisao.item if decisao.tipo == "lista" else None,
-                nao_capitulo=(capa.url_da_obra(antes) or "", raiz_site),
-            )
-            if not ok:
-                self._proximo_tipo = "invalido"
-                self._voltar_para(pagina, antes)
+                else:                                                 # sem lista confiável: procura o botão, mas confere a chegada
+                    achado = pagina.evaluate(JS_PROXIMO)
+                    if not achado:
+                        return self._resultado(False, "Não encontrei o botão de próximo capítulo nesta página. Passe pelo navegador mesmo.")
+                    href = achado.get("href") or ""
+                    self._registrar(f"Controle encontrado: “{achado.get('texto') or href[:80]}”. Passando de capítulo…")
+                    if href and not href.startswith(("http://", "https://")):
+                        href = ""
+                    if href and not mesmo_site(href, antes):
+                        return self._resultado(False, "O botão leva para outro site; não segui (proteção contra anúncios).")
+                    destino = href
+                    if achado.get("marcado"):
+                        try:
+                            pagina.locator("[data-baixador-prox]").first.click(timeout=4000)
+                        except ErroPlaywright:
+                            if href:                                   # clique barrado (sobreposição): vai direto ao endereço
+                                resposta = pagina.goto(href, wait_until="commit", timeout=TEMPO_ABERTURA_MS)
+                                status = int(resposta.status) if resposta is not None else 0
+                            elif self._abas_no_avanco is not None:     # sobreposição de anúncio sem endereço: o clique nela a consome
+                                pagina.locator("[data-baixador-prox]").first.click(timeout=4000, force=True)
+                    elif href:
+                        resposta = pagina.goto(href, wait_until="commit", timeout=TEMPO_ABERTURA_MS)
+                        status = int(resposta.status) if resposta is not None else 0
+                    fim = time.monotonic() + 10
+                    while time.monotonic() < fim and pagina.url == antes and not self._fechar.is_set():
+                        if self._abas_no_avanco or self._redirect_bloqueado:
+                            fim = min(fim, time.monotonic() + 1.5)     # apareceu anúncio: não espera os 10 s inteiros
+                        pagina.wait_for_timeout(100)
+                    anuncios = self._julgar_abas(pagina, antes, destino, atual.numero, modelo, indice)
+                    if pagina.url == antes:
+                        if anuncios and tentativa < TENTATIVAS_PROXIMO:
+                            continue
+                        return self._resultado(False, "Cliquei, mas a página não mudou. Pode ser o último capítulo ou o site pede outra ação.")
+                try:
+                    pagina.wait_for_load_state("domcontentloaded", timeout=8000)
+                except ErroPlaywright:
+                    pass
+                status = status or self._status_da_pagina(pagina)
+                self._ultima_acao_fim = time.monotonic()
                 self._atualizar_info(contexto, forcar=True)
-                return self._resultado(False, f"Não avancei: {motivo} Voltei ao capítulo anterior.")
+                novo = cs.identificar_atual(pagina.url, self._titulo(pagina), modelo, indice)
+                from baixador.biblioteca import capa
+
+                raiz_site = "{0.scheme}://{0.netloc}/".format(urlsplit(antes))
+                ok, motivo = cs.validar_chegada(
+                    atual.numero, destino, pagina.url, novo, indice, status, esperado=decisao.item if decisao.tipo == "lista" else None,
+                    nao_capitulo=(capa.url_da_obra(antes) or "", raiz_site),
+                )
+                anuncios = self._julgar_abas(pagina, antes, destino, atual.numero, modelo, indice) or anuncios
+                if not ok:
+                    self._proximo_tipo = "invalido"
+                    self._voltar_para(pagina, antes)
+                    self._atualizar_info(contexto, forcar=True)
+                    if anuncios and tentativa < TENTATIVAS_PROXIMO:
+                        self._proximo_tipo = "erro"
+                        continue
+                    return self._resultado(False, f"Não avancei: {motivo} Voltei ao capítulo anterior.")
+                break
             if novo.aviso:
                 self._registrar(f"Atenção: {novo.aviso}")
             self._proximo_tipo = "ok"
@@ -1993,9 +2024,54 @@ class SessaoManual:
         except Exception as erro:
             self._resultado(False, f"Erro ao passar o capítulo ({erro.__class__.__name__}).")
         finally:
+            sobras, self._abas_no_avanco = self._abas_no_avanco or [], None
+            for aba in sobras:                                     # abas que apareceram no último instante
+                try:
+                    aba.close()
+                except Exception:
+                    pass
             with self._lock:
                 if self.estado == "procurando":
                     self._definir("aguardando")
+
+    def _julgar_abas(self, pagina, antes: str, destino: str, numero: Optional[str], modelo: Any, indice: Any) -> bool:
+        """Fecha as abas que surgiram durante o "próximo" (nunca a principal). Se uma delas for o próprio capítulo seguinte
+        (site que abre o capítulo em outra aba), leva a aba principal até ele. Devolve True se havia anúncio."""
+        from playwright.sync_api import Error as ErroPlaywright
+
+        anuncio, self._redirect_bloqueado = self._redirect_bloqueado, False
+        legitimo = ""
+        while self._abas_no_avanco:
+            aba = self._abas_no_avanco.pop(0)
+            try:
+                fim = time.monotonic() + 3
+                while not aba.is_closed() and aba.url in ("", "about:blank") and time.monotonic() < fim:
+                    pagina.wait_for_timeout(100)
+                url = aba.url
+                eh_capitulo = False
+                if url.startswith(("http://", "https://")) and mesmo_site(url, antes) and url != antes:
+                    if destino and cs.normalizar_url(url) == cs.normalizar_url(destino):
+                        eh_capitulo = True
+                    elif modelo is not None and modelo.numero(url) is not None:
+                        novo = cs.identificar_atual(url, "", modelo, indice)
+                        eh_capitulo = novo.numero != numero and cs.validar_chegada(numero, destino, url, novo, indice)[0]
+                if not aba.is_closed():
+                    aba.close()
+                if eh_capitulo:
+                    legitimo = url
+                else:
+                    anuncio = True
+                    self._registrar(f"Aba de anúncio fechada: {(url or '(sem endereço)')[:120]}")
+            except ErroPlaywright:
+                anuncio = True
+        try:
+            pagina.bring_to_front()
+            if legitimo and pagina.url == antes:
+                self._registrar("O site abriu o próximo capítulo em outra aba; abrindo na aba principal.")
+                pagina.goto(legitimo, wait_until="commit", timeout=TEMPO_ABERTURA_MS)
+        except ErroPlaywright:
+            pass
+        return anuncio
 
     def _resultado(self, ok: bool, mensagem: str) -> None:
         """Registra no andamento e guarda o resultado de "passar o capítulo" (o automático consulta isto)."""
@@ -2100,6 +2176,7 @@ class SessaoManual:
     def _esperar_pagina(
         self, capturador, pagina, rede: Dict[str, Any], parado_s: float, c: Dict[str, Any],
         indicadores: bool = True, teto_s: float = 300.0, rapido: bool = False,
+        pronto: Optional[Callable[[], bool]] = None,
     ) -> bool:
         """Espera as imagens perto da tela (e os sinais de 'carregando') terminarem.
 
@@ -2120,6 +2197,8 @@ class SessaoManual:
                 sinais = [s for s in pagina.evaluate(_JS_CARREGANDO) if s not in c["sinais_fixos"]] if indicadores else []
             except ErroPlaywright:
                 return True
+            if pronto is not None and pronto():
+                return True                                  # o leitor já tem todas as páginas: anúncios pendentes não importam
             em_voo = self._imagens_em_voo(rede, pagina)
             espera_algo = perto + em_voo + len(sinais)
             if espera_algo and not notou_carregando:
@@ -2172,6 +2251,64 @@ class SessaoManual:
             pagina.wait_for_timeout(250)
         pagina.evaluate("window.scrollTo(0, 0)")
         return faltam
+
+    # ------------------------------------------------------------ Comix
+
+    @staticmethod
+    def _obtidas(c: Dict[str, Any]) -> set:
+        return c["tentadas"] - c["falhou"]
+
+    def _comix_carregado(self, pagina, c: Dict[str, Any]) -> bool:
+        """As páginas visíveis na tela já carregaram? Então a descida pode seguir sem esperar o resto da página
+        (anúncios e pixels que nunca terminam). O que ficar para trás é cobrado no fim, bloco a bloco."""
+        leitor = c.get("comix")
+        if leitor is None:
+            return False
+        try:
+            if not leitor.ler(pagina):
+                return False
+        except Exception:
+            return False
+        return all(i in leitor.paginas for i in leitor.perto)
+
+    def _comix_completo(self, capturador, pagina, contexto, respostas, c: Dict[str, Any]) -> bool:
+        """Lê o leitor, guarda o que há nele e diz se TODAS as páginas estão guardadas."""
+        leitor = c.get("comix")
+        if leitor is None:
+            return False
+        try:
+            if not leitor.ler(pagina):
+                return False
+        except Exception:
+            return False
+        obtidas = self._obtidas(c)
+        novas = [u for u in leitor.em_ordem() if u not in obtidas and u not in c["falhou"]]
+        if novas:
+            itens = pagina.evaluate("""(urls) => urls.map(u => { const i = [...document.images].find(x => (x.currentSrc || x.src).split('#')[0] === u);
+                return i ? {url: u, w: i.naturalWidth, h: i.naturalHeight} : null; }).filter(Boolean)""", novas)
+            if not self._ingerir(capturador, pagina, contexto, respostas, itens, c):
+                return False
+        return leitor.completo(self._obtidas(c))
+
+    def _comix_visitar_faltantes(self, capturador, pagina, contexto, respostas, rede, c, parado_s: int, detectar: bool, rapido: bool) -> None:
+        """No fundo da página com blocos ainda vazios: leva cada um à tela e espera a imagem dele."""
+        leitor = c.get("comix")
+        if leitor is None or not leitor.total:
+            return
+        for indice in leitor.faltando(self._obtidas(c)):
+            capturador.checar()
+            bloco = pagina.locator(f'[data-baixador-pag="{indice}"]')
+            if not bloco.count():
+                continue
+            bloco.first.scroll_into_view_if_needed()
+            fim = time.monotonic() + float(parado_s)
+            while time.monotonic() < fim:
+                capturador.checar()
+                if self._comix_completo(capturador, pagina, contexto, respostas, c):
+                    return
+                if indice not in leitor.faltando(self._obtidas(c)):
+                    break
+                pagina.wait_for_timeout(150)
 
     # ------------------------------------------------------------ busca
 
@@ -2250,6 +2387,7 @@ class SessaoManual:
         lat = 0.0                                     # maior silêncio que ESTE site teve entre duas novidades (aprendido na descida)
         sig_ant, t_novidade = None, time.monotonic()
         recusou = None
+        visitou = False
         for passo in range(1, 20000):
             capturador.checar()
             if time.monotonic() > limite:
@@ -2262,6 +2400,7 @@ class SessaoManual:
             self._esperar_pagina(
                 capturador, pagina, rede, float(parado_s), c, indicadores=detectar,
                 teto_s=max(120.0, 4.0 * parado_s), rapido=rapido,
+                pronto=(lambda: self._comix_carregado(pagina, c)) if c.get("comix") else None,
             )
             if rapido:       # adapta o passo pelo QUANTO a página demorou: espera longa → freia; tudo rápido → acelera
                 demora = time.monotonic() - inicio_espera
@@ -2275,6 +2414,10 @@ class SessaoManual:
             leitura = pagina.evaluate(_JS_COLETAR, {"ignorar": ignorar})
             ignoradas = max(ignoradas, int(leitura["ignoradas"]))
             if not self._ingerir(capturador, pagina, contexto, respostas, leitura["lista"], c):
+                break
+            if self._comix_completo(capturador, pagina, contexto, respostas, c):
+                self._registrar(f"Comix: as {c['comix'].total} páginas do capítulo estão carregadas e guardadas. Encerrando sem esperar mais.")
+                chegou = True
                 break
             sig = self._assinatura(pagina, c)
             if sig != sig_ant:                        # a página ganhou conteúdo: o tempo parado antes disso é a demora do site
@@ -2313,6 +2456,14 @@ class SessaoManual:
                 "window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 2"
             )
             parado = parado + 1 if (y_depois <= y_antes and not no_fim) else 0
+            if no_fim and not visitou and c.get("comix") and c["comix"].total:
+                visitou = True
+                self._comix_visitar_faltantes(capturador, pagina, contexto, respostas, rede, c, parado_s, detectar, rapido)
+                if self._comix_completo(capturador, pagina, contexto, respostas, c):
+                    self._registrar(f"Comix: as {c['comix'].total} páginas do capítulo estão carregadas e guardadas. Encerrando sem esperar mais.")
+                    chegou = True
+                    break
+                pagina.evaluate("window.scrollTo(0, document.documentElement.scrollHeight)")
             if no_fim:
                 estavel += 1
                 if estavel >= 2:
@@ -2488,6 +2639,8 @@ class SessaoManual:
                     "Feche as outras (ou ative o bloqueio de abas novas) se não for a certa."
                 )
             rapido = modo == "rapido"
+            if comix.eh_comix(pagina.url):
+                c["comix"] = comix.EstadoLeitor()
             self._registrar(
                 "Descendo rápido; se a página estiver carregando, freio e espero…" if rapido else
                 "Descendo a página devagar, esperando o carregamento terminar a cada passo…"
@@ -2502,28 +2655,39 @@ class SessaoManual:
             # pendentes estiver diminuindo. Cada volta lê a página de novo e guarda o que já chegou.
             leitura: Dict[str, Any] = {"lista": [], "pendentes": 0, "quebradas": 0, "ignoradas": 0}
             anterior = None
-            for volta in range(1, 5):
-                capturador.checar()
-                c["tentadas"] -= c["falhou"]          # o que falhou antes pode funcionar agora
-                self._forcar_carga(capturador, pagina, c)
-                if not self._esperar_pagina(capturador, pagina, rede, float(espera), c, indicadores=True, rapido=rapido):
-                    self._registrar("O carregamento parou de avançar; conferindo o que já chegou.")
-                tentadas = pagina.evaluate(_JS_REINTENTAR)
-                if tentadas:
-                    self._registrar(f"Tentando de novo {tentadas} imagem(ns) que falharam ao carregar…")
-                    self._esperar_pagina(capturador, pagina, rede, min(float(espera), 20.0), c, indicadores=False)
-                leitura = pagina.evaluate(_JS_COLETAR, {"ignorar": ignorar})
-                ignoradas = max(ignoradas, int(leitura["ignoradas"]))
-                self._registrar(f"Volta {volta}: a página mostra {len(leitura['lista'])} imagem(ns) prontas; obtendo as novas…")
-                if not self._ingerir(capturador, pagina, contexto, respostas, leitura["lista"], c):
-                    break
-                faltam = int(leitura["pendentes"])
-                if faltam == 0 or (anterior is not None and faltam >= anterior):
-                    break
-                anterior = faltam
-            self.colecao.reordenar([str(i["url"]).split("#")[0] for i in leitura["lista"]])
+            completo = "comix" in c and c["comix"].completo(self._obtidas(c))
+            if completo:       # prova positiva: nada de voltas de conferência nem de sondar números
+                leitura["lista"] = [{"url": u} for u in c["comix"].em_ordem()]
+                self.colecao.reordenar(c["comix"].em_ordem())
+            else:
+                if "comix" in c:
+                    leitor = c["comix"]
+                    self._registrar(
+                        f"Comix: faltam {len(leitor.faltando(self._obtidas(c)))} de {leitor.total} página(s); sigo o método padrão."
+                        if leitor.total else "Comix: não reconheci o leitor de páginas; sigo o método padrão."
+                    )
+                for volta in range(1, 5):
+                    capturador.checar()
+                    c["tentadas"] -= c["falhou"]          # o que falhou antes pode funcionar agora
+                    self._forcar_carga(capturador, pagina, c)
+                    if not self._esperar_pagina(capturador, pagina, rede, float(espera), c, indicadores=True, rapido=rapido):
+                        self._registrar("O carregamento parou de avançar; conferindo o que já chegou.")
+                    tentadas = pagina.evaluate(_JS_REINTENTAR)
+                    if tentadas:
+                        self._registrar(f"Tentando de novo {tentadas} imagem(ns) que falharam ao carregar…")
+                        self._esperar_pagina(capturador, pagina, rede, min(float(espera), 20.0), c, indicadores=False)
+                    leitura = pagina.evaluate(_JS_COLETAR, {"ignorar": ignorar})
+                    ignoradas = max(ignoradas, int(leitura["ignoradas"]))
+                    self._registrar(f"Volta {volta}: a página mostra {len(leitura['lista'])} imagem(ns) prontas; obtendo as novas…")
+                    if not self._ingerir(capturador, pagina, contexto, respostas, leitura["lista"], c):
+                        break
+                    faltam = int(leitura["pendentes"])
+                    if faltam == 0 or (anterior is not None and faltam >= anterior):
+                        break
+                    anterior = faltam
+                self.colecao.reordenar([str(i["url"]).split("#")[0] for i in leitura["lista"]])
 
-            self._conferir_sequencia(capturador, pagina, contexto, respostas, rede, c, ignorar, espera)
+                self._conferir_sequencia(capturador, pagina, contexto, respostas, rede, c, ignorar, espera)
 
             partes = [f"{c['novas']} nova(s)"]
             if c["duplicadas"]:

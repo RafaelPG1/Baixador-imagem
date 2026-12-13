@@ -33,8 +33,28 @@
     return n;
   }
   function textoDaFala(fala) { return fala.maiuscula ? fala.texto.toLocaleUpperCase('pt-BR') : fala.texto; }
+  /* Fundo atrás da tradução (opção do sistema de tradução: /api/traducao/config → fundo_texto; ligado quando ausente).
+     Cobre o texto original que sobra atrás da fala. A cor da letra (fala.tinta) não muda: o fundo é que se adapta a ela. */
+  var fundoTexto = true;
+  var FUNDO_CLARO = '#fff7c2', FUNDO_ESCURO = '#1b2230';              // creme (letra escura) / azul-noite (letra clara)
+  function letraClara(cor) {                                          // luminância relativa da tinta; cor que não dá para ler = letra escura (o caso normal)
+    var m = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(String(cor || '').trim()), rgb;
+    if (m) { var h = m[1].length === 3 ? m[1].replace(/./g, '$&$&') : m[1]; rgb = [0, 2, 4].map(function (i) { return parseInt(h.substr(i, 2), 16); }); }
+    else { m = /^rgba?\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)/i.exec(String(cor || '')); if (!m) return false; rgb = [+m[1], +m[2], +m[3]]; }
+    var l = rgb.map(function (v) { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); });
+    return 0.2126 * l[0] + 0.7152 * l[1] + 0.0722 * l[2] > 0.4;
+  }
+  function desenharFundo(g, fala, f) {                                // um retângulo por linha: acompanha só a área que o texto ocupa
+    var lh = f.size * f.lineHeight, cx = f.caixa[0] + f.caixa[2] / 2, topo = f.caixa[1] + f.caixa[3] / 2 - lh * f.lines.length / 2;
+    var cor = letraClara(fala.tinta) ? FUNDO_ESCURO : FUNDO_CLARO;
+    f.lines.forEach(function (linha, i) {
+      var w = medir(linha, f.size) + f.size * 0.5, h = lh + f.size * 0.08;
+      g.appendChild(elSvg('rect', { x: cx - w / 2, y: topo + i * lh - f.size * 0.04, width: w, height: h, rx: f.size * 0.3, fill: cor, 'fill-opacity': 0.93 }));
+    });
+  }
   function escrever(g, fala, f) {
     g.textContent = '';
+    if (fundoTexto) desenharFundo(g, fala, f);
     var c = f.caixa;
     var t = elSvg('text', { 'class': 'tr', fill: fala.tinta, 'font-size': f.size, 'text-anchor': 'middle', 'dominant-baseline': 'central' });
     var halo = fala.contorno || fala.fundo;                           // contorno (letra sobre a arte) ou halo na cor do balão, que mantém legível o que passa do balão
@@ -477,10 +497,17 @@
     document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !pn.hidden) { pn.hidden = true; b.setAttribute('aria-expanded', 'false'); } });
   }
   aplicarAjustes();
+  /* Escala da interface: zoom do navegador abaixo de 100% (devicePixelRatio < 1) encolheria também botões e textos; --ui os devolve ao tamanho normal. */
+  function escalaDaInterface() { var d = window.devicePixelRatio || 1; var r = document.documentElement.style; r.setProperty('--ui', d < 1 ? Math.min(4, 1 / d).toFixed(3) : '1'); r.setProperty('--ui-bt', d < 1 ? Math.min(4, Math.max(1, 0.75 / d)).toFixed(3) : '1'); }   // botões laterais: piso de 75% do tamanho normal
+  escalaDaInterface();
+  window.addEventListener('resize', escalaDaInterface);
 
   /* ---------- início ---------- */
   var acesso = fetch(api('/api/leitura', 'c=' + encodeURIComponent(relPedido) + (raizId ? '&r=' + encodeURIComponent(raizId) : '')), { cache: 'no-store' });
+  var configTraducao = fetch(api('/api/traducao/config'), { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : {}; }).catch(function () { return {}; });
   acesso.then(function (r) { return r.ok ? r.json() : Promise.reject(r.status); }).then(function (d) {
+    return configTraducao.then(function (c) { fundoTexto = !c || c.fundo_texto !== false; return d; });
+  }).then(function (d) {
     relCanonico = d.rel;
     montar(d); montarProgresso(); atualizarIdioma(); carregarObra(); montarAjustes(); pedirTela(); carregarPosicao();
     if (d.admin) carregarVerificacao(d);                             // leitura da BIBLIOTECA: só o notebook manda d.admin e entrega estes arquivos
