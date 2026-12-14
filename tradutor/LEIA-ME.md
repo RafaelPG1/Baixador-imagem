@@ -66,7 +66,7 @@ balão esteja VALIDADO por evidência independente, conforme o modo do capítulo
 
 Dúvida preserva a imagem original e a tradução vai para o tooltip (`reason: "duvida"`, com `motivo`: `balao-nao-validado`, `texto-ilegivel`, `confianca-baixa`,
 `caixa-fora-do-balao`, `apagado-maior-que-o-texto`, `recorte-invalido`, `sem-confirmacao-do-detector-de-texto`). A limpeza "à força" exige a caixa inteira dentro do
-balão (+5 px) e nenhuma limpeza pinta mais que 2× a caixa do texto lido. O texto pertence ao MENOR polígono que o contém.
+balão (+5 px) e nenhuma limpeza pinta mais que 2× a caixa do texto lido. O texto pertence ao MENOR polígono que o contém. Texto solto cujo centro fica fora do polígono, mas que continua uma fala do balão e toca o contorno (balão com gradiente cortado no meio da fala), é ligado a ele por `src/vision/proximos.js`: distância medida da borda da caixa, até ½ altura da linha do balão (5–40 px), só `free_text` alinhado a uma linha dele e com tamanho de texto; efeito sonoro nunca. A limpeza continua só dentro do polígono (+5 px).
 
 **Detector de balões por modelo** (`src/vision/baloes-modelo.js`, `validar-baloes.js`): RT-DETR-v2 de `ogkalu/comic-text-and-bubble-detector` (Apache-2.0), ONNX na CPU
 com o `onnxruntime-node` que o projeto já usa na Etapa 8. Os pesos não vêm no projeto: `node scripts/baixar-modelo-baloes.js` (168 MB, confere o SHA-256) ou

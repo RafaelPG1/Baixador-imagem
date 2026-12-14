@@ -14,6 +14,7 @@ import { components, loadCv } from './detect.js';
 import { erode, fillPolygon } from './clean.js';
 import { progresso } from '../progresso.js';
 import { balaoDoTexto } from './regiao.js';
+import { balaoProximo } from './proximos.js';
 import { filtrarPorAncora } from './ancoras.js';
 import { separarPeloModelo } from './balao-do-modelo.js';
 import { FRACAO_MINIMA_NA_EMENDA, continuidadeNaEmenda, manterSoTexto, mesmaRegiao, repararAfunilamento, separarFalas } from './emenda-recorte.js';
@@ -130,12 +131,18 @@ const modeloDoTexto = (p, ts) => {
 // Unidades de leitura de uma página: uma por balão (todas as falas dentro dele, juntas) e uma por texto solto/efeito.
 // Texto cortado pela emenda (continues "next"/"prev") vira uma unidade só, lida numa imagem costurada.
 // `stats.fora` conta os textos soltos/efeitos descartados por estarem fora de qualquer balão (+5 px): arte, não fala.
-export function buildUnits(pages, stats = {}) {
+export function buildUnits(pages, stats = {}, opcoesProximo = {}) {
   pages = pages.map((p) => ({ ...p, texts: p.texts.flatMap((t) => {
     if (t.balloonId || t.continues || !['free_text', 'sfx'].includes(t.kind)) return [t]; // texto cortado na emenda continua: a outra metade pode estar no balão
-    const b = balaoDoTexto(p.balloons, t.bbox, { W: p.width, H: p.height });
-    if (!b) { stats.fora = (stats.fora ?? 0) + 1; (stats.foraLista ??= []).push({ pagina: p.number, arquivo: p.file, textoId: t.id, tipo: t.kind, origem: t.detector ?? 'etapa3', bbox: t.bbox, motivo: 'texto-solto-fora-de-balao' }); return []; }
-    return [{ ...t, kind: b.kind === 'narration' ? 'narration' : 'balloon_text', balloonId: b.id, detector: t.detector ?? 'margem' }];
+    let b = balaoDoTexto(p.balloons, t.bbox, { W: p.width, H: p.height }), detector = t.detector ?? 'margem';
+    let motivo = 'texto-solto-fora-de-balao';
+    if (!b) { // centro fora do polígono: ainda pode ser a linha de uma fala que toca o contorno (proximos.js)
+      const prox = balaoProximo(p, t, opcoesProximo);
+      if (prox.balloon) { b = prox.balloon; detector = t.detector ?? 'proximo'; (stats.proximosLista ??= []).push({ pagina: p.number, arquivo: p.file, textoId: t.id, bbox: t.bbox, balaoId: b.id, distancia: prox.distancia, margem: prox.margem }); stats.proximos = (stats.proximos ?? 0) + 1; }
+      else motivo = prox.motivo === 'longe-do-balao' ? motivo : `${motivo}:${prox.motivo}`;
+    }
+    if (!b) { stats.fora = (stats.fora ?? 0) + 1; (stats.foraLista ??= []).push({ pagina: p.number, arquivo: p.file, textoId: t.id, tipo: t.kind, origem: t.detector ?? 'etapa3', bbox: t.bbox, motivo }); return []; }
+    return [{ ...t, kind: b.kind === 'narration' ? 'narration' : 'balloon_text', balloonId: b.id, detector }];
   }) }));
   const units = [];
   const pairs = balloonPairs(pages);
@@ -475,8 +482,8 @@ export async function ocrChapter(resultsFile, outDir, { lang = 'en', reader = la
     await reader.close();
   }
   const byPage = results.pages.map((p) => ({ number: p.number, file: p.file, units: out.filter((o) => o.page === p.number && o.file === p.file) }));
-  const stats = { units: out.length, ...(gate.fora ? { foraDoBalao: gate.fora } : {}), ms: Date.now() - t0, peakRssMB: Math.round(peak / 1048576), byStatus: out.reduce((m, o) => ({ ...m, [o.status]: (m[o.status] ?? 0) + 1 }), {}) };
-  const doc = { generatedAt: new Date().toISOString(), source: path.relative(outDir, resultsFile).split(path.sep).join('/'), ...(lang !== 'en' ? { idioma: lang } : {}), stats, ...(gate.foraLista?.length ? { descartes: gate.foraLista } : {}), pages: byPage };
+  const stats = { units: out.length, ...(gate.fora ? { foraDoBalao: gate.fora } : {}), ...(gate.proximos ? { textosProximosDoBalao: gate.proximos } : {}), ms: Date.now() - t0, peakRssMB: Math.round(peak / 1048576), byStatus: out.reduce((m, o) => ({ ...m, [o.status]: (m[o.status] ?? 0) + 1 }), {}) };
+  const doc = { generatedAt: new Date().toISOString(), source: path.relative(outDir, resultsFile).split(path.sep).join('/'), ...(lang !== 'en' ? { idioma: lang } : {}), stats, ...(gate.foraLista?.length ? { descartes: gate.foraLista } : {}), ...(gate.proximosLista?.length ? { proximos: gate.proximosLista } : {}), pages: byPage };
   if (lang !== 'en') doc.stats.semTexto = out.length - out.filter((o) => o.status !== 'vazio' && o.text).length;
   const avisos = avisosDoOcr({ out, lang });
   if (avisos.length) {
