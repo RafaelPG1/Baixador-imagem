@@ -47,6 +47,7 @@ def ler() -> Dict[str, Any]:
         "motor": motor if motor in MOTORES else MOTOR_PADRAO,
         "modelo": modelo if modelo in MODELOS else MODELO_PADRAO,
         "modo": modo if modo in MODOS else MODO_PADRAO,
+        "fundo_texto": dados.get("fundo_texto") is not False,        # fundo atrás do texto traduzido na leitura (ligado quando ausente)
     }
 
 
@@ -54,7 +55,7 @@ def motor() -> str:
     return ler()["motor"]
 
 
-def salvar(motor_novo: Any = None, modelo: Any = None, modo: Any = None) -> Dict[str, Any]:
+def salvar(motor_novo: Any = None, modelo: Any = None, modo: Any = None, fundo_texto: Any = None) -> Dict[str, Any]:
     """Grava só o que veio e é válido; devolve a configuração resultante."""
     with _trava:
         atual = ler()
@@ -70,6 +71,10 @@ def salvar(motor_novo: Any = None, modelo: Any = None, modo: Any = None) -> Dict
             if modo not in MODOS:
                 raise ValueError("Modo de tradução desconhecido. Use Normal ou Velocidade.")
             atual["modo"] = modo
+        if fundo_texto is not None:
+            if not isinstance(fundo_texto, bool):
+                raise ValueError("Fundo do texto: use ligado ou desligado.")
+            atual["fundo_texto"] = fundo_texto
         try:
             ARQUIVO.parent.mkdir(parents=True, exist_ok=True)
             temporario = ARQUIVO.with_suffix(".tmp")

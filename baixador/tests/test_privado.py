@@ -147,6 +147,63 @@ class Privado(unittest.TestCase):
         ler("/api/app/privado/fechar", {}, {"X-Privado": tok})
         self.assertEqual(nomes(tok), ["Publica"])                               # fechado: o token morre
 
+    def test_traducao_privada_nao_para_quando_o_modo_fecha(self):
+        from baixador.traducao import web_ia
+        self.esconder(); self.req("/api/privado/abrir", {"senha": "segredo"})
+        t = self.srv.traducao
+        t.estado = "executando"
+        t.itens = [{"nome": "Secreta 1", "rel": "Secreta/Capitulo 1", "estado": "fila", "etapa": "", "feitas": 0, "total": 1},
+                   {"nome": "Publica 1", "rel": "Publica/Capitulo 1", "estado": "fila", "etapa": "", "feitas": 0, "total": 1}]
+        e = self.req("/api/traducao/estado")[1]
+        self.assertEqual(len(e["itens"]), 2)                                    # aberto: aparece
+        privado._estado["ate"] = 0.0                                            # expira com a tradução rodando
+        c, e = self.req("/api/traducao/estado")
+        self.assertEqual([i["rel"] for i in e["itens"]], ["Publica/Capitulo 1"])    # fechado: nada da privada vaza...
+        self.assertNotIn("Secreta", json.dumps(e))
+        self.assertTrue(any("privada" in a for a in e["avisos"]))               # ...mas o usuário sabe que segue
+        self.assertIn("Secreta/Capitulo 1", t.rels_ativos())                    # a tarefa em si continua
+        self.assertIn("Secreta/Capitulo 1", [c["rel"] for c in web_ia._todos(self.raiz)])   # uso interno enxerga (proteção contra limpeza de restos)
+        self.assertEqual(self.req("/api/traducao", {"rel": "Secreta/Capitulo 1"})[0], 404)  # e quem não tem autorização continua barrado
+        self.assertEqual(self.req("/api/traduzir", {"lote": "todos", "obra": "Secreta"})[0], 404)
+        t.itens = []; t.estado = "ocioso"
+
+    def test_acao_do_usuario_renova_o_modo_aberto_mas_nao_abre_fechado(self):
+        privado.estender(); self.assertFalse(privado.aberto())
+        self.esconder(); self.req("/api/privado/abrir", {"senha": "segredo"})
+        privado._estado["ate"] = privado.time.monotonic() + 60
+        self.req("/api/lidos", {"rel": "Publica/Capitulo 1", "lido": True})
+        self.assertGreater(privado.restante(), 60 * 20)
+
+    def test_celular_cookie_pesquisa_config_e_conferencia_somente_leitura(self):
+        self.esconder(); privado._tokens.clear()
+        cel = ServidorCelular(self.raiz, "chavechavechave", 0, "127.0.0.1"); threading.Thread(target=cel.serve_forever, daemon=True).start()
+        self.addCleanup(cel.server_close); self.addCleanup(cel.shutdown)
+
+        def ler(caminho, corpo=None, extra=None):
+            r = urllib.request.Request(f"http://127.0.0.1:{cel.porta}{caminho}", data=None if corpo is None else json.dumps(corpo).encode(),
+                                       headers={"Authorization": "Bearer chavechavechave", **(extra or {})})
+            try:
+                with urllib.request.urlopen(r) as x:
+                    return x.status, x.read(), x.headers
+            except urllib.error.HTTPError as e:
+                return e.code, e.read(), e.headers
+        busca_ = lambda extra=None: json.loads(ler("/api/busca?q=palavra", extra=extra)[1])["resultados"]
+        self.assertEqual(busca_(), [])                                          # sem sessão: a obra privada não aparece na pesquisa
+        self.assertEqual(ler("/api/traducao/config")[0], 200)
+        código, corpo, cab = ler("/api/app/privado/abrir", {"senha": "segredo"})
+        self.assertEqual(código, 200)
+        cookie = cab["Set-Cookie"]; self.assertIn("HttpOnly", cookie); self.assertIn("SameSite=Strict", cookie)
+        bp = cookie.split(";")[0]
+        self.assertEqual(ler("/api/leitura?c=Secreta/Capitulo%201", extra={"Cookie": "bp=falso"})[0], 404)
+        código, corpo, _ = ler("/api/leitura?c=Secreta/Capitulo%201", extra={"Cookie": bp})   # a página e as imagens só podem usar cookie
+        self.assertEqual(código, 200); self.assertTrue(json.loads(corpo)["somenteLeitura"])
+        self.assertEqual(ler("/ler/Secreta/Capitulo%201/img/001.png", extra={"Cookie": bp})[0], 200)
+        self.assertTrue(any("Secreta" in r["rel"] for r in busca_({"Cookie": bp})))
+        self.assertEqual(ler("/api/falas/editar", {"rel": "Secreta/Capitulo 1"}, {"Cookie": bp})[0] in (404, 405), True)   # sem edição no celular
+        _, _, cab = ler("/api/app/privado/fechar", {}, {"Cookie": bp})
+        self.assertIn("Max-Age=0", cab["Set-Cookie"])
+        self.assertEqual(ler("/api/leitura?c=Secreta/Capitulo%201", extra={"Cookie": bp})[0], 404)
+
     def test_leitor_do_notebook_nao_serve_imagem_oculta(self):
         self.esconder()
         for rel, esperado in (("Secreta", 404), ("Publica", 200)):

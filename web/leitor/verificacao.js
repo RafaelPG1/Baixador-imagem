@@ -114,7 +114,7 @@ if (typeof module === 'object' && module.exports) module.exports = LeitorDiag;
   d.imagens.forEach(function (im, k) { camada(L.figuras[k], im); });
 
   /* ---------- painel: resumo do processamento e lista das falas ---------- */
-  var botao = el('button', { id: 'v-botao', type: 'button', textContent: 'Verificação', title: 'Conferir a tradução (só nesta leitura da biblioteca)' });
+  var botao = el('button', { id: 'v-botao', type: 'button', textContent: 'Verificação', title: 'Conferir a tradução' });
   var painel = el('aside', { id: 'v-painel', hidden: true });
   var cab = el('header'); var fechar = el('button', { type: 'button', textContent: '✕', title: 'Fechar' });
   cab.append(el('strong', { textContent: 'Verificação da tradução' }), fechar);
@@ -186,7 +186,7 @@ if (typeof module === 'object' && module.exports) module.exports = LeitorDiag;
       var t = el('div', { className: 'v-l-trad', textContent: f.texto || (f.erro ? '(sem tradução)' : '—') });
       li.append(linha, o, t, el('small', { textContent: LeitorDiag.resumo(f) }));
       li.addEventListener('click', function () { escolher(f.id, true); });
-      if (d.traduzido && f.status !== 'copiado') li.append(editor(f, li, t));
+      if (d.traduzido && f.status !== 'copiado' && !d.somenteLeitura) li.append(editor(f, li, t));   // a leitura web só confere: editar é no notebook
       lista.appendChild(li);
     });
   });

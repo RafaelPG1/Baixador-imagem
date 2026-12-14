@@ -8,7 +8,9 @@ Princípios (nada aqui escreve em disco nem muda o estado do programa):
   acesso privado pelo Tailscale (`tailscale serve` entrega as conexões a partir de 127.0.0.1);
 - só entrega a página do leitor global, os dados de capítulo (JSON) e imagens de dentro da biblioteca, nunca por
   caminho fora dela;
-- o leitor chega sem o token do notebook e sem o editor de tradução (nem os arquivos dele são entregues).
+- o leitor chega sem o token do notebook e sem o editor de tradução (nem os arquivos dele são entregues). A conferência da tradução
+  (painel Verificação), a pesquisa e a opção de fundo do texto são as mesmas do notebook, mas só para leitura (`somenteLeitura`);
+- obra privada: só com a sessão do aparelho (senha → token em `X-Privado` ou cookie `bp` HttpOnly/SameSite=Strict, 30 min); sem ela toda rota responde 404.
 """
 
 from __future__ import annotations
@@ -29,18 +31,21 @@ from typing import Any, Dict, List, Optional
 from urllib.parse import parse_qs, quote, unquote, urlencode, urlsplit
 
 from baixador.biblioteca import acervo as biblioteca
-from baixador.biblioteca import exportar, historico, privado
+from baixador.biblioteca import busca, exportar, historico, privado
+from baixador.traducao import config as config_traducao
 from baixador.biblioteca.capitulo import dados_do_capitulo, pasta_do_capitulo
-from baixador.servidor.base import CSS, ESTATICOS_LEITOR, JS, TIPOS_IMAGEM, ServidorSilencioso, ler_capa, ler_web, pagina_leitor
+from baixador.servidor.base import CSS, ESTATICOS_LEITOR, ESTATICOS_VERIFICACAO, JS, TIPOS_IMAGEM, ServidorSilencioso, ler_capa, ler_web, pagina_leitor
 
 PORTA_PADRAO = 8765
 TIPOS = TIPOS_IMAGEM                                      # o servidor do celular só entrega imagens da biblioteca
 ESTATICOS = {
     "/estatico/base.css": ("compartilhado/base.css", CSS),
     "/estatico/diagrama.js": ("compartilhado/diagrama.js", JS),
+    "/estatico/dialogo.js": ("compartilhado/dialogo.js", JS),
     "/estatico/leitura.js": ("celular/leitura.js", JS),
     "/estatico/sincronia.js": ("compartilhado/sincronia.js", JS),
     **ESTATICOS_LEITOR,
+    **ESTATICOS_VERIFICACAO,                              # a conferência da tradução (só leitura: a edição não existe aqui)
 }
 CSP = (
     "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
@@ -154,9 +159,9 @@ class _Manipulador(BaseHTTPRequestHandler):
             self.send_header("Vary", "Origin")
             self.send_header("Access-Control-Expose-Headers", "Content-Disposition, Content-Length")
 
-    def _json(self, status: int, objeto: Any) -> None:
-        objeto = privado.limpar(self.server.raiz, objeto, liberado=self._priv())  # type: ignore[attr-defined]   # o celular nunca mostra obra privada
-        self._enviar(status, "application/json; charset=utf-8", json.dumps(objeto).encode("utf-8"))
+    def _json(self, status: int, objeto: Any, extras: Optional[Dict[str, str]] = None) -> None:
+        objeto = privado.limpar(self.server.raiz, objeto, liberado=self._priv())  # type: ignore[attr-defined]   # obra privada só aparece para o aparelho que abriu o modo privado
+        self._enviar(status, "application/json; charset=utf-8", json.dumps(objeto).encode("utf-8"), extras=extras)
 
     def _pagina_erro(self, status: int, texto: str) -> None:
         corpo = (
@@ -174,8 +179,19 @@ class _Manipulador(BaseHTTPRequestHandler):
     do_PUT = do_DELETE = do_PATCH = _recusar  # type: ignore[assignment]
 
     def _priv(self) -> bool:
-        """Este aparelho abriu a área privada? (token do cabeçalho X-Privado, dado por /api/app/privado/abrir)."""
-        return privado.token_valido(self.headers.get("X-Privado", ""))
+        """Este aparelho abriu a área privada? Token do cabeçalho X-Privado (app) ou do cookie `bp` (página web), ambos dados por
+        /api/app/privado/abrir. O cookie existe porque imagens e navegação não conseguem mandar cabeçalho; sem a chave do QR ele não vale nada."""
+        return privado.token_valido(self._token_privado())
+
+    def _token_privado(self) -> str:
+        token = self.headers.get("X-Privado", "")
+        if token:
+            return token
+        for parte in self.headers.get("Cookie", "").split(";"):
+            nome, _, valor = parte.strip().partition("=")
+            if nome == "bp":
+                return valor.strip().strip('"')
+        return ""
 
     def _corpo_json(self) -> Optional[Dict[str, Any]]:
         try:
@@ -193,13 +209,17 @@ class _Manipulador(BaseHTTPRequestHandler):
 
     def _privado(self, caminho: str, dados: Dict[str, Any]) -> None:
         """/api/app/privado[/abrir|/fechar]: senha do .env → token só deste aparelho; o notebook aberto não abre o celular."""
-        token = self.headers.get("X-Privado", "")
+        token = self._token_privado()
         if caminho.endswith("/abrir"):
             novo, motivo = privado.abrir_celular(str(dados.get("senha", ""))[:200])
-            return self._json(200, {"ok": True, "token": novo, "restante": privado.restante_token(novo)}) if novo else self._json(200, {"ok": False, "erro": motivo})   # 200: o app trata 401/403 como "chave/endereço recusado"
+            if not novo:
+                return self._json(200, {"ok": False, "erro": motivo})
+            restante = privado.restante_token(novo)
+            cookie = f"bp={novo}; Path=/; HttpOnly; SameSite=Strict; Max-Age={restante}"
+            return self._json(200, {"ok": True, "token": novo, "restante": restante}, extras={"Set-Cookie": cookie})   # 200: o app trata 401/403 como "chave/endereço recusado"
         if caminho.endswith("/fechar"):
             privado.fechar_celular(token)
-            return self._json(200, {"ok": True})
+            return self._json(200, {"ok": True}, extras={"Set-Cookie": "bp=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0"})
         self._json(200, {"configurado": privado.configurado(), "aberto": privado.token_valido(token), "restante": privado.restante_token(token)})
 
     def do_POST(self) -> None:
@@ -312,9 +332,10 @@ class _Manipulador(BaseHTTPRequestHandler):
         if caminho == "/leitor":                               # o leitor global: a mesma página para qualquer capítulo
             return self._enviar(200, "text/html; charset=utf-8", pagina_leitor())
         if caminho == "/api/leitura":
-            dados = dados_do_capitulo(servidor.raiz, (consulta.get("c") or [""])[0])
+            dados = dados_do_capitulo(servidor.raiz, (consulta.get("c") or [""])[0], admin=True)   # mesma conferência da leitura da biblioteca
             if dados is None:
                 return self._json(404, {"erro": "Capítulo não encontrado."})
+            dados["somenteLeitura"] = True                      # a conferência chega sem o editor: este servidor não grava tradução
             return self._json(200, {**dados, "base": "/ler/" + "/".join(quote(p) for p in dados["rel"].split("/")) + "/"})
         if caminho == "/api/capa":                             # capa da obra (imagem), pela pasta da obra
             achada = ler_capa(servidor.raiz, (consulta.get("p") or [""])[0])
@@ -351,6 +372,17 @@ class _Manipulador(BaseHTTPRequestHandler):
                 return self._json(404, {"erro": "APK indisponível."})
         if caminho == "/api/biblioteca":
             return self._json(200, biblioteca.listar(servidor.raiz, liberado=self._priv()))
+        if caminho == "/api/traducao/config":                  # só o que a leitura usa (o fundo atrás do texto); motor e modelo ficam no notebook
+            return self._json(200, {"fundo_texto": config_traducao.ler().get("fundo_texto", True)})
+        if caminho == "/api/busca":                            # pesquisa no texto traduzido, igual à da biblioteca (obra privada só para quem abriu o modo privado)
+            q = (consulta.get("q") or [""])[0][:200]
+            obra = (consulta.get("obra") or [""])[0] or None
+            if len(q.strip()) < 2:
+                return self._json(200, {"resultados": []})
+            caps = busca.todos(servidor.raiz)
+            busca.sincronizar(servidor.raiz, caps)
+            nomes = {c["rel"]: c.get("rotulo") for c in caps}
+            return self._json(200, {"resultados": [{**r, "rotulo": nomes.get(r["rel"]) or r["rel"]} for r in busca.pesquisar(q, obra)]})
         if caminho == "/api/versao":
             return self._json(200, {"versao": biblioteca.versao(servidor.raiz)})
         if caminho.startswith("/ler/"):

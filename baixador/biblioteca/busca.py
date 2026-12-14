@@ -25,7 +25,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS falas USING fts5(texto, rel UNINDEXED, obra U
 
 def todos(raiz: Path) -> List[Dict[str, Any]]:
     from baixador.biblioteca import acervo
-    return [{**c, "pasta": Path(raiz) / c["rel"], "obra": o["nome"]} for o in acervo.listar(Path(raiz))["obras"] for c in o["capitulos"]]
+    return [{**c, "pasta": Path(raiz) / c["rel"], "obra": o["nome"]} for o in acervo.listar_tudo(Path(raiz))["obras"] for c in o["capitulos"]]
 
 
 def _abrir() -> sqlite3.Connection:

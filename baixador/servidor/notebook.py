@@ -399,6 +399,9 @@ class Manipulador(BaseHTTPRequestHandler):
                 {"nome": a["nome"], "rel": a["rel"], "estado": "aguardando", "etapa": "", "feitas": 1, "total": 1}
                 for a in web_ia.aguardando_da_biblioteca(self.server.raiz) if a["rel"] not in presentes  # type: ignore[attr-defined]
             ]
+            ocultas = {i["rel"] for i in estado["itens"] if privado.menciona(raiz, [i.get("rel")]) and i.get("estado") in ("fila", "traduzindo", "interrompido")}
+            if ocultas:                                          # modo privado fechou no meio: a fila privada continua, só não é mostrada (nem o nome)
+                estado["avisos"] = list(estado.get("avisos") or []) + [f"{len(ocultas)} capítulo(s) de obra privada seguem na fila; abra o modo privado para ver."]
             return self._json(200, estado)
 
         if caminho == "/api/traducao/config":
@@ -454,6 +457,8 @@ class Manipulador(BaseHTTPRequestHandler):
                 return
         elif privado.pedido_oculto(raiz, dados):
             return self._negar(404, "Não encontrado.")
+        else:
+            privado.estender()                                 # ação do usuário no notebook: o modo privado aberto não fecha no meio do trabalho
 
         if caminho == "/api/lidos":                            # marca/desmarca um capítulo como lido
             rel = dados.get("rel")
@@ -517,7 +522,7 @@ class Manipulador(BaseHTTPRequestHandler):
 
         if caminho == "/api/traducao/config":
             try:
-                nova = config.salvar(dados.get("motor"), dados.get("modelo"), dados.get("modo"))
+                nova = config.salvar(dados.get("motor"), dados.get("modelo"), dados.get("modo"), dados.get("fundo_texto"))
             except ValueError as erro:
                 return self._negar(400, str(erro))
             return self._json(200, {**nova, "motores": config.MOTORES, "modelos": config.MODELOS, "modos": config.MODOS, "idiomas": executor.IDIOMAS})
@@ -886,7 +891,7 @@ class Manipulador(BaseHTTPRequestHandler):
             return bool(ativos & {str(r)[:300] for r in rels})
         if obra:
             chave = organizacao._chave(obra)
-            return any(c["rel"] in ativos for o in biblioteca.listar(self.server.raiz)["obras"] if organizacao._chave(o["nome"]) == chave for c in o["capitulos"])  # type: ignore[attr-defined]
+            return any(c["rel"] in ativos for o in biblioteca.listar_tudo(self.server.raiz)["obras"] if organizacao._chave(o["nome"]) == chave for c in o["capitulos"])  # type: ignore[attr-defined]
         return True
 
     def _web_ia(self, rota: str, dados: Dict[str, Any]) -> None:

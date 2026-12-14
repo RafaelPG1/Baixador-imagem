@@ -67,6 +67,13 @@ def fechar() -> None:
     _estado["ate"] = 0.0
 
 
+def estender() -> None:
+    """Renova os 30 min só se o modo já está aberto (chamado por ação do usuário, nunca pela consulta periódica)."""
+    with _trava:
+        if aberto():
+            _estado["ate"] = time.monotonic() + MINUTOS * 60
+
+
 def _liberado(liberado: Optional[bool]) -> bool:
     """None = vale o modo aberto do notebook; True/False = decisão de quem chama (o celular passa o resultado do seu token)."""
     return aberto() if liberado is None else liberado

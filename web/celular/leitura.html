@@ -17,11 +17,27 @@
   main.bib .bib-busca { flex: 1 1 100%; order: 5; } main.bib .bib-busca input, main.bib .bib-busca input:focus { width: 100%; min-height: 44px; }
   main.bib .bib-barra[hidden] { display: none; }
   .bib-obra { --bib-topo: 76px; }
+  .topo-fim { gap: 8px; }
+  .topo-btn { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 12px; border: 1px solid var(--borda); border-radius: 999px; background: var(--painel); color: var(--texto); font: inherit; font-size: .85rem; font-weight: 600; cursor: pointer; }
+  .topo-btn[hidden] { display: none; }
+  .topo-btn[aria-pressed=true] { color: var(--acento); border-color: var(--acento); }
+  .topo-btn .ic { width: 16px; height: 16px; }
+  #busca-dlg { width: min(560px, 94vw); max-height: 86dvh; padding: 0; border: 1px solid var(--borda); border-radius: 12px; background: var(--painel); color: var(--texto); }
+  #busca-dlg::backdrop { background: rgb(0 0 0 / .55); }
+  #busca-dlg .corpo { display: grid; gap: 10px; padding: 16px; }
+  #busca-dlg header { display: flex; align-items: center; justify-content: space-between; }
+  #busca-dlg h3 { margin: 0; font-size: 1.05rem; }
+  #busca-dlg .res { display: grid; gap: 6px; max-height: 52dvh; overflow: auto; }
+  #busca-dlg .res button { text-align: left; padding: 10px 12px; border: 1px solid var(--borda); border-radius: 8px; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+  #busca-dlg mark { background: color-mix(in srgb, var(--aviso) 35%, transparent); color: inherit; border-radius: 3px; }
 </style>
 </head>
 <body>
 <header class="topo"><div class="topo-in"><div class="marca"><span class="marca-sinal" aria-hidden="true">B</span> Leitura</div>
-  <div class="topo-fim"><span id="sync" class="chip ok">Atualizado</span><span id="sync-hist" class="sync-hist" role="status"></span></div></div></header>
+  <div class="topo-fim">
+    <button id="busca-btn" class="topo-btn" type="button" aria-label="Pesquisar nas traduções"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><span>Pesquisar</span></button>
+    <button id="privado-btn" class="topo-btn" type="button" hidden aria-pressed="false"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg><span>Privado</span></button>
+    <span id="sync" class="chip ok">Atualizado</span><span id="sync-hist" class="sync-hist" role="status"></span></div></div></header>
 <main class="bib">
   <div id="bib-barra" class="bib-barra" hidden>
     <h2 class="bib-titulo">Biblioteca <span id="bib-conta" class="suave num"></span></h2>
@@ -33,6 +49,7 @@
   <div id="linhas" class="linhas" aria-live="polite"><div class="esqueleto"></div><div class="esqueleto"></div></div>
 </main>
 <div id="toast" role="status" hidden></div>
+<script src="/estatico/dialogo.js"></script>
 <script src="/estatico/diagrama.js"></script>
 <script src="/estatico/sincronia.js"></script>
 <script src="/estatico/leitura.js"></script>

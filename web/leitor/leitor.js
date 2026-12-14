@@ -293,8 +293,32 @@
     if (zoom < 1.08) aplicarZoom(1, largTela() / 2, innerHeight / 2);          // quase no padrão: volta ao padrão
   }, { passive: true });
   principal.addEventListener('touchcancel', function () { if (pinca) fimPinca(); arrasto = null; }, { passive: true });
+  /* Botões de zoom (+ / −): mesmo mecanismo da pinça, centrado na tela, em passos de 25% de 100% a 400%. */
+  var zMais = $('zoom-mais'), zMenos = $('zoom-menos'), PASSO_ZOOM = 0.25;
+  function estadoZoom() { var z = Math.round(zoom * 100); zMais.setAttribute('aria-disabled', String(zoom >= ZOOM_MAX - 0.001)); zMenos.setAttribute('aria-disabled', String(zoom <= 1.001)); zMais.title = 'Aumentar o zoom (' + z + '%)'; zMenos.title = 'Diminuir o zoom (' + z + '%)'; }
+  function passoZoom(sinal) {
+    if (zoom === 1) larguraBase = principal.offsetWidth;
+    var alvo = Math.round((zoom + sinal * PASSO_ZOOM) / PASSO_ZOOM) * PASSO_ZOOM;
+    alvo = Math.min(ZOOM_MAX, Math.max(1, alvo));
+    if (alvo !== zoom) aplicarZoom(alvo, largTela() / 2, innerHeight / 2);
+    estadoZoom();
+  }
+  zMais.addEventListener('click', function () { passoZoom(1); });
+  zMenos.addEventListener('click', function () { passoZoom(-1); });
+  principal.addEventListener('touchend', estadoZoom, { passive: true });
+  /* Com zoom, o computador também desloca de lado: arrastar com o mouse ou rolar na horizontal (trackpad / shift + roda). */
+  function deslocar(dx) { if (zoom <= 1) return; panX = Math.min(Math.max(0, panX + dx), Math.max(0, larguraBase * zoom - largTela())); posicionar(); }
+  window.addEventListener('wheel', function (e) {
+    if (zoom <= 1 || e.ctrlKey) return;
+    var dx = e.shiftKey && !e.deltaX ? e.deltaY : e.deltaX; if (!dx) return;
+    e.preventDefault(); deslocar(dx);
+  }, { passive: false });
+  var arrastoMouse = null;
+  principal.addEventListener('pointerdown', function (e) { if (e.pointerType === 'mouse' && e.button === 0 && zoom > 1) { arrastoMouse = e.clientX; principal.style.cursor = 'grabbing'; } });
+  window.addEventListener('pointermove', function (e) { if (arrastoMouse === null || e.pointerType !== 'mouse') return; deslocar(arrastoMouse - e.clientX); arrastoMouse = e.clientX; });
+  window.addEventListener('pointerup', function () { arrastoMouse = null; principal.style.cursor = ''; });
   var larguraTela = innerWidth;
-  window.addEventListener('resize', function () { if (innerWidth === larguraTela) return; larguraTela = innerWidth; if (zoom !== 1) aplicarZoom(1, largTela() / 2, innerHeight / 2); });   // girar a tela volta ao padrão (a barra de endereço mexe só na altura)
+  window.addEventListener('resize', function () { if (innerWidth === larguraTela) return; larguraTela = innerWidth; if (zoom !== 1) aplicarZoom(1, largTela() / 2, innerHeight / 2); estadoZoom(); });   // girar a tela volta ao padrão (a barra de endereço mexe só na altura)
   botaoLista.addEventListener('click', function () {
     var abrir = painel.hidden; painel.hidden = !abrir; botaoLista.setAttribute('aria-expanded', abrir ? 'true' : 'false');
     if (abrir) { var atual = painel.querySelector('[aria-current=true]'); if (atual) atual.scrollIntoView({ block: 'center' }); }

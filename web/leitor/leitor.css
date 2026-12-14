@@ -99,3 +99,14 @@ body.numeros .fim { padding: 40px 16px 24px; text-align: center; color: var(--su
 #painel-ajustes .cores { display: flex; gap: 8px; }
 #painel-ajustes .cores button { width: 44px; height: 44px; border: 2px solid rgba(255,255,255,.35); border-radius: 50%; }
 #painel-ajustes .rst { width: auto; height: 40px; padding: 0 14px; background: rgba(255,255,255,.1); }
+
+/* ---- zoom da leitura: dois botões fixos no canto inferior direito, discretos até receberem o ponteiro ou o foco */
+#zoom { position: fixed; z-index: 19; right: max(12px, env(safe-area-inset-right)); bottom: max(12px, env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 6px; zoom: var(--ui-bt, 1);
+  opacity: .5; transition: opacity .15s ease; }
+#zoom:hover, #zoom:focus-within { opacity: 1; }
+#zoom button { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; padding: 0; border-radius: 50%; color: #e7ebf1; cursor: pointer;
+  background: rgba(33, 37, 44, .88); border: 1px solid rgba(255,255,255,.14); -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+#zoom button:hover { background: rgba(60, 66, 78, .95); }
+#zoom button[aria-disabled=true] { opacity: .4; pointer-events: none; }
+#zoom svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; }
+@media (prefers-reduced-motion: reduce) { #zoom { transition: none; } }

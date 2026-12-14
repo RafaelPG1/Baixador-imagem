@@ -26,6 +26,11 @@
   </div>
   <nav class="fl" id="painel-lista" hidden aria-label="Capítulos da obra"><div class="pl-cab"><strong>Capítulos</strong><button id="fechar-lista" type="button" aria-label="Fechar lista">✕</button></div><ul id="lista-caps"></ul></nav>
 </div>
+<!-- Zoom só da área de leitura (as páginas): não mexe no zoom do navegador nem nos botões. Sempre visível, discreto. -->
+<div id="zoom" role="group" aria-label="Zoom da leitura">
+  <button id="zoom-mais" type="button" aria-label="Aumentar o zoom" title="Aumentar o zoom"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+  <button id="zoom-menos" type="button" aria-label="Diminuir o zoom" title="Diminuir o zoom" aria-disabled="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></button>
+</div>
 <main id="paginas"><p class="vazio" id="carregando">Carregando…</p></main>
 <div id="fim"></div>
 <nav class="navcap" id="navcap" hidden aria-label="Capítulos"></nav>

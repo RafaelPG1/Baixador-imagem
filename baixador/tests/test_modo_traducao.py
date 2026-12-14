@@ -14,10 +14,18 @@ class ModoTraducao(unittest.TestCase):
         mock.patch.object(config, "ARQUIVO", self.pasta / "traducao.json").start()
         self.addCleanup(mock.patch.stopall)
 
+    def test_fundo_do_texto_liga_desliga_e_sobrevive(self):
+        self.assertIs(config.salvar(fundo_texto=False)["fundo_texto"], False)
+        self.assertIs(config.ler()["fundo_texto"], False)
+        self.assertIs(config.salvar(motor_novo="web")["fundo_texto"], False)        # outra configuração não mexe nele
+        self.assertIs(config.salvar(fundo_texto=True)["fundo_texto"], True)
+        with self.assertRaises(ValueError):
+            config.salvar(fundo_texto="não")
+
     def test_padrao_e_normal_mesmo_com_arquivo_antigo_sem_modo(self):
         self.assertEqual(config.ler()["modo"], "normal")
         (self.pasta / "traducao.json").write_text(json.dumps({"motor": "local", "modelo": "translategemma:4b"}), encoding="utf-8")
-        self.assertEqual(config.ler(), {"motor": "local", "modelo": "translategemma:4b", "modo": "normal"})
+        self.assertEqual(config.ler(), {"motor": "local", "modelo": "translategemma:4b", "modo": "normal", "fundo_texto": True})
 
     def test_salvar_e_ler(self):
         self.assertEqual(config.salvar(modo="velocidade")["modo"], "velocidade")

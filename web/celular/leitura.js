@@ -138,6 +138,66 @@ function desenhar() {
 }
 $('bib-filtro').addEventListener('input', () => { filtro = $('bib-filtro').value.trim(); desenhar(); });
 
+/* ---- modo privado: este aparelho abre com a senha do notebook (SENHA_PRIVADO); o servidor devolve um cookie só deste aparelho. O notebook aberto não abre o celular. */
+let priv = {configurado: false, aberto: false, restante: 0, fim: 0};
+const rotuloPriv = () => { const b = $('privado-btn'); b.hidden = !priv.configurado; b.setAttribute('aria-pressed', String(priv.aberto)); b.querySelector('span').textContent = priv.aberto ? `Privado aberto · ${Math.max(1, Math.ceil((priv.fim - Date.now()) / 60000))} min` : 'Privado'; b.title = priv.aberto ? 'Fechar o modo privado neste aparelho' : 'Mostrar as obras privadas (pede a senha)'; };
+async function lerPrivado() {
+  try { const j = await (await fetch('/api/app/privado', {cache: 'no-store'})).json(); priv = {configurado: !!j.configurado, aberto: !!j.aberto, restante: j.restante || 0, fim: Date.now() + (j.restante || 0) * 1000}; } catch (_) { return; }
+  rotuloPriv();
+}
+async function postarPrivado(rota, corpo) { return (await fetch('/api/app/privado/' + rota, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(corpo || {})})).json(); }
+async function alternarPrivado() {
+  await lerPrivado();
+  if (priv.aberto) { await postarPrivado('fechar'); await lerPrivado(); return carregar().catch(() => {}); }
+  let erro = '';
+  for (;;) {                                                   // senha errada: a janela reabre com o motivo, até acertar ou cancelar
+    const senha = await Dialogo.perguntar(erro || 'As obras privadas ficam ocultas até você digitar a senha.', {titulo: 'Abrir modo privado', rotulo: 'Senha', senha: true, ok: 'Abrir'});
+    if (senha == null) return;
+    let j; try { j = await postarPrivado('abrir', {senha}); } catch (_) { j = {ok: false, erro: 'Sem conexão com o notebook.'}; }
+    if (j.ok) { await lerPrivado(); return carregar().catch(() => {}); }
+    erro = j.erro || 'Senha incorreta.';
+  }
+}
+$('privado-btn').addEventListener('click', alternarPrivado);
+
+/* ---- pesquisa nas traduções (a mesma da biblioteca do notebook) ---- */
+let buscaDlg = null, buscaSeq = 0, buscaT = 0;
+function trecho(s) { const p = el('span'); String(s).split(/(\[[^\]]*\])/).forEach((x) => { if (/^\[.*\]$/.test(x)) p.append(Object.assign(el('mark'), {textContent: x.slice(1, -1)})); else p.append(document.createTextNode(x)); }); return p; }
+function abrirBusca() {
+  if (!buscaDlg) {
+    buscaDlg = el('dialog'); buscaDlg.id = 'busca-dlg';
+    const corpo = el('div', 'corpo'), cab = el('header'), x = el('button', 'btn', '✕'); x.type = 'button'; x.setAttribute('aria-label', 'Fechar'); x.addEventListener('click', () => buscaDlg.close());
+    cab.append(el('h3', '', 'Pesquisar nas traduções'), x);
+    const caixa = el('input'); caixa.type = 'search'; caixa.placeholder = 'Texto da fala traduzida'; caixa.setAttribute('aria-label', 'Texto a pesquisar'); caixa.autocomplete = 'off';
+    const sel = el('select'); sel.setAttribute('aria-label', 'Limitar a uma obra');
+    const msg = el('p', 'suave'); msg.setAttribute('role', 'status'); const res = el('div', 'res');
+    async function buscar() {
+      const q = caixa.value.trim(), eu = ++buscaSeq;
+      if (q.length < 2) { res.replaceChildren(); msg.textContent = 'Digite ao menos 2 letras.'; return; }
+      msg.textContent = 'Pesquisando…';
+      try {
+        const r = await fetch('/api/busca?q=' + encodeURIComponent(q) + (sel.value ? '&obra=' + encodeURIComponent(sel.value) : ''), {cache: 'no-store'});
+        if (!r.ok) throw new Error('Não foi possível pesquisar agora.');
+        const j = await r.json(); if (eu !== buscaSeq) return;
+        msg.textContent = j.resultados.length ? `${j.resultados.length} resultado(s)${j.resultados.length >= 50 ? ' (os 50 mais relevantes)' : ''}.` : 'Nada encontrado.';
+        res.replaceChildren(...j.resultados.map((x) => {
+          const b = el('button'); b.type = 'button';
+          const info = el('div'); info.append(el('strong', '', `${x.obra} — ${x.rotulo}`), el('div', 'suave', `página ${x.pagina}`), trecho(x.trecho)); b.append(info);
+          b.addEventListener('click', () => { location.href = urlCap(x.rel) + '&pagina=' + x.pagina + '&inicio=1'; });
+          return b;
+        }));
+      } catch (e) { if (eu === buscaSeq) msg.textContent = e.message; }
+    }
+    caixa.addEventListener('input', () => { clearTimeout(buscaT); buscaT = setTimeout(buscar, 300); }); sel.addEventListener('change', buscar);
+    corpo.append(cab, caixa, sel, msg, res); buscaDlg.append(corpo); document.body.append(buscaDlg);
+    buscaDlg.addEventListener('click', (e) => { if (e.target === buscaDlg) buscaDlg.close(); });
+    buscaDlg._sel = sel;
+  }
+  buscaDlg._sel.replaceChildren(Object.assign(el('option'), {value: '', textContent: 'Todas as obras'}), ...dados.obras.map((o) => Object.assign(el('option'), {value: o.nome, textContent: o.nome})));
+  buscaDlg.showModal(); buscaDlg.querySelector('input').focus();
+}
+$('busca-btn').addEventListener('click', abrirBusca);
+
 function chip(texto, classe) { $('sync').textContent = texto; $('sync').className = 'chip ' + classe; }
 
 async function carregar() {
@@ -154,6 +214,8 @@ async function carregar() {
 }
 
 async function vigiar() {
+  if (priv.aberto && Date.now() >= priv.fim) { await lerPrivado(); await carregar().catch(() => {}); }   // o modo privado fechou sozinho: as obras privadas somem da lista
+  else if (priv.aberto) rotuloPriv();
   if (!document.hidden) {
     try {
       const r = await fetch('/api/versao', {cache: 'no-store'});
@@ -168,4 +230,4 @@ async function vigiar() {
 document.addEventListener('visibilitychange', () => { if (!document.hidden) vigiar_agora(); });
 function vigiar_agora() { fetch('/api/versao', {cache: 'no-store'}).then((r) => r.json()).then((j) => { if (j.versao !== dados.versao) carregar(); chip('Atualizado', 'ok'); }).catch(() => chip('Sem conexão com o notebook', 'erro')); }
 window.addEventListener('pageshow', () => { desenhar(); });
-carregar().catch(() => {}).finally(() => { vigiar(); });
+lerPrivado().then(() => carregar().catch(() => {})).finally(() => { vigiar(); });

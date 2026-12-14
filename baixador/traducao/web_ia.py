@@ -148,8 +148,9 @@ def _ordem(c: Dict[str, Any]) -> tuple:
 
 
 def _todos(raiz: Path) -> List[Dict[str, Any]]:
-    """Todos os capítulos da biblioteca (pela listagem em cache da própria biblioteca, que é barata de repetir)."""
-    return [{**c, "pasta": Path(raiz) / c["rel"], "obra": o["nome"]} for o in acervo.listar(Path(raiz))["obras"] for c in o["capitulos"]]
+    """Todos os capítulos da biblioteca, privadas incluídas (listagem em cache, barata de repetir). Uso interno: quem expõe o resultado (rotas) já barra
+    pedido de obra oculta e a resposta passa por `privado.limpar`; assim a tradução privada em andamento não some quando o modo privado fecha."""
+    return [{**c, "pasta": Path(raiz) / c["rel"], "obra": o["nome"]} for o in acervo.listar_tudo(Path(raiz))["obras"] for c in o["capitulos"]]
 
 
 def _concluido(c: Dict[str, Any]) -> bool:
