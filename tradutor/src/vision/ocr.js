@@ -1,5 +1,6 @@
 // Etapa 4a: lê o texto de cada região detectada na Etapa 3. Não traduz e não altera as páginas.
 import { refineBlock } from './refine.js';
+import { blocosDaLeitura } from './blocos.js';
 import { lowerHalf } from './seam.js';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -236,7 +237,7 @@ const clampBox = ([x, y, w, h], W, H) => {
 // Balão cortado entre duas imagens: junta as duas metades (a de baixo logo depois da de cima) e apaga de branco tudo o que
 // está fora do interior dos balões (contorno, rabinho, arte), então o recorte só tem texto, inclusive a linha que
 // cai bem na emenda e que nenhuma das duas páginas detecta sozinha.
-async function cropBalloonPair(unit, pages, load) {
+async function cropBalloonPair(unit, pages, load, info = {}) {
   const A = pages[unit.pageIndex], B = pages[unit.joinIndex];
   const bA = A.balloons.find((b) => b.id === unit.balloonId);
   const bB = B.balloons.find((b) => b.id === unit.join.balloonId);
@@ -269,15 +270,22 @@ async function cropBalloonPair(unit, pages, load) {
   const raw = sharp(data, { raw: { width: w, height: h, channels: 1 } });
   if (x2 < 0) return raw.png().toBuffer(); // sem tinta: devolve o recorte todo (a leitura sai vazia)
   const left = Math.max(0, x1 - PAD), top = Math.max(0, y1 - PAD);
+  // ponto do recorte → página (a de cima até upH, a de baixo depois): serve à separação dos blocos de texto
+  info.mapa = (cx, cy) => (top + cy < upH ? { page: A.number, x: x0 + left + cx, y: topA + top + cy } : { page: B.number, x: x0 + left + cx, y: top + cy - upH });
+  info.emenda = upH - top;
   return raw.extract({ left, top, width: Math.min(w, x2 + PAD + 1) - left, height: Math.min(h, y2 + PAD + 1) - top }).png().toBuffer();
 }
 
 // Recorte da unidade em tons originais (uma região ou duas costuradas pela emenda).
-export async function cropUnit(unit, pages, load) {
+export async function cropUnit(unit, pages, load, info = {}) {
   const img = await load(unit.pageIndex);
   const meta = await img.metadata();
-  if (!unit.join) return img.clone().extract(clampBox(unit.bbox, meta.width, meta.height)).png().toBuffer();
-  if (unit.join.balloon) return cropBalloonPair(unit, pages, load);
+  if (!unit.join) {
+    const c = clampBox(unit.bbox, meta.width, meta.height);
+    info.mapa = (cx, cy) => ({ page: unit.page, x: c.left + cx, y: c.top + cy });
+    return img.clone().extract(c).png().toBuffer();
+  }
+  if (unit.join.balloon) return cropBalloonPair(unit, pages, load, info);
   const other = await load(unit.joinIndex);
   const om = await other.metadata();
   const x0 = Math.min(unit.bbox[0], unit.join.bbox[0]);
@@ -289,6 +297,8 @@ export async function cropUnit(unit, pages, load) {
   const lowerH = Math.min(om.height, unit.join.bbox[1] + unit.join.bbox[3] + PAD);
   const lower = await other.clone().extract({ left, top: 0, width, height: lowerH }).png().toBuffer();
   const heights = [meta.height - top, lowerH];
+  info.mapa = (cx, cy) => (cy < heights[0] ? { page: unit.page, x: left + cx, y: top + cy } : { page: unit.join.page, x: left + cx, y: cy - heights[0] });
+  info.emenda = heights[0];
   const costurado = await sharp({ create: { width, height: heights[0] + heights[1], channels: 3, background: '#fff' } })
     .composite([{ input: upper, top: 0, left: 0 }, { input: lower, top: heights[0], left: 0 }])
     .png().toBuffer();
@@ -303,6 +313,16 @@ export async function cropUnit(unit, pages, load) {
   const meio = Math.max(24, Math.round(0.04 * width));
   manterSoTexto(g.data, g.info.width, g.info.height, caixas, [heights[0] - meio, heights[0] + meio], { altMaxFaixa: Math.max(80, 3.5 * meio) });
   return sharp(g.data, { raw: { width: g.info.width, height: g.info.height, channels: 1 } }).png().toBuffer();
+}
+
+// Palavras do Tesseract (na imagem preparada: ampliada e com margem de 24 px) → blocos de texto em coordenadas da página.
+async function blocosDoRecorteLido({ palavras, crop, preparado, mapa }) {
+  if (!palavras?.length || !mapa) return null;
+  const [c, p] = await Promise.all([sharp(crop).metadata(), sharp(preparado).metadata()]);
+  const escala = (p.width - 48) / c.width;
+  if (!(escala > 0)) return null;
+  const deVolta = palavras.map((w) => ({ ...w, box: w.box.map((v, i) => (i < 2 ? (v - 24) / escala : v / escala)) }));
+  return blocosDaLeitura(deVolta, (x, y) => mapa(x, y));
 }
 
 // Ajustes para o Tesseract: cinza, contraste, ampliação (letra pequena lê pior) e margem branca.
@@ -398,10 +418,14 @@ export async function ocrChapter(resultsFile, outDir, { lang = 'en', reader = la
     units = mergeOverlapping(units);
     for (const u of units) {
       const t1 = Date.now();
-      const crop = await cropUnit(u, pages, load);
+      const cropInfo = {};
+      const crop = await cropUnit(u, pages, load, cropInfo);
       const vertical = u.orientation === 'vertical';
-      let r = await reader.read(await prepare(crop), undefined, { vertical });
+      const preparado = await prepare(crop);
+      let r = await reader.read(preparado, undefined, { vertical });
       r.engine = 'Tesseract';
+      const palavras = r.palavras; // só a primeira leitura (recorte inteiro, sem variantes) serve para localizar os blocos
+      const textoInicial = r.text;
       const bruto = r.bruto ?? r.raw ?? r.text; // o que o Tesseract leu, antes de qualquer filtro ou resgate
       let motivoVazio = r.motivoVazio;
       let triedPaddle = false;
@@ -424,11 +448,14 @@ export async function ocrChapter(resultsFile, outDir, { lang = 'en', reader = la
       const poucas = lang === 'en' ? (r.text.match(/[A-Za-z]/g) ?? []).length <= 3 && realWords(r.text) < 0.6 : (r.text.match(/\p{L}/gu) ?? []).length <= 1;
       if (u.kind === 'free_text' && r.status !== 'ok' && poucas) { r = { text: '', status: 'vazio', confidence: 0, doubtful: [], engine: r.engine }; motivoVazio = 'texto-solto-com-poucas-letras'; } // 'roo', 'ANE': ruído, não texto
       if (u.detOnly && r.status !== 'ok' && !(crer(r) && (r.confidence ?? 0) >= 55)) { r = { text: '', status: 'vazio', confidence: 0, doubtful: [], engine: r.engine }; motivoVazio = 'regiao-so-do-detector-sem-texto-legivel'; } // região do detector sem texto legível: arte, não fala
+      // Mais de um bloco de texto no mesmo balão (balões ligados): guarda onde cada bloco está. Só vale se a leitura final é a da primeira passada.
+      const blocosDoRecorte = lang === 'en' && !vertical && r.engine === 'Tesseract' && r.text === textoInicial && r.status !== 'vazio' ? await blocosDoRecorteLido({ palavras, crop, preparado, mapa: cropInfo.mapa }) : null;
       peak = Math.max(peak, process.memoryUsage().rss);
       const entry = {
         id: u.id, page: u.page, file: u.file, kind: u.kind, balloonId: u.balloonId, textIds: u.textIds, bbox: u.bbox, source: u.detOnly ? 'etapa8' : 'etapa3',
         ...(u.separadaDoBalao != null ? { separadaDoBalao: u.separadaDoBalao } : {}), ...(u.balaoModelo ? { balaoModelo: u.balaoModelo } : {}), // Etapa 1/3: fala separada de balão que se toca; balão do modelo (só localização)
         orientation: u.orientation, joinedWith: u.join ? { page: u.join.page, textId: u.join.textId, ...(u.join.balloon ? { balloonId: u.join.balloonId } : {}), ...(u.join.virtual ? { polygon: u.join.polygon, bbox: u.join.bbox } : {}) } : null,
+        ...(blocosDoRecorte ? { blocos: blocosDoRecorte } : {}),
         text: r.text, ocrText: r.text, status: r.status, engine: r.engine, confidence: r.confidence, doubtful: r.doubtful ?? [], edited: false,
         // rastreabilidade: o que o Tesseract leu e, se a região saiu vazia, por quê (antes o texto lido sumia junto com o status)
         ...(bruto && bruto !== r.text ? { bruto } : {}), ...(r.status === 'vazio' ? { motivoVazio: motivoVazio ?? 'sem-palavra-valida' } : {}),
@@ -440,6 +467,7 @@ export async function ocrChapter(resultsFile, outDir, { lang = 'en', reader = la
         if (ignorados.length) log(`AVISO: correção de OCR da fala ${u.id} ignorada: ${ignorados[0].motivo}.`);
         else Object.assign(entry, { text: fixes[u.id], status: 'editado', edited: true });
       }
+      if (entry.edited) delete entry.blocos; // texto corrigido à mão: os blocos lidos não correspondem mais a ele
       out.push(entry);
       progresso({ etapa: 'etapa4a', feitas: out.length, total: units.length });
     }

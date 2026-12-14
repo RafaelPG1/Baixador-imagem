@@ -12,7 +12,7 @@ import os
 import re
 import stat
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from baixador.biblioteca import organizacao as org
 from baixador.nucleo.cache_arquivos import CachePorData
@@ -195,11 +195,60 @@ def _perfil(v: Any, largura: float, altura: float) -> List[List[float]]:
     return saida
 
 
-def _falas_usuario(pagina: Dict[str, Any], largura: float, altura: float) -> List[Dict[str, Any]]:
-    """Leitura do USUÁRIO: só o necessário para desenhar a tradução (caixa, cor, fonte, texto). Nada de original, status ou alerta."""
+def _medidas_das_paginas(traducao: Optional[Dict[str, Any]]) -> Dict[int, Tuple[float, float]]:
+    """número da página → (largura, altura), das páginas do traducao.json."""
+    saida: Dict[int, Tuple[float, float]] = {}
+    for p in (traducao or {}).get("pages", []):
+        if isinstance(p, dict) and isinstance(p.get("number"), int) and not isinstance(p.get("number"), bool):
+            saida[p["number"]] = (_num(p.get("width"), 0, 100000), _num(p.get("height"), 0, 100000))
+    return saida
+
+
+def _blocos_da_fala(u: Dict[str, Any], medidas: Dict[int, Tuple[float, float]]) -> Optional[Dict[int, List[Dict[str, Any]]]]:
+    """Balão com mais de um bloco de texto: uma fala por bloco, na página onde o bloco está (página → falas).
+    Tudo ou nada: qualquer bloco inválido (página desconhecida, caixa ruim, texto vazio) devolve None e a fala inteira é desenhada como sempre."""
+    r, blocos = u.get("render"), (u.get("render") or {}).get("blocos")
+    if not isinstance(r, dict) or r.get("mode") not in MODOS_ESCRITOS or not isinstance(blocos, list) or not 2 <= len(blocos) <= 4:
+        return None
+    saida: Dict[int, List[Dict[str, Any]]] = {}
+    for b in blocos:
+        if not isinstance(b, dict) or b.get("page") not in medidas or not isinstance(b.get("texto"), str) or not b["texto"].strip():
+            return None
+        largura, altura = medidas[b["page"]]
+        caixa = _caixa(b.get("box"), largura, altura)
+        if caixa is None:
+            return None
+        saida.setdefault(b["page"], []).append({
+            "modo": r["mode"], "caixa": caixa, "tinta": _cor(r.get("ink"), "#111111"), "contorno": _cor(r.get("stroke"), None), "fundo": _cor(r.get("bg"), None),
+            "fonteMax": round(_num(b.get("fonteMax"), 4, 600, _num(r.get("fontMax"), 4, 600, 40.0)), 1), "maiuscula": bool(r.get("upper")), "texto": b["texto"][:1200],
+            "perfil": [],
+        })
+    return saida
+
+
+def _blocos_por_pagina(traducao: Optional[Dict[str, Any]]) -> Dict[int, List[Dict[str, Any]]]:
+    """Falas de todos os blocos do capítulo, agrupadas pela página onde cada bloco deve ser escrito."""
+    medidas = _medidas_das_paginas(traducao)
+    saida: Dict[int, List[Dict[str, Any]]] = {}
+    for p in (traducao or {}).get("pages", []):
+        for u in ((p.get("units") if isinstance(p, dict) else None) or [])[:MAX_FALAS_POR_IMAGEM]:
+            partes = _blocos_da_fala(u, medidas) if isinstance(u, dict) else None
+            for pg, falas in (partes or {}).items():
+                saida.setdefault(pg, []).extend(falas)
+    return saida
+
+
+def _falas_usuario(pagina: Dict[str, Any], largura: float, altura: float, blocos: Optional[Dict[int, List[Dict[str, Any]]]] = None,
+                   medidas: Optional[Dict[int, Tuple[float, float]]] = None) -> List[Dict[str, Any]]:
+    """Leitura do USUÁRIO: só o necessário para desenhar a tradução (caixa, cor, fonte, texto). Nada de original, status ou alerta.
+
+    Fala de balão com vários blocos de texto (`render.blocos` válido) não é desenhada inteira: cada pedaço vai na região do seu bloco original,
+    inclusive na outra página quando o balão cruza a emenda (`blocos`: página → falas, vindo de `_blocos_por_pagina`)."""
     saida: List[Dict[str, Any]] = []
     for u in (pagina.get("units") or [])[:MAX_FALAS_POR_IMAGEM]:
         if not isinstance(u, dict) or not isinstance(u.get("render"), dict):
+            continue
+        if medidas and blocos is not None and _blocos_da_fala(u, medidas) is not None:
             continue
         r, texto = u["render"], u.get("translation")
         caixa = _caixa(r.get("box"), largura, altura)
@@ -210,6 +259,8 @@ def _falas_usuario(pagina: Dict[str, Any], largura: float, altura: float) -> Lis
             "fonteMax": round(_num(r.get("fontMax"), 4, 600, 40.0), 1), "maiuscula": bool(r.get("upper")), "texto": texto[:1200],
             "perfil": _perfil(r.get("perfil"), largura, altura),
         })
+    if medidas and blocos and isinstance(pagina.get("number"), int):
+        saida.extend(blocos.get(pagina["number"], []))
     return saida
 
 
@@ -323,6 +374,8 @@ def dados_do_capitulo(raiz: Path, rel: str, admin: bool = False) -> Optional[Dic
     nome_obra = d["obra"] or obra or ""
     traducao = _ler_traducao(pasta)
     por_arquivo = {p["file"]: p for p in (traducao or {}).get("pages", []) if isinstance(p, dict) and isinstance(p.get("file"), str)}
+    medidas = _medidas_das_paginas(traducao)
+    blocos = _blocos_por_pagina(traducao)
     imagens = []
     for n, nome in enumerate(nomes, 1):
         pagina = por_arquivo.get(nome)
@@ -332,7 +385,7 @@ def dados_do_capitulo(raiz: Path, rel: str, admin: bool = False) -> Optional[Dic
             item["medidas"] = [round(largura), round(altura)]
             if isinstance(pagina.get("patch"), str) and _PNG.match(pagina["patch"]):
                 item["patch"] = pagina["patch"]
-            item["falas"] = _falas_usuario(pagina, largura, altura)      # o que é desenhado: idêntico nos dois modos
+            item["falas"] = _falas_usuario(pagina, largura, altura, blocos, medidas)      # o que é desenhado: idêntico nos dois modos
             if admin:
                 item["conferencia"] = _falas_admin(pagina, largura, altura)
                 item["baloes"] = _baloes_admin(pagina)

@@ -27,7 +27,7 @@ export function readWords(tsv) {
     if (!text) continue;
     const n = text.replace(/[^A-Za-z0-9|]/g, '').length;
     const keep = /^[.?!…]+$/.test(text) || n >= 2 || (/^[IAa|][,.;:!?]*$/.test(text) && conf >= 50);
-    if (keep) words.push({ text, conf });
+    if (keep) words.push({ text, conf, box: [Number(c[6]), Number(c[7]), Number(c[8]), Number(c[9])] }); // caixa na imagem lida (px)
   }
   return words;
 }
@@ -65,11 +65,12 @@ export function toResult(words) {
   const raw = words.map((w) => w.text).join(' ');
   if (!hasText(words)) return { text: '', status: 'vazio', confidence: 0, raw, motivoVazio: words.length ? 'sem-palavra-valida' : 'nada-lido' };
   const fixed = words.map((w) => ({ ...w, text: fixWord(w.text, w.conf) }));
+  const palavras = fixed.map(({ text, conf, box }) => ({ text, conf, box })); // palavra a palavra, com a caixa: a Etapa 4a separa daí os blocos de texto do balão
   const text = fixed.map((w) => w.text).join(' ');
   const checked = fixed.filter((w) => letters(w.text).length >= 2);
   const shaky = checked.filter((w) => !isWord(letters(w.text)) || w.conf < 50 || /\d|\|/.test(w.text));
   const confidence = Math.round(fixed.reduce((s, w) => s + w.conf, 0) / fixed.length);
-  return { text, status: shaky.length ? 'revisar' : 'ok', confidence, doubtful: shaky.map((w) => w.text), raw };
+  return { text, status: shaky.length ? 'revisar' : 'ok', confidence, doubtful: shaky.map((w) => w.text), raw, palavras };
 }
 
 export function createMangaReader() {

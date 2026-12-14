@@ -12,6 +12,7 @@ import { PIPELINE_VERSION, STAGES, chapterState, manifestFile } from './chapters
 import { writeFileDurable } from '../duravel.js';
 import { PADRAO, normalizar } from '../idioma.js';
 import { gerarRastro } from '../vision/rastro.js';
+import { blocosDeRender } from '../vision/blocos.js';
 
 const REAL = { detect, refine: detectText, ocr: ocrChapter, translate: translateChapter, translateWeb, view: writeView, clean: cleanChapter, rastro: gerarRastro };
 
@@ -72,7 +73,8 @@ export async function processChapter(chapter, { engine, refazer = false, log: lo
     const patchOf = new Map(render.pages.map((r) => [r.file, r.patch]));
     await mkdir(at(leitor), { recursive: true });
     // páginas, balões e falas com os ids originais; a imagem original é a do Baixador (img/<arquivo>), não é copiada
-    const pages = view.pages.map(({ original, index, ...p }) => ({ ...p, patch: patchOf.get(p.file) ?? null, units: p.units.map((u) => ({ ...u, render: byId.get(u.id) ?? null })) }));
+    const tamanhos = Object.fromEntries(view.pages.map((p) => [p.number, { largura: p.width, altura: p.height }]));
+    const pages = view.pages.map(({ original, index, ...p }) => ({ ...p, patch: patchOf.get(p.file) ?? null, units: p.units.map(({ blocos, ...u }) => ({ ...u, render: comBlocos(blocos, u, byId.get(u.id) ?? null, tamanhos, p.number) })) }));
     await writeFile(file(leitor), JSON.stringify({ formato: 2, generatedAt: view.generatedAt, engine: view.engine ?? engine ?? null, provider: view.provider, counts: view.counts, warnings: view.warnings, pages }));
   });
   await step(rastro, () => (deps.rastro ?? gerarRastro)({
@@ -82,3 +84,10 @@ export async function processChapter(chapter, { engine, refazer = false, log: lo
   return { id: chapter.id, pages: st.pages.length };
 }
 
+
+// render.blocos: onde escrever cada pedaço da tradução quando o balão tem mais de um bloco de texto. Sem alinhamento seguro, fica sem (a fala inteira, como antes).
+function comBlocos(blocos, u, render, tamanhos, page) {
+  if (!render || !blocos) return render;
+  const lista = blocosDeRender({ blocos, translation: u.translation, page }, render, tamanhos);
+  return lista ? { ...render, blocos: lista } : render;
+}
