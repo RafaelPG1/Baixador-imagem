@@ -119,3 +119,25 @@ class RetomarParadas(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PrioridadeDoTradutor(unittest.TestCase):
+    def test_windows_roda_o_node_com_prioridade_abaixo_do_normal(self):
+        with mock.patch.object(executor.os, "name", "nt"), mock.patch.object(executor.subprocess, "CREATE_NO_WINDOW", 0x08000000, create=True), \
+                mock.patch.object(executor.subprocess, "CREATE_NEW_PROCESS_GROUP", 0x200, create=True):
+            flags = executor._opcoes_processo()["creationflags"]
+        self.assertTrue(flags & 0x00004000, "BELOW_NORMAL_PRIORITY_CLASS")
+        self.assertTrue(flags & 0x08000000, "continua sem janela")
+
+
+class CacheDoAguardando(unittest.TestCase):
+    def test_a_varredura_da_biblioteca_roda_uma_vez_por_janela_de_5_s(self):
+        from baixador.servidor import notebook
+        srv = type("S", (), {"raiz": Path(".")})()
+        with mock.patch.object(notebook.web_ia, "aguardando_da_biblioteca", return_value=[{"rel": "a/b"}]) as f:
+            for _ in range(20):
+                self.assertEqual(notebook._aguardando_em_cache(srv), [{"rel": "a/b"}])
+            self.assertEqual(f.call_count, 1)
+            with mock.patch.object(notebook.time, "monotonic", return_value=time.monotonic() + 6):
+                notebook._aguardando_em_cache(srv)
+            self.assertEqual(f.call_count, 2)

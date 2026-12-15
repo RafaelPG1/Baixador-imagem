@@ -96,6 +96,20 @@ def _abrir_no_sistema(caminho: Path) -> None:
         subprocess.Popen(["xdg-open", str(caminho)])
 
 
+
+_TTL_AGUARDANDO = 5.0
+
+
+def _aguardando_em_cache(servidor: Any) -> List[Dict[str, Any]]:
+    """`aguardando_da_biblioteca` varre a biblioteca inteira no disco (≈0,2 s com 2.400 capítulos) e a tela de Traduções pergunta a cada segundo:
+    isso roda ao lado da tradução e disputa CPU e disco com ela. A lista só muda quando alguém prepara ou conclui um capítulo, então 5 s de cache bastam."""
+    agora = time.monotonic()
+    guardado = getattr(servidor, "_aguardando_cache", None)
+    if guardado is None or agora - guardado[0] >= _TTL_AGUARDANDO:
+        guardado = (agora, web_ia.aguardando_da_biblioteca(servidor.raiz))
+        servidor._aguardando_cache = guardado
+    return guardado[1]
+
 class Manipulador(BaseHTTPRequestHandler):
     server_version = "Baixador"
     protocol_version = "HTTP/1.1"
@@ -397,7 +411,7 @@ class Manipulador(BaseHTTPRequestHandler):
             presentes = {i.get("rel") for i in estado["itens"]}
             estado["itens"] = estado["itens"] + [
                 {"nome": a["nome"], "rel": a["rel"], "estado": "aguardando", "etapa": "", "feitas": 1, "total": 1}
-                for a in web_ia.aguardando_da_biblioteca(self.server.raiz) if a["rel"] not in presentes  # type: ignore[attr-defined]
+                for a in _aguardando_em_cache(self.server) if a["rel"] not in presentes
             ]
             ocultas = {i["rel"] for i in estado["itens"] if privado.menciona(raiz, [i.get("rel")]) and i.get("estado") in ("fila", "traduzindo", "interrompido")}
             if ocultas:                                          # modo privado fechou no meio: a fila privada continua, só não é mostrada (nem o nome)

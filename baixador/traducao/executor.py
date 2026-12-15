@@ -55,7 +55,10 @@ class _AbortarFila(Exception):
 
 def _opcoes_processo() -> Dict[str, Any]:
     if os.name == "nt":
-        return {"creationflags": subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP}
+        # prioridade abaixo do normal: o tradutor usa todos os núcleos por horas; assim o resto do Windows (e a própria interface do Baixador) continua
+        # respondendo, sem tirar velocidade do tradutor quando o computador está livre. O Ollama é outro processo e não é afetado.
+        abaixo_do_normal = getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0x00004000)
+        return {"creationflags": subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP | abaixo_do_normal}
     return {"start_new_session": True}
 
 

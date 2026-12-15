@@ -65,7 +65,7 @@ export function createLocal({ model = 'translategemma:4b', url = 'http://127.0.0
             model,
             messages: [{ role: 'user', content: prompt(text, opts.source, opts.contexto) }],
             stream: true, // com stream o servidor responde na hora e não estoura o timeout de cabeçalho em textos longos
-            keep_alive: '10m',
+            keep_alive: '30m', // a leitura de um capítulo grande (etapas 3, 8 e 4a) passa de 9 min sem falar com o Ollama; com 10 min ele descarregaria o modelo e recarregaria no capítulo seguinte
             options: { ...sampling, num_ctx: 4096, num_predict: numPredictFor(text, opts.source) },
           }),
           signal: AbortSignal.any([AbortSignal.timeout(10 * 60_000), stop.signal]),
