@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { balaoProximo, distanciaDaCaixa, margemProxima, continuaFala } from '../src/vision/proximos.js';
+import { balaoProximo, distanciaDaCaixa, margemProxima, continuaFala, margemLegenda, classificarSoltos } from '../src/vision/proximos.js';
 import { buildUnits } from '../src/vision/ocr.js';
 
 // páginas reais do capítulo 017 (balões e textos da Etapa 8): p69/p70 têm balão com gradiente cujo polígono corta a fala no meio; p41 tem espinhos de grito
@@ -74,4 +74,43 @@ test('buildUnits: a linha ligada entra na unidade do balão (sem duplicar) e o d
   assert.equal(stats.proximosLista[0].distancia, 0);
   assert.ok(!units.some((u) => u.textIds.includes(900)), 'sfx fora');
   assert.ok(stats.foraLista.some((f) => f.textoId === 900 && f.tipo === 'sfx'));
+});
+
+// ---- legendas soltas ao lado do balão (capítulo 016, página 5): “What a pair of lungs.”, “Piercing my ears like a trumpet”, “Blaring right across the table”
+const p016 = JSON.parse(readFileSync(new URL('./fixtures/proximos-real/paginas-016.json', import.meta.url), 'utf8')).p5;
+const soltos016 = () => p016.texts.filter((t) => !t.balloonId && t.kind === 'free_text');
+
+test('margemLegenda: 15% da largura da página, nunca menos que a margem das falas', () => {
+  assert.equal(margemLegenda({ width: 800 }), 120);
+  assert.equal(margemLegenda({ width: 1000 }), 150);
+  assert.equal(margemLegenda({ width: 20 }), 5);
+});
+
+test('p5 do cap. 016: a legenda que toca o balão e a do mesmo bloco são ligadas; as linhas de uma legenda andam juntas', () => {
+  const c = classificarSoltos(p016, soltos016());
+  const por = (x, y) => c.get(soltos016().find((t) => t.bbox[0] === x && t.bbox[1] === y).id);
+  assert.equal(soltos016().length, 6);
+  assert.ok([...c.values()].every((v) => v.via), 'nenhuma linha das 3 legendas ficou de fora');
+  assert.deepEqual([...new Set([...c.values()].map((v) => v.via))].sort(), ['legenda', 'legenda-vizinha']);
+  assert.ok([...c.values()].some((v) => v.via === 'legenda-vizinha' && v.distancia > 200), '“Blaring…” entra por estar colada à legenda aceita, não por distância');
+});
+
+test('legenda: com só 5 px, 2 das 3 legendas ficam de fora; efeito sonoro e letra grande nunca entram', () => {
+  const so5 = classificarSoltos(p016, soltos016(), { margemLegenda: 5 });
+  assert.equal([...so5.values()].filter((v) => v.via).length, 2, '5 px: só as 2 linhas de “What a pair of lungs.” (2 de 6 caixas)');
+  const t = soltos016()[0];
+  assert.equal(classificarSoltos(p016, [{ ...t, kind: 'sfx' }]).get(t.id).motivo, 'efeito-sonoro');
+  assert.equal(classificarSoltos(p016, [{ ...t, bbox: [t.bbox[0], t.bbox[1], 300, 90] }]).get(t.id).motivo, 'letra-grande-demais-para-legenda');
+});
+
+test('buildUnits: legendas viram unidades próprias com o balão anotado e entram na ordem de leitura da página', () => {
+  const stats = {};
+  const units = buildUnits([JSON.parse(JSON.stringify(p016))], stats);
+  const legendas = units.filter((u) => u.proximoDoBalao);
+  assert.equal(legendas.length, 3);
+  assert.ok(legendas.every((u) => u.kind === 'free_text' && !u.balloonId));
+  const ys = units.map((u) => u.bbox[1]);
+  assert.deepEqual(ys, [...ys].sort((a, b) => a - b), 'ordem de cima para baixo');
+  assert.equal(stats.legendas, 6);
+  assert.equal(new Set(units.flatMap((u) => u.textIds)).size, units.flatMap((u) => u.textIds).length);
 });

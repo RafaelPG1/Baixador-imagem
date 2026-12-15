@@ -14,7 +14,7 @@ import { components, loadCv } from './detect.js';
 import { erode, fillPolygon } from './clean.js';
 import { progresso } from '../progresso.js';
 import { balaoDoTexto } from './regiao.js';
-import { balaoProximo } from './proximos.js';
+import { classificarSoltos } from './proximos.js';
 import { filtrarPorAncora } from './ancoras.js';
 import { separarPeloModelo } from './balao-do-modelo.js';
 import { FRACAO_MINIMA_NA_EMENDA, continuidadeNaEmenda, manterSoTexto, mesmaRegiao, repararAfunilamento, separarFalas } from './emenda-recorte.js';
@@ -132,18 +132,21 @@ const modeloDoTexto = (p, ts) => {
 // Texto cortado pela emenda (continues "next"/"prev") vira uma unidade só, lida numa imagem costurada.
 // `stats.fora` conta os textos soltos/efeitos descartados por estarem fora de qualquer balão (+5 px): arte, não fala.
 export function buildUnits(pages, stats = {}, opcoesProximo = {}) {
-  pages = pages.map((p) => ({ ...p, texts: p.texts.flatMap((t) => {
-    if (t.balloonId || t.continues || !['free_text', 'sfx'].includes(t.kind)) return [t]; // texto cortado na emenda continua: a outra metade pode estar no balão
-    let b = balaoDoTexto(p.balloons, t.bbox, { W: p.width, H: p.height }), detector = t.detector ?? 'margem';
-    let motivo = 'texto-solto-fora-de-balao';
-    if (!b) { // centro fora do polígono: ainda pode ser a linha de uma fala que toca o contorno (proximos.js)
-      const prox = balaoProximo(p, t, opcoesProximo);
-      if (prox.balloon) { b = prox.balloon; detector = t.detector ?? 'proximo'; (stats.proximosLista ??= []).push({ pagina: p.number, arquivo: p.file, textoId: t.id, bbox: t.bbox, balaoId: b.id, distancia: prox.distancia, margem: prox.margem }); stats.proximos = (stats.proximos ?? 0) + 1; }
-      else motivo = prox.motivo === 'longe-do-balao' ? motivo : `${motivo}:${prox.motivo}`;
-    }
-    if (!b) { stats.fora = (stats.fora ?? 0) + 1; (stats.foraLista ??= []).push({ pagina: p.number, arquivo: p.file, textoId: t.id, tipo: t.kind, origem: t.detector ?? 'etapa3', bbox: t.bbox, motivo }); return []; }
-    return [{ ...t, kind: b.kind === 'narration' ? 'narration' : 'balloon_text', balloonId: b.id, detector }];
-  }) }));
+  pages = pages.map((p) => {
+    const soltos = p.texts.filter((t) => !t.balloonId && !t.continues && ['free_text', 'sfx'].includes(t.kind));
+    const longe = soltos.filter((t) => !balaoDoTexto(p.balloons, t.bbox, { W: p.width, H: p.height })); // centro fora do polígono (+5 px): só estes passam por proximos.js
+    const cls = classificarSoltos(p, longe, opcoesProximo);
+    const texts = p.texts.flatMap((t) => {
+      if (!soltos.includes(t)) return [t];
+      const b = balaoDoTexto(p.balloons, t.bbox, { W: p.width, H: p.height });
+      if (b) return [{ ...t, kind: b.kind === 'narration' ? 'narration' : 'balloon_text', balloonId: b.id, detector: t.detector ?? 'margem' }];
+      const c = cls.get(t.id);
+      if (c?.via === 'fala') { (stats.proximosLista ??= []).push({ pagina: p.number, arquivo: p.file, textoId: t.id, bbox: t.bbox, via: 'fala', balaoId: c.balloon.id, distancia: c.distancia, margem: c.margem }); stats.proximos = (stats.proximos ?? 0) + 1; return [{ ...t, kind: c.balloon.kind === 'narration' ? 'narration' : 'balloon_text', balloonId: c.balloon.id, detector: t.detector ?? 'proximo' }]; }
+      if (c?.via) { (stats.proximosLista ??= []).push({ pagina: p.number, arquivo: p.file, textoId: t.id, bbox: t.bbox, via: c.via, balaoId: c.balloon.id, distancia: c.distancia, margem: c.margem }); stats.legendas = (stats.legendas ?? 0) + 1; return [{ ...t, detector: t.detector ?? 'proximo', proximoDoBalao: { balaoId: c.balloon.id, distancia: c.distancia, via: c.via } }]; }
+      stats.fora = (stats.fora ?? 0) + 1; (stats.foraLista ??= []).push({ pagina: p.number, arquivo: p.file, textoId: t.id, tipo: t.kind, origem: t.detector ?? 'etapa3', bbox: t.bbox, motivo: c?.motivo && c.motivo !== 'longe-do-balao' ? `texto-solto-fora-de-balao:${c.motivo}` : 'texto-solto-fora-de-balao' }); return [];
+    });
+    return { ...p, texts };
+  });
   const units = [];
   const pairs = balloonPairs(pages);
   const inPair = new Set([...pairs].flatMap(([k, v]) => [k, `${v.index}:${v.balloon.id}`])); // balões que são metade de um balão cortado
@@ -169,7 +172,7 @@ export function buildUnits(pages, stats = {}, opcoesProximo = {}) {
     for (const t of p.texts) {
       if (shared.has(`${i}:${t.id}`)) continue;
       if ((p.balloons ?? []).some((b) => b.virtual && t.bbox[0] + t.bbox[2] / 2 >= b.bbox[0] && t.bbox[0] + t.bbox[2] / 2 <= b.bbox[0] + b.bbox[2] && t.bbox[1] + t.bbox[3] / 2 <= b.bbox[3])) continue; // pedaço do texto na metade de baixo achada na emenda
-      if (t.kind === 'free_text' && !t.balloonId && !t.continues) { if (!insideReadBalloon(p, t)) loose.push(t); else (stats.foraLista ??= []).push({ pagina: p.number, arquivo: p.file, textoId: t.id, tipo: t.kind, origem: t.detector ?? 'etapa3', bbox: t.bbox, motivo: 'franja-do-contorno-de-balao-ja-lido' }); continue; }
+      if (t.kind === 'free_text' && !t.balloonId && !t.continues) { if (t.proximoDoBalao || !insideReadBalloon(p, t)) loose.push(t); else (stats.foraLista ??= []).push({ pagina: p.number, arquivo: p.file, textoId: t.id, tipo: t.kind, origem: t.detector ?? 'etapa3', bbox: t.bbox, motivo: 'franja-do-contorno-de-balao-ja-lido' }); continue; }
       if (BALLOON_TEXT.includes(t.kind) && t.balloonId && [...pairs].some(([k, v]) => v.index === i && v.balloon.id === t.balloonId)) continue; // metade de baixo: vai na unidade da página de cima
       const solo = !t.balloonId || !['balloon_text', 'narration'].includes(t.kind);
       const key = solo ? `t${t.id}` : `b${t.balloonId}`;
@@ -205,6 +208,7 @@ export function buildUnits(pages, stats = {}, opcoesProximo = {}) {
         separadas.set(k2, bid);
       }
     }
+    const antes = units.length;
     for (const [key, ts] of byBalloon) {
       const first = ts[0];
       const link = ts.find((t) => t.partner);
@@ -218,6 +222,7 @@ export function buildUnits(pages, stats = {}, opcoesProximo = {}) {
         kind: separadas.has(key) ? 'free_text' : key.startsWith('b') ? (first.kind === 'narration' ? 'narration' : 'balloon') : first.kind,
         balloonId: separadas.has(key) ? null : first.balloonId ?? null,
         ...(separadas.has(key) ? { separadaDoBalao: separadas.get(key) } : {}),
+        ...(ts.find((t) => t.proximoDoBalao) ? { proximoDoBalao: ts.find((t) => t.proximoDoBalao).proximoDoBalao } : {}), // legenda solta ao lado do balão (proximos.js)
         textIds: ts.map((t) => t.id),
         detOnly: ts.every((t) => t.detector === 'det' && t.kind !== 'balloon_text' && t.kind !== 'narration'), // achado só pelo detector da Etapa 8
         bbox: union(ts.map((t) => t.bbox)),
@@ -230,6 +235,8 @@ export function buildUnits(pages, stats = {}, opcoesProximo = {}) {
         joinIndex: pair ? pair.index : link ? link.partner.index : null,
       });
     }
+    // legendas ligadas ao balão entram na ordem de leitura da página (de cima para baixo, esquerda para direita), não no fim
+    if (units.slice(antes).some((u) => u.proximoDoBalao)) units.splice(antes, units.length - antes, ...units.slice(antes).sort((a, b) => a.bbox[1] - b.bbox[1] || a.bbox[0] - b.bbox[0]));
   }
   // texto que continua da página anterior mas sem par na etapa de unidades mantém a unidade própria (ver "shared")
   return units;
@@ -381,7 +388,7 @@ const crerCjk = (r) => r.status === 'ok' || (r.status === 'revisar' && (r.confid
 const qualCjk = (r) => (r.status === 'ok' ? 1000 : 0) + 0.5 * (r.confidence ?? 0) - 20 * (r.doubtful?.length ?? 0);
 
 // `lang`: idioma original ('en' é o padrão e roda exatamente como sempre; 'ja' e 'ko' usam o leitor de ocr/cjk.js, sem o PaddleOCR).
-export async function ocrChapter(resultsFile, outDir, { lang = 'en', reader = lang === 'en' ? createMangaReader() : createCjkReader(lang), paddle, log = console.log } = {}) {
+export async function ocrChapter(resultsFile, outDir, { lang = 'en', reader = lang === 'en' ? createMangaReader() : createCjkReader(lang), paddle, proximos = {}, log = console.log } = {}) {
   const crer = lang === 'en' ? believable : crerCjk, qual = lang === 'en' ? quality : qualCjk;
   const results = JSON.parse(await readFile(resultsFile, 'utf8'));
   const base = path.dirname(resultsFile);
@@ -403,7 +410,7 @@ export async function ocrChapter(resultsFile, outDir, { lang = 'en', reader = la
   };
   await completePairs(pages, load);
   const gate = {};
-  let units = buildUnits(pages, gate);
+  let units = buildUnits(pages, gate, proximos);
   if (gate.fora) log(`${gate.fora} texto(s) solto(s) fora dos balões ignorado(s) (só se lê dentro do balão, ou a até 5 px dele)`);
   if (lang !== 'en') paddle = null;
   else {
@@ -420,7 +427,9 @@ export async function ocrChapter(resultsFile, outDir, { lang = 'en', reader = la
     for (const u of units) {
       if (u.kind !== 'free_text' || u.join) continue;
       if (gray.index !== u.pageIndex) { const r = await (await load(u.pageIndex)).clone().greyscale().raw().toBuffer({ resolveWithObject: true }); gray = { index: u.pageIndex, data: r.data, W: r.info.width, H: r.info.height }; }
-      u.bbox = refineBlock(gray.data, gray.W, gray.H, u.bbox);
+      const refinada = refineBlock(gray.data, gray.W, gray.H, u.bbox);
+      // legenda ao lado do balão: a caixa não cresce para o texto do balão vizinho (a tinta de "BIT." colada em "What a" virava "DNEY IT.")
+      u.bbox = u.proximoDoBalao ? [Math.max(refinada[0], u.bbox[0] - 6), Math.max(refinada[1], u.bbox[1] - 6), 0, 0].map((v, i, a) => (i < 2 ? v : [Math.min(refinada[0] + refinada[2], u.bbox[0] + u.bbox[2] + 6) - a[0], Math.min(refinada[1] + refinada[3], u.bbox[1] + u.bbox[3] + 6) - a[1]][i - 2])) : refinada;
     }
     units = mergeOverlapping(units);
     for (const u of units) {
@@ -460,7 +469,7 @@ export async function ocrChapter(resultsFile, outDir, { lang = 'en', reader = la
       peak = Math.max(peak, process.memoryUsage().rss);
       const entry = {
         id: u.id, page: u.page, file: u.file, kind: u.kind, balloonId: u.balloonId, textIds: u.textIds, bbox: u.bbox, source: u.detOnly ? 'etapa8' : 'etapa3',
-        ...(u.separadaDoBalao != null ? { separadaDoBalao: u.separadaDoBalao } : {}), ...(u.balaoModelo ? { balaoModelo: u.balaoModelo } : {}), // Etapa 1/3: fala separada de balão que se toca; balão do modelo (só localização)
+        ...(u.separadaDoBalao != null ? { separadaDoBalao: u.separadaDoBalao } : {}), ...(u.proximoDoBalao ? { proximoDoBalao: u.proximoDoBalao } : {}), ...(u.balaoModelo ? { balaoModelo: u.balaoModelo } : {}), // Etapa 1/3: fala separada de balão que se toca; balão do modelo (só localização)
         orientation: u.orientation, joinedWith: u.join ? { page: u.join.page, textId: u.join.textId, ...(u.join.balloon ? { balloonId: u.join.balloonId } : {}), ...(u.join.virtual ? { polygon: u.join.polygon, bbox: u.join.bbox } : {}) } : null,
         ...(blocosDoRecorte ? { blocos: blocosDoRecorte } : {}),
         text: r.text, ocrText: r.text, status: r.status, engine: r.engine, confidence: r.confidence, doubtful: r.doubtful ?? [], edited: false,
@@ -482,7 +491,7 @@ export async function ocrChapter(resultsFile, outDir, { lang = 'en', reader = la
     await reader.close();
   }
   const byPage = results.pages.map((p) => ({ number: p.number, file: p.file, units: out.filter((o) => o.page === p.number && o.file === p.file) }));
-  const stats = { units: out.length, ...(gate.fora ? { foraDoBalao: gate.fora } : {}), ...(gate.proximos ? { textosProximosDoBalao: gate.proximos } : {}), ms: Date.now() - t0, peakRssMB: Math.round(peak / 1048576), byStatus: out.reduce((m, o) => ({ ...m, [o.status]: (m[o.status] ?? 0) + 1 }), {}) };
+  const stats = { units: out.length, ...(gate.fora ? { foraDoBalao: gate.fora } : {}), ...(gate.proximos ? { textosProximosDoBalao: gate.proximos } : {}), ...(gate.legendas ? { legendasProximasDoBalao: gate.legendas } : {}), ms: Date.now() - t0, peakRssMB: Math.round(peak / 1048576), byStatus: out.reduce((m, o) => ({ ...m, [o.status]: (m[o.status] ?? 0) + 1 }), {}) };
   const doc = { generatedAt: new Date().toISOString(), source: path.relative(outDir, resultsFile).split(path.sep).join('/'), ...(lang !== 'en' ? { idioma: lang } : {}), stats, ...(gate.foraLista?.length ? { descartes: gate.foraLista } : {}), ...(gate.proximosLista?.length ? { proximos: gate.proximosLista } : {}), pages: byPage };
   if (lang !== 'en') doc.stats.semTexto = out.length - out.filter((o) => o.status !== 'vazio' && o.text).length;
   const avisos = avisosDoOcr({ out, lang });

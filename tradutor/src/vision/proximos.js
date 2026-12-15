@@ -9,6 +9,12 @@
 //   3. continuar uma fala que o balão já tem: sobrepor na horizontal uma linha dele e ficar a menos de ~1 linha de altura dela;
 //   4. ter tamanho de texto (não é espinho do contorno, fio de cabelo, ponto).
 // A limpeza continua autorizada só dentro do polígono (+MARGEM): a linha ligada é lida e traduzida, e a tradução vai por cima do original.
+//
+// Segunda via (legenda): narração/pensamento escrito solto ao lado do balão, em letra fina e sem caixa (“What a pair of lungs.”). Não continua
+// nenhuma fala do balão, então vira unidade própria, com o balão mais próximo anotado (`proximoDoBalao`), lida e traduzida no lugar do original.
+// Precisa de texto solto (não efeito), em linha (≥ 40 px de largura e mais larga que alta), com altura de letra de texto (≤ 7% da largura da página), a até `margemLegenda` px do contorno, OU colado
+// (≤ 5 alturas de linha, mesma faixa horizontal, altura parecida) a outra legenda aceita da mesma página. Quem decide se é mesmo uma frase legível
+// é o OCR (2+ palavras lidas com segurança): letreiro coreano e arte que o detector confundiu com texto caem ali, não aqui.
 import { MARGEM, distanciaAoContorno, inPolygon } from './regiao.js';
 
 const AMOSTRAS = 8;
@@ -62,4 +68,60 @@ export function balaoProximo(page, t, opcoes = {}) {
     if (!melhor || d < melhor.distancia) melhor = { balloon: b, distancia: Math.round(d), margem };
   }
   return melhor ?? { motivo: algumaPerto ? 'nao-continua-fala-do-balao' : 'longe-do-balao' };
+}
+
+// Distância máxima (px) para a legenda solta: 15% da largura da página (120 px em 800), nunca menos que a margem das falas.
+export function margemLegenda(page) {
+  return Math.max(MARGEM, Math.round(0.15 * (page.width ?? 800)));
+}
+
+const alturaDeTexto = (page, h) => h <= 0.07 * (page.width ?? 800);
+const caixaDeTexto = ([, , w, h]) => !(w < 16 || h < 12 || w * h < 300 || w < 0.3 * h);
+const caixaDeLegenda = ([, , w, h]) => w >= 40 && w >= 1.2 * h; // legenda é palavra(s) em linha: ponto, ornamento e letra solta ficam de fora
+
+// Classifica os textos soltos (free_text/sfx sem balão) que a regra do centro (balaoDoTexto) não ligou.
+// Devolve Map(id → { via: 'fala' | 'legenda' | 'legenda-vizinha', balloon, distancia, margem } | { motivo }).
+export function classificarSoltos(page, soltos, opcoes = {}) {
+  const out = new Map();
+  const aceitos = [];
+  const porDistancia = [];
+  for (const t of soltos) {
+    const fala = balaoProximo(page, t, opcoes);
+    if (fala.balloon) { out.set(t.id, { via: 'fala', ...fala }); continue; }
+    if (t.kind !== 'free_text' || !caixaDeTexto(t.bbox) || !caixaDeLegenda(t.bbox) || !alturaDeTexto(page, t.bbox[3])) { out.set(t.id, { motivo: fala.motivo === 'efeito-sonoro' ? fala.motivo : t.kind !== 'free_text' || !caixaDeTexto(t.bbox) ? fala.motivo : !caixaDeLegenda(t.bbox) ? 'caixa-nao-parece-legenda' : 'letra-grande-demais-para-legenda' }); continue; }
+    let perto = null;
+    const margem = opcoes.margemLegenda ?? margemLegenda(page);
+    for (const b of page.balloons ?? []) {
+      if (!b.polygon?.length || b.virtual) continue;
+      const d = distanciaDaCaixa(t.bbox, b.polygon);
+      if (d <= margem && (!perto || d < perto.distancia)) perto = { balloon: b, distancia: Math.round(d), margem };
+    }
+    if (perto) { const r = { via: 'legenda', ...perto }; out.set(t.id, r); aceitos.push([t, r]); } else porDistancia.push(t);
+  }
+  // Linhas da MESMA legenda (colada, até 1,2 linha de folga, mesma faixa) herdam o balão da linha que passou; depois, uma legenda vizinha do mesmo
+  // bloco (≤ 5 linhas, mesma faixa, altura de letra parecida) herda dela, e as linhas desta também. Um salto de bloco só.
+  const colada = (a, t) => { const h = Math.max(a.bbox[3], t.bbox[3]); return Math.max(a.bbox[1], t.bbox[1]) - Math.min(a.bbox[1] + a.bbox[3], t.bbox[1] + t.bbox[3]) <= 1.2 * h && sobreposicaoX(a.bbox, t.bbox) >= 0.4 * Math.min(a.bbox[2], t.bbox[2]) && Math.min(a.bbox[3], t.bbox[3]) >= 0.6 * h; };
+  const vizinha = (a, t) => { const h = Math.max(a.bbox[3], t.bbox[3]); return Math.max(a.bbox[1], t.bbox[1]) - Math.min(a.bbox[1] + a.bbox[3], t.bbox[1] + t.bbox[3]) <= 5 * h && sobreposicaoX(a.bbox, t.bbox) >= 0.4 * Math.min(a.bbox[2], t.bbox[2]) && Math.min(a.bbox[3], t.bbox[3]) >= 0.6 * h; };
+  const herdar = (regra, via) => { // devolve quantas linhas entraram
+    let n = 0, mudou = true;
+    while (mudou) {
+      mudou = false;
+      for (const t of porDistancia) {
+        if (out.has(t.id)) continue;
+        const dono = aceitos.find(([a]) => regra(a, t));
+        if (!dono) continue;
+        const r = { via, balloon: dono[1].balloon, distancia: Math.round(distanciaDaCaixa(t.bbox, dono[1].balloon.polygon)), margem: dono[1].margem };
+        out.set(t.id, r); aceitos.push([t, r]); mudou = true; n++;
+      }
+    }
+    return n;
+  };
+  herdar(colada, 'legenda');
+  const sementes = aceitos.length;
+  const novos = [];
+  for (const t of porDistancia) { if (out.has(t.id)) continue; const dono = aceitos.slice(0, sementes).find(([a]) => vizinha(a, t)); if (dono) { const r = { via: 'legenda-vizinha', balloon: dono[1].balloon, distancia: Math.round(distanciaDaCaixa(t.bbox, dono[1].balloon.polygon)), margem: dono[1].margem }; out.set(t.id, r); novos.push([t, r]); } }
+  aceitos.push(...novos);
+  herdar(colada, 'legenda-vizinha');
+  for (const t of porDistancia) if (!out.has(t.id)) out.set(t.id, { motivo: 'longe-do-balao' });
+  return out;
 }

@@ -44,6 +44,9 @@ class ErroTraducao(ErroBaixador):
     """Falha esperada da tradução, com mensagem pronta para o usuário."""
 
 
+TRAVADA_S = 600                       # sem sinal do tradutor por tanto tempo: a interface avisa que parou e oferece retomar
+
+
 class _AbortarFila(Exception):
     """O motor (ou o Node) não está utilizável: continuar só repetiria o erro nos capítulos seguintes."""
 
@@ -206,6 +209,7 @@ class TarefaTraducao:
         self._arquivo_fila: Optional[Path] = None   # `dados/fila.json`: o que falta traduzir sobrevive ao fechar o programa
         self._fila_salva: Optional[str] = None
         self._ultimo_salvar = 0.0
+        self._atividade = 0.0           # último sinal de vida do tradutor (linha de log ou andamento): detecta tradução travada
         self._duracoes: Dict[str, List[float]] = {}  # segundos por capítulo, por motor (estimativa de término)
 
     # -- início
@@ -290,7 +294,7 @@ class TarefaTraducao:
         self.capitulos = sum(it["estado"] not in ("aguardando", "interrompido") for it in vivos)
         self.inicio, self.fim, self.erro, self.resumo = time.time(), 0.0, None, None
         self.pasta = next((self._pastas[k] for k, it in enumerate(self.itens) if it["estado"] == "fila"), self._pastas[0])
-        self._cfg, self._fechada = cfg, False
+        self._cfg, self._fechada, self._atividade = cfg, False, time.time()
         self._parar, self._parar_item, self._pulados = threading.Event(), threading.Event(), set()
         self._thread = threading.Thread(target=self._rodar, args=(self._pastas, cfg), daemon=True)   # `_pastas` é a mesma lista dos itens: pode crescer
         self._thread.start()
@@ -387,7 +391,7 @@ class TarefaTraducao:
     def _instantaneo_da_fila(self) -> str:
         pend = []
         for it in self.itens:
-            if it.get("oculto") or it["estado"] not in ("fila", "traduzindo", "interrompido", "falhou"):
+            if it.get("oculto") or (it["estado"] not in ("fila", "traduzindo", "interrompido", "falhou") and not (it["estado"] == "cancelado" and it.get("parada"))):
                 continue
             r = {"rel": it["rel"]}
             if it["estado"] == "falhou":
@@ -476,17 +480,18 @@ class TarefaTraducao:
                     return "andamento"
         return ""
 
-    def tentar_novamente(self, rel: str = "") -> int:
+    def tentar_novamente(self, rel: Any = "") -> int:
         """Refaz os capítulos da tarefa que terminaram cancelados ou com erro (só o `rel`, se informado). Devolve quantos.
 
         Reaproveita a pasta de cada item e o motor/modelo da tarefa original. Com uma tradução em andamento, os capítulos
         entram no fim da fila dela (nada que está rodando é interrompido); sem tradução em andamento, começa uma nova só com eles.
         Um capítulo que já está na fila ou sendo traduzido nunca entra duas vezes."""
+        alvo = {rel} if isinstance(rel, str) and rel else set(rel or [])      # um capítulo, vários ou (vazio) todos
         with self._lock:
             ativos = {it["rel"] for it in self.itens if it["estado"] in ("fila", "traduzindo")}
             novos: List[Tuple[int, Path]] = []
             for k, it in enumerate(self.itens):
-                if it["estado"] not in ("cancelado", "falhou") or it.get("oculto") or (rel and it["rel"] != rel):
+                if it["estado"] not in ("cancelado", "falhou") or it.get("oculto") or (alvo and it["rel"] not in alvo):
                     continue
                 if it["rel"] in ativos or not self._pastas[k].is_dir():
                     continue
@@ -529,9 +534,50 @@ class TarefaTraducao:
                 self.feitas = self.total = self.prontos = self.capitulos = 0
             return n
 
+    # -- retomar o que parou
+    def _sem_andamento(self) -> Optional[int]:
+        """Segundos sem nenhum sinal do tradutor, só quando há um capítulo sendo traduzido e o tempo passou de TRAVADA_S; senão None."""
+        if self.estado != "executando" or self._parar.is_set() or not self._atividade or not any(it["estado"] == "traduzindo" for it in self.itens):
+            return None
+        parado = int(time.time() - self._atividade)
+        return parado if parado >= TRAVADA_S else None
+
+    def retomar_paradas(self, rels: Any = None, recomecar: bool = False) -> Dict[str, int]:
+        """Botão "Retomar traduções": volta para a fila, sem duplicar, o que parou: interrompidos (programa fechado), cancelados e com erro
+        (só os `rels`, se informado) e o capítulo travado em andamento. O que já está pronto nunca é tocado. A retomada continua de onde parou
+        (etapas e lotes prontos ficam em cache no disco). `recomecar`: antes, descarta só os restos da tentativa interrompida (`traducao.nova`);
+        a tradução já publicada do capítulo continua valendo até a nova ficar pronta."""
+        with self._lock:
+            quais = [it for it in self.itens if not it.get("oculto") and it.get("rel") and (not rels or it["rel"] in rels)]
+            travado = self._sem_andamento() is not None
+            if recomecar:
+                for k, it in enumerate(self.itens):
+                    if it in quais and (it["estado"] in ("interrompido", "cancelado", "falhou") or (travado and it["estado"] == "traduzindo")) and self._pastas[k].is_dir():
+                        resto = self._pastas[k] / "traducao.nova"
+                        if resto.is_dir() and not resto.is_symlink() and it["estado"] != "traduzindo":
+                            shutil.rmtree(resto, ignore_errors=True)
+            n_parados = sum(it["estado"] == "interrompido" for it in quais)
+            n_refazer = sum(it["estado"] in ("cancelado", "falhou") for it in quais)
+            out = {"retomados": 0, "refeitos": 0, "travados": 0}
+            if n_parados:
+                out["retomados"] = self.retomar([it["rel"] for it in quais if it["estado"] == "interrompido"])
+            if n_refazer:
+                try:
+                    out["refeitos"] = self.tentar_novamente([it["rel"] for it in quais if it["estado"] in ("cancelado", "falhou")])
+                except ErroTraducao:
+                    pass
+            if travado:                                         # o Node não dá sinal há muito tempo: encerra e põe o capítulo no fim da fila
+                for it in self.itens:
+                    if it["estado"] == "traduzindo" and it in quais:
+                        it["reenfileirar"] = True
+                        self._parar_item.set()
+                        out["travados"] += 1
+            return out
+
     # -- andamento
     def _registrar(self, mensagem: str) -> None:
         with self._lock:
+            self._atividade = time.time()
             if len(self.log) < 2000:
                 self.log.append(mensagem)
         if mensagem.startswith(("Erro", "O Ollama", "O modelo", "A tradução", "Não foi possível")):
@@ -539,6 +585,7 @@ class TarefaTraducao:
 
     def _item(self, indice: int, **campos: Any) -> None:
         with self._lock:
+            self._atividade = time.time()
             if 0 <= indice < len(self.itens):
                 self.itens[indice].update(campos)
                 if "estado" in campos:
@@ -558,12 +605,14 @@ class TarefaTraducao:
                 soma += 1.0 if it["estado"] in ("pronto", "falhou", "aguardando") else (fracao if k == indice else it["feitas"] / ESCALA)
             self.feitas = int(ESCALA * soma / len(ativos))
 
-    def _encerrar_fila(self, pendente: str) -> None:
+    def _encerrar_fila(self, pendente: str, por_erro: bool = False) -> None:
         with self._lock:
             self._fechada = True
             for it in self.itens:
                 if it["estado"] in ("fila", "traduzindo"):
                     it["estado"] = pendente
+                    if pendente == "cancelado" and por_erro:
+                        it["parada"] = True                         # a fila parou por erro (não por "Cancelar tradução"): sobrevive ao fechar o programa e dá para retomar
             self.fim = time.time()
             self._salvar_fila()
 
@@ -658,6 +707,11 @@ class TarefaTraducao:
                     self._item(indice, estado="cancelado", etapa="")
                     with self._lock:
                         self.capitulos = max(0, self.capitulos - 1)
+                        if self.itens[indice].pop("reenfileirar", False):     # estava travado: volta ao fim da fila e segue de onde parou
+                            self.itens[indice]["estado"] = "refeito"
+                            self.itens.append({"nome": self._nome_item(pasta), "rel": self.itens[indice]["rel"], "estado": "fila", "etapa": "", "feitas": 0, "total": ESCALA})
+                            self._pastas.append(pasta)
+                            self.capitulos += 1
                     self._parar_item.clear()
                     continue
                 if desfecho == "aguardando":                       # motor "web": textos prontos, a tradução vem de fora
@@ -693,11 +747,11 @@ class TarefaTraducao:
             self._registrar(f"Concluído: {falas} fala(s) em {self.prontos} capítulo(s); {revisar} para revisar, {erros} com erro."
                             + (f" {self.aguardando} capítulo(s) esperam a tradução da IA na web." if self.aguardando else ""))
         except _AbortarFila as erro:
-            self._encerrar_fila("cancelado")
+            self._encerrar_fila("cancelado", por_erro=True)
             with self._lock:
                 self.estado, self.erro = "erro", str(erro)
         except ErroTraducao as erro:
-            self._encerrar_fila("cancelado")
+            self._encerrar_fila("cancelado", por_erro=not self._parar.is_set())
             with self._lock:
                 self.estado, self.erro = "erro", str(erro)
             self._registrar(str(erro))
@@ -802,7 +856,7 @@ class TarefaTraducao:
                 "log": self.log[desde_log:], "log_total": len(self.log), "resumo": self.resumo,
                 "prontos": self.prontos, "capitulos": self.capitulos, "aguardando": self.aguardando, "modo": self.modo,
                 "cancelando": self.estado == "executando" and self._parar.is_set(), "avisos": list(self.avisos), "eta": self._estimativa(),
-                "itens": [dict(i) for i in self.itens if not i.get("oculto")], "inicio": self.inicio, "fim": self.fim, "agora": time.time(),
+                "sem_andamento": self._sem_andamento(), "itens": [dict(i) for i in self.itens if not i.get("oculto")], "inicio": self.inicio, "fim": self.fim, "agora": time.time(),
                 "dependencias": disponibilidade(),
             }
 

@@ -13,13 +13,17 @@
       const q = itens.filter((i) => i.estado === estado).length; $(id).hidden = !q; $(id).textContent = `${rot} (${q})`;
     }
     $('tr-retentar').hidden = !refazer; $('tr-retentar').textContent = refazer > 1 ? `Tentar de novo (${refazer})` : 'Tentar de novo';
+    const retomaveis = itens.filter((i) => i.rel && ['interrompido', 'cancelado', 'falhou'].includes(i.estado)).length, travada = ativo && e.sem_andamento != null;
+    $('tr-retomar').hidden = !(retomaveis || travada); $('tr-recomecar').hidden = !(retomaveis || travada);
+    $('tr-retomar').textContent = travada ? 'Retomar tradução travada' : retomaveis > 1 ? `Retomar traduções (${retomaveis})` : 'Retomar traduções';
     $('aba-trad-ponto').hidden = !ativo;
     $('tr-vazio').hidden = algo; $('tr-painel').hidden = !algo;
     $('tr-cancelar').hidden = !ativo; $('tr-cancelar').disabled = !!e.cancelando;
     $('tr-cancelar').textContent = e.cancelando ? 'Cancelando…' : 'Cancelar tradução';
     const chip = $('tr-chip');
     chip.className = 'au-selo ' + (ativo ? 'ativo' : e.estado === 'concluido' ? 'ok' : e.estado === 'erro' ? (e.erro === 'Tradução cancelada.' ? 'aviso' : 'erro') : '');
-    chip.textContent = ativo ? (e.cancelando ? 'Cancelando…' : 'Traduzindo') : e.estado === 'concluido' ? 'Concluída' : e.estado === 'erro' ? (e.erro === 'Tradução cancelada.' ? 'Cancelada' : 'Com erro') : 'Nenhuma tradução';
+    if (travada || (!ativo && retomaveis)) chip.className = 'au-selo aviso';
+    chip.textContent = travada ? `Parada (sem andamento há ${Math.round(e.sem_andamento / 60)} min)` : !ativo && retomaveis ? `Parada (${retomaveis} capítulo${retomaveis > 1 ? 's' : ''} para retomar)` : ativo ? (e.cancelando ? 'Cancelando…' : 'Em andamento') : e.estado === 'concluido' ? 'Concluída' : e.estado === 'erro' ? (e.erro === 'Tradução cancelada.' ? 'Cancelada' : 'Com erro') : 'Nenhuma tradução';
     if (!algo) return;
     const dep = e.dependencias || {pronto: true};
     $('tr-aviso').hidden = !!dep.pronto; $('tr-aviso').textContent = dep.mensagem || '';
@@ -92,6 +96,16 @@
     sondar();
   }
   $('tr-retentar').addEventListener('click', () => retentar(''));
+  async function retomarParadas(recomecar) {                       // público e privado: o servidor só inclui o que o modo privado atual deixa ver
+    try {
+      const r = await chamar('/api/traducao/retomar-paradas', {recomecar});
+      aviso(`${(r.retomados || 0) + (r.refeitos || 0) + (r.travados || 0)} capítulo(s) voltaram à fila; continuam de onde pararam.`);
+      document.dispatchEvent(new CustomEvent('traducao-iniciada'));
+    } catch (e) { aviso(e.message); }
+    sondar();
+  }
+  $('tr-retomar').addEventListener('click', () => retomarParadas(false));
+  $('tr-recomecar').addEventListener('click', () => { if (confirm('Descartar o andamento parcial dos capítulos parados e recomeçá-los? As traduções já concluídas não são apagadas.')) retomarParadas(true); });
   async function limpar(estado) {                                  // só tira da lista; nenhum arquivo é apagado
     try { const r = await chamar('/api/traducao/limpar', {estados: [estado]}); aviso(`${r.removidos} registro(s) tirado(s) da lista. Os arquivos continuam na biblioteca.`); }
     catch (e) { aviso(e.message); }

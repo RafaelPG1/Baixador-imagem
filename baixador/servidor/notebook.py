@@ -562,6 +562,15 @@ class Manipulador(BaseHTTPRequestHandler):
                 return self._negar(409, "Esse capítulo não está mais na fila (ou use Cancelar para parar tudo).")
             return self._json(200, {"ok": True, "onde": r})
 
+        if caminho == "/api/traducao/retomar-paradas":          # botão do topo: retoma tudo que parou (público e privado liberado); {recomecar: true} descarta só os restos da tentativa
+            tarefa = self.server.traducao  # type: ignore[attr-defined]
+            visiveis = [i["rel"] for i in tarefa.instantaneo()["itens"] if i.get("rel") and not privado.menciona(raiz, [i["rel"]])]   # obra privada fechada nunca é retomada por quem não a vê
+            try:
+                res = tarefa.retomar_paradas(visiveis or ["\0"], bool(dados.get("recomecar")))
+            except RuntimeError as erro:
+                return self._negar(409, str(erro))
+            return self._json(200, {"ok": True, **res}) if any(res.values()) else self._negar(409, "Não há tradução parada ou interrompida para retomar.")
+
         if caminho == "/api/traducao/retomar":                  # fila que sobrou de quando o programa foi fechado
             try:
                 n = self.server.traducao.retomar([str(dados["rel"])[:300]] if dados.get("rel") else None)  # type: ignore[attr-defined]
