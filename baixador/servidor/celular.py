@@ -34,6 +34,7 @@ from baixador.biblioteca import acervo as biblioteca
 from baixador.biblioteca import busca, exportar, historico, privado
 from baixador.traducao import config as config_traducao
 from baixador.biblioteca.capitulo import dados_do_capitulo, pasta_do_capitulo
+from baixador.servidor.anuncio_rede import Anunciador
 from baixador.servidor.base import CSS, ESTATICOS_LEITOR, ESTATICOS_VERIFICACAO, JS, TIPOS_IMAGEM, ServidorSilencioso, ler_capa, ler_web, pagina_leitor
 
 PORTA_PADRAO = 8765
@@ -459,7 +460,9 @@ class ControleCelular:
         self._trava = threading.Lock()
         dados = self._ler()
         self.chave: str = dados.get("chave") or chave_nova()
-        self.porta: int = int(dados.get("porta") or PORTA_PADRAO)
+        self.porta: int = PORTA_PADRAO                  # endereço estável: sempre a mesma porta (o "porta" antigo do arquivo era a de um conflito passado)
+        self.porta_ativa: int = 0                       # a que está em uso agora (outra, só enquanto a preferida estiver ocupada)
+        self.anunciador = Anunciador()
         self.ligar_ao_abrir: bool = bool(dados.get("ligar_ao_abrir", False))
         ts = str(dados.get("tailscale") or "").strip().lower()
         self.tailscale: str = ts if host_tailscale_valido(ts) else ""
@@ -505,19 +508,31 @@ class ControleCelular:
                 if servidor is None:
                     raise RuntimeError(self.erro or "Não foi possível ligar o acesso do celular.")
                 self.erro = ""
-                self.porta = servidor.porta
-                servidor.hosts_extras = {self.tailscale} if self.tailscale else set()
+                self.porta_ativa = servidor.porta           # não sobrescreve a preferida: no próximo uso volta à porta de sempre
                 servidor.atualizador = self.atualizador
                 self._servidor = servidor
+                self._anunciar()
+                servidor.hosts_extras = self._hosts_extras()
                 self._thread = threading.Thread(target=servidor.serve_forever, daemon=True, kwargs={"poll_interval": 0.3})
                 self._thread.start()
             self._gravar()
+
+    def _hosts_extras(self) -> set:
+        return {h for h in (self.tailscale, self.anunciador.nome) if h}
+
+    def _anunciar(self) -> None:
+        ip = ip_local()
+        if ip and self._servidor is not None:
+            self.anunciador.iniciar(ip, self.porta_ativa)
+        if self._servidor is not None:
+            self._servidor.hosts_extras = self._hosts_extras()
 
     def desligar(self, lembrar: Optional[bool] = None) -> None:
         with self._trava:
             if lembrar is not None:
                 self.ligar_ao_abrir = lembrar
             servidor, self._servidor = self._servidor, None
+            self.anunciador.parar()
             if servidor is not None:
                 servidor.shutdown()
                 servidor.server_close()
@@ -533,7 +548,7 @@ class ControleCelular:
         with self._trava:
             self.tailscale = host
             if self._servidor is not None:
-                self._servidor.hosts_extras = {host} if host else set()
+                self._servidor.hosts_extras = self._hosts_extras()
             self._gravar()
 
     def trocar_chave(self) -> None:
@@ -546,11 +561,18 @@ class ControleCelular:
 
     def estado(self) -> Dict[str, Any]:
         ip = ip_local()
-        url = f"http://{ip}:{self.porta}/?k={self.chave}" if (ip and self.ligado) else ""
+        if self.ligado and self.anunciador.nome and ip and ip != self.anunciador.ip:   # trocou de rede/IP: anuncia de novo
+            with self._trava:
+                self._anunciar()
+        porta = self.porta_ativa if self.ligado else self.porta
+        nome = self.anunciador.nome if self.ligado else ""
+        url_ip = f"http://{ip}:{porta}/?k={self.chave}" if (ip and self.ligado) else ""
+        url = f"http://{nome}:{porta}/?k={self.chave}" if nome else url_ip       # endereço principal (QR/cópia): o nome; o IP só se o nome não existir
         return {
-            "ligado": self.ligado, "ip": ip, "porta": self.porta, "url": url, "erro": self.erro,
+            "ligado": self.ligado, "ip": ip, "porta": porta, "url": url, "url_ip": url_ip, "nome_rede": nome, "nome_erro": self.anunciador.erro if self.ligado else "",
+            "erro": self.erro,
             "ligar_ao_abrir": self.ligar_ao_abrir,
             "tailscale": self.tailscale,
             "url_app": f"https://{self.tailscale}/?k={self.chave}" if (self.tailscale and self.ligado) else "",
-            "comando_tailscale": f"tailscale serve --bg {self.porta}",
+            "comando_tailscale": f"tailscale serve --bg {porta}",
         }

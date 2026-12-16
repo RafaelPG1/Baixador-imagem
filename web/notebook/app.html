@@ -320,8 +320,11 @@
         <div class="cel-corpo" id="cel-local">
           <h3>Site no navegador</h3>
           <p class="cel-sub">Só no Wi-Fi de casa</p>
-          <p class="nota" id="cel-site-dica">O celular precisa estar no mesmo Wi-Fi do notebook. Não precisa de app nem de Tailscale.</p>
+          <p class="nota" id="cel-site-dica">O celular precisa estar no mesmo Wi-Fi do notebook. Não precisa de app nem de Tailscale. O nome do endereço não muda quando o IP do notebook muda.</p>
           <div class="cel-url"><code class="num" id="cel-url"></code><button type="button" id="cel-copiar" class="btn pequeno">Copiar endereço</button></div>
+          <div class="cel-url" id="cel-ip-linha" hidden><code class="num" id="cel-url-ip"></code><button type="button" id="cel-copiar-ip" class="btn pequeno">Copiar por IP</button></div>
+          <p class="nota" id="cel-nome-dica" hidden>Se o celular não abrir o endereço com nome (alguns Androids antigos não resolvem “.local”), use o endereço por IP acima.</p>
+          <p class="nota" id="cel-nome-erro" role="status" hidden></p>
         </div>
       </article>
     </div>

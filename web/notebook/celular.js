@@ -19,6 +19,9 @@ function aplicarCelular(e) {
   if (document.activeElement !== $('cel-ts')) $('cel-ts').value = e.tailscale || '';
   $('cel-app-url').textContent = e.url_app || 'Configure o Tailscale abaixo';
   $('cel-url').textContent = e.url || 'Ligue o acesso e conecte ao Wi-Fi';
+  const comNome = !!e.nome_rede;                                   // endereço principal = nome estável; o IP fica como reserva
+  $('cel-ip-linha').hidden = !(comNome && e.url_ip); $('cel-nome-dica').hidden = $('cel-ip-linha').hidden; $('cel-url-ip').textContent = e.url_ip || '';
+  $('cel-nome-erro').hidden = !(e.ligado && !comNome && e.nome_erro); $('cel-nome-erro').textContent = e.nome_erro || '';
   $('cel-app-copiar').disabled = !temApp; $('cel-copiar').disabled = !temLocal;
   $('cel-cartao-app').classList.toggle('ativo', !!e.ligado && temApp); $('cel-cartao-site').classList.toggle('ativo', !!e.ligado && temLocal);
   $('cel-app-msg').textContent = e.tailscale && !e.ligado ? 'Ligue o acesso do celular (botão acima) para gerar o QR.' : '';
@@ -45,6 +48,9 @@ $('cel-lembrar').addEventListener('change', () => {
 });
 $('cel-trocar').addEventListener('click', async () => {
   if (await Dialogo.confirmar('O QR code atual e os celulares já autorizados deixam de funcionar.\nSerá preciso ler o novo QR.', {titulo: 'Trocar a chave?', ok: 'Trocar', perigo: true})) celularChamar('/api/celular/trocar-chave');
+});
+$('cel-copiar-ip').addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText(celular.url_ip); aviso('Endereço por IP copiado.'); } catch (_) { aviso('Selecione o endereço e copie com Ctrl+C.'); }
 });
 $('cel-copiar').addEventListener('click', async () => {
   try { await navigator.clipboard.writeText(celular.url); aviso('Endereço copiado.'); } catch (_) { aviso('Selecione o endereço e copie com Ctrl+C.'); }
