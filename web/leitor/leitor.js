@@ -7,6 +7,11 @@
   var metaToken = document.querySelector('meta[name=baixador-token]');
   var tok = metaToken ? metaToken.content : '';                       // só o notebook tem token; o celular usa o cookie da chave
   var qt = tok ? 't=' + encodeURIComponent(tok) : '';
+  // Botões de zoom: só na leitura do notebook (Leitura Web e celular usam a pinça).
+  if (!tok) { var zc = document.getElementById('zoom'); if (zc) zc.remove(); }
+  // Leitura Web/celular: o endereço da barra leva a chave de acesso, para copiar e colar em outra aba ou aparelho da mesma rede funcionar.
+  var metaChave = document.querySelector('meta[name=baixador-chave]');
+  if (!tok && metaChave && metaChave.content && !params.get('k')) { try { history.replaceState(null, '', location.pathname + location.search + (location.search ? '&' : '?') + 'k=' + encodeURIComponent(metaChave.content)); } catch (e) {} }
   function api(caminho, extra) {
     var p = []; if (extra) p.push(extra); if (qt) p.push(qt);
     return caminho + (p.length ? '?' + p.join('&') : '');
@@ -301,8 +306,8 @@
   }, { passive: true });
   principal.addEventListener('touchcancel', function () { if (pinca) fimPinca(); arrasto = null; }, { passive: true });
   /* Botões de zoom (+ / −): mesmo mecanismo da pinça, centrado na tela, em passos de 25%, de 25% a 400%. */
-  var zMais = $('zoom-mais'), zMenos = $('zoom-menos'), PASSO_ZOOM = 0.25;
-  function estadoZoom() { var z = Math.round(zoom * 100); zMais.setAttribute('aria-disabled', String(zoom >= ZOOM_MAX - 0.001)); zMenos.setAttribute('aria-disabled', String(zoom <= ZOOM_MIN + 0.001)); zMais.title = 'Aumentar o zoom (' + z + '%)'; zMenos.title = 'Diminuir o zoom (' + z + '%)'; }
+  var zMais = $('zoom-mais'), zMenos = $('zoom-menos'), PASSO_ZOOM = 0.25;     // (sem os botões fora do notebook: zMais/zMenos nulos)
+  function estadoZoom() { if (!zMais) return; var z = Math.round(zoom * 100); zMais.setAttribute('aria-disabled', String(zoom >= ZOOM_MAX - 0.001)); zMenos.setAttribute('aria-disabled', String(zoom <= ZOOM_MIN + 0.001)); zMais.title = 'Aumentar o zoom (' + z + '%)'; zMenos.title = 'Diminuir o zoom (' + z + '%)'; }
   function passoZoom(sinal) {
     medirBase();
     var alvo = Math.round((zoom + sinal * PASSO_ZOOM) / PASSO_ZOOM) * PASSO_ZOOM;
@@ -310,8 +315,7 @@
     if (alvo !== zoom) aplicarZoom(alvo, largTela() / 2, innerHeight / 2);
     estadoZoom();
   }
-  zMais.addEventListener('click', function () { passoZoom(1); });
-  zMenos.addEventListener('click', function () { passoZoom(-1); });
+  if (zMais) { zMais.addEventListener('click', function () { passoZoom(1); }); zMenos.addEventListener('click', function () { passoZoom(-1); }); }
   principal.addEventListener('touchend', estadoZoom, { passive: true });
   /* Com zoom, o computador também desloca de lado: arrastar com o mouse ou rolar na horizontal (trackpad / shift + roda). */
   function deslocar(dx) { if (zoom <= 1) return; panX = Math.min(Math.max(0, panX + dx), Math.max(0, larguraBase * zoom - largTela())); posicionar(); }

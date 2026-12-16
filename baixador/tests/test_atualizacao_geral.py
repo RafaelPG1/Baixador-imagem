@@ -203,3 +203,40 @@ class RotaGeral(unittest.TestCase):
         self.addCleanup(self.req, "/api/verificacao/config", {"desligadas": []})
         self.assertEqual(self.req("/api/atualizacao-geral/iniciar", {"pasta": str(self.raiz)})[0], 200)
         self.assertEqual([r["obra"] for r in self.esperar()["resultados"]], ["Secreta"])    # Publica desligada; Secreta está visível (não foi marcada)
+
+
+# ---------------------------------------------------------------- endereço do leitor no celular (compartilhável por chave)
+from baixador.servidor.celular import ServidorCelular
+
+
+class EnderecoDoLeitor(unittest.TestCase):
+    def setUp(self):
+        self._t = tempfile.TemporaryDirectory(); self.addCleanup(self._t.cleanup)
+        self.cel = ServidorCelular(Path(self._t.name), "chavechavechave", 0, "127.0.0.1")
+        threading.Thread(target=self.cel.serve_forever, daemon=True).start()
+        self.addCleanup(self.cel.server_close); self.addCleanup(self.cel.shutdown)
+
+    def get(self, caminho, cab=None):
+        class SemRedirect(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, *a, **k):
+                return None
+        r = urllib.request.Request(f"http://127.0.0.1:{self.cel.porta}{caminho}", headers=cab or {})
+        try:
+            with urllib.request.build_opener(SemRedirect).open(r) as x:
+                return x.status, x.read(), x.headers
+        except urllib.error.HTTPError as e:
+            return e.code, e.read(), e.headers
+
+    def test_sem_chave_negado_com_chave_na_url_abre_direto_e_poe_a_chave_na_pagina(self):
+        self.assertEqual(self.get("/leitor?c=Obra/Cap")[0], 401)
+        self.assertEqual(self.get("/leitor?c=Obra/Cap&k=errada")[0], 401)
+        cod, corpo, cab = self.get("/leitor?c=Obra/Cap&k=chavechavechave")
+        self.assertEqual(cod, 200)                                   # sem redirecionar: a chave fica no endereço copiável
+        self.assertIn(b'name="baixador-chave" content="chavechavechave"', corpo)
+        self.assertIn("bk=chavechavechave", cab["Set-Cookie"])
+        self.assertEqual(self.get("/leitor?c=Obra/Cap", {"Cookie": "bk=chavechavechave"})[0], 200)
+        self.assertNotIn(b"baixador-token", corpo)                    # nunca o token do administrador
+
+    def test_outras_paginas_continuam_tirando_a_chave_do_endereco(self):
+        cod, _, cab = self.get("/estatico/layout.js?k=chavechavechave")
+        self.assertEqual(cod, 303)

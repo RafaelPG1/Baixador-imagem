@@ -174,7 +174,7 @@ class Privado(unittest.TestCase):
         self.req("/api/lidos", {"rel": "Publica/Capitulo 1", "lido": True})
         self.assertGreater(privado.restante(), 60 * 20)
 
-    def test_celular_cookie_pesquisa_config_e_conferencia_somente_leitura(self):
+    def test_celular_cookie_pesquisa_config_e_leitura_sem_conferencia(self):
         self.esconder(); privado._tokens.clear()
         cel = ServidorCelular(self.raiz, "chavechavechave", 0, "127.0.0.1"); threading.Thread(target=cel.serve_forever, daemon=True).start()
         self.addCleanup(cel.server_close); self.addCleanup(cel.shutdown)
@@ -196,7 +196,9 @@ class Privado(unittest.TestCase):
         bp = cookie.split(";")[0]
         self.assertEqual(ler("/api/leitura?c=Secreta/Capitulo%201", extra={"Cookie": "bp=falso"})[0], 404)
         código, corpo, _ = ler("/api/leitura?c=Secreta/Capitulo%201", extra={"Cookie": bp})   # a página e as imagens só podem usar cookie
-        self.assertEqual(código, 200); self.assertTrue(json.loads(corpo)["somenteLeitura"])
+        self.assertEqual(código, 200)
+        d = json.loads(corpo)                                                  # leitura do usuário: nada de conferência/ferramentas de administrador
+        self.assertFalse(d["admin"]); self.assertTrue(all("conferencia" not in i and "baloes" not in i for i in d["imagens"]))
         self.assertEqual(ler("/ler/Secreta/Capitulo%201/img/001.png", extra={"Cookie": bp})[0], 200)
         self.assertTrue(any("Secreta" in r["rel"] for r in busca_({"Cookie": bp})))
         self.assertEqual(ler("/api/falas/editar", {"rel": "Secreta/Capitulo 1"}, {"Cookie": bp})[0] in (404, 405), True)   # sem edição no celular

@@ -297,6 +297,11 @@ class _Manipulador(BaseHTTPRequestHandler):
         return {} if origem_cookie else {"Set-Cookie": f"bk={chave}; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000"}
 
     # ---- rotas (todas GET)
+    def _pagina_leitor(self) -> bytes:
+        """O leitor com a chave deste acesso (já conferida) numa <meta>: o script a põe no endereço da barra para o link ser compartilhável."""
+        servidor: ServidorCelular = self.server  # type: ignore[assignment]
+        return pagina_leitor(f'<meta name="baixador-chave" content="{servidor.chave}">'.encode())
+
     def do_HEAD(self) -> None:
         self.do_GET()
 
@@ -314,6 +319,10 @@ class _Manipulador(BaseHTTPRequestHandler):
             corpo = ler_web("celular/leitura.html").replace(
                 b"</head>", b"<script>history.replaceState(null,'','/')</script></head>", 1)
             return self._enviar(200, "text/html; charset=utf-8", corpo, extras=extras)
+        if "k" in consulta and caminho == "/leitor":
+            # Endereço de leitura compartilhável: abre direto (com a chave da própria URL), sem tirá-la da barra, para que copiar e colar
+            # em outra aba/aparelho da mesma rede funcione. Continua valendo o resto da segurança (IP local, Host, limite de erros, troca de chave).
+            return self._enviar(200, "text/html; charset=utf-8", self._pagina_leitor(), extras=extras)
         if "k" in consulta and not caminho.startswith("/api/"):   # páginas: tira a chave do endereço (a API responde direto)
             resto = {k: v for k, v in consulta.items() if k != "k"}
             destino = caminho + (("?" + urlencode(resto, doseq=True)) if resto else "")
@@ -330,12 +339,11 @@ class _Manipulador(BaseHTTPRequestHandler):
             nome, tipo = ESTATICOS[caminho]
             return self._enviar(200, tipo, ler_web(nome), cache="no-cache")
         if caminho == "/leitor":                               # o leitor global: a mesma página para qualquer capítulo
-            return self._enviar(200, "text/html; charset=utf-8", pagina_leitor())
+            return self._enviar(200, "text/html; charset=utf-8", self._pagina_leitor())
         if caminho == "/api/leitura":
-            dados = dados_do_capitulo(servidor.raiz, (consulta.get("c") or [""])[0], admin=True)   # mesma conferência da leitura da biblioteca
+            dados = dados_do_capitulo(servidor.raiz, (consulta.get("c") or [""])[0])   # leitura do usuário: só a tradução pronta; conferência/verificação é do notebook
             if dados is None:
                 return self._json(404, {"erro": "Capítulo não encontrado."})
-            dados["somenteLeitura"] = True                      # a conferência chega sem o editor: este servidor não grava tradução
             return self._json(200, {**dados, "base": "/ler/" + "/".join(quote(p) for p in dados["rel"].split("/")) + "/"})
         if caminho == "/api/capa":                             # capa da obra (imagem), pela pasta da obra
             achada = ler_capa(servidor.raiz, (consulta.get("p") or [""])[0])
