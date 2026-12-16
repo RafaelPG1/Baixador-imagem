@@ -21,10 +21,34 @@ def png(k):
 
 
 ADS = ""
+ESTADO = {}
+
+
+OVERLAYS = {
+    # cobre a tela toda e abre anúncio ao clique; nunca sai sozinha
+    "veu_fixo": "const o=document.createElement('div');o.className='ad-overlay';o.style.cssText='position:fixed;inset:0;z-index:2147483647';o.onclick=()=>{POP};document.body.append(o);",
+    # banner + botão fechar que remove, mas ela volta 2 vezes
+    "veu_volta": "let v=0;function por(){const o=document.createElement('div');o.className='popup-ad';o.style.cssText='position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,.6)';o.innerHTML=\"<div style='margin:80px auto;width:300px;background:#fff'><button class=close>&times;</button><img width=300 height=250 src='data:image/gif;base64,R0lGODlhAQABAAAAACw='></div>\";o.onclick=()=>{POP};o.querySelector('.close').onclick=e=>{e.stopPropagation();o.remove()};document.body.append(o);}por();setInterval(()=>{if(!document.querySelector('.popup-ad')&&v++<2)por()},700);",
+    "veu_iframe": "const o=document.createElement('div');o.id='interstitial';o.style.cssText='position:fixed;inset:0;z-index:5000;background:#fff';o.innerHTML=\"<iframe src='about:blank' style='width:100%;height:100%;border:0'></iframe>\";document.body.append(o);",
+}
+# NÃO podem ser tocados: banner fixo que não bloqueia, e leitor de tela cheia com imagens e o botão dentro
+LEGITIMOS = {"banner_fixo", "leitor_legit"}
 
 
 def botao(tipo, n):
     prox = f"/{tipo}/chapter-{n + 1}"
+    if tipo in OVERLAYS or tipo in LEGITIMOS:
+        pop = f"window.open('{ADS}/anuncio')"
+        corpo = {
+            "banner_fixo": "<div class=ad-banner style='position:fixed;bottom:0;left:0;right:0;height:60px;background:#ccc'>publicidade</div>",
+            "leitor_legit": "<div id=leitor style='position:fixed;inset:0;overflow:auto;z-index:5;background:#111'>" + "".join(f"<img src='/i{k}.png' style='display:block;width:400px'>" for k in range(3)) + "<button id=b>Next chapter</button></div>",
+        }
+        if tipo in LEGITIMOS:
+            return f"<body><h1>Chapter {n}</h1>{corpo[tipo] if tipo == 'leitor_legit' else '<button id=b>Next chapter</button>' + corpo[tipo]}<script>const b=document.getElementById('b');b.onclick=()=>location.href='{prox}'</script></body>"
+        return f"<body><h1>Chapter {n}</h1><button id=b>Next chapter</button><script>const b=document.getElementById('b');b.onclick=()=>location.href='{prox}';{OVERLAYS[tipo].replace('POP', pop)}</script></body>"
+    if tipo.startswith("plano"):                      # sem anúncio; do capítulo 3 em diante não há "próximo" (fim da obra)
+        prox = f"/{tipo.split(':', 1)[1]}/chapter-{n + 1}"
+        return f"<body><h1>Chapter {n}</h1>" + ("" if n >= 3 else "<button id=b>Next chapter</button>") + f"<script>const b=document.getElementById('b');if(b)b.onclick=()=>location.href='{prox}'</script></body>"
     pop = f"window.open('{ADS}/anuncio')"
     js = {
         # popunder: os 2 primeiros cliques só abrem anúncio
@@ -65,8 +89,24 @@ class H(BaseHTTPRequestHandler):
         elif caminho.startswith("/comix/") or caminho.startswith("/semcontador/"):
             _, base, total, atraso, desmonta = caminho.split("/")
             corpo = leitor(f"http://localhost:{porta}", int(total), int(atraso), desmonta == "1", False, base == "comix").encode()
+        elif caminho.startswith("/redir_slug/"):                     # o site reescreve o endereço (outro "slug")
+            self.send_response(302); self.send_header("Location", caminho.replace("/redir_slug/", "/redir_slug2/")); self.send_header("Content-Length", "0"); self.end_headers(); return
+        elif caminho.startswith("/errada/") and caminho.endswith("chapter-2"):                         # abre uma página que não é capítulo
+            self.send_response(302); self.send_header("Location", "/errada/home"); self.send_header("Content-Length", "0"); self.end_headers(); return
+        elif caminho.startswith("/outro/") and caminho.endswith("chapter-2"):                          # abre OUTRO capítulo
+            self.send_response(302); self.send_header("Location", "/outro/chapter-7"); self.send_header("Content-Length", "0"); self.end_headers(); return
+        elif caminho.startswith("/adredir/") and not ESTADO.get("adredir"):   # 1ª abertura cai em anúncio de outro site
+            ESTADO["adredir"] = 1
+            self.send_response(302); self.send_header("Location", f"{ADS}/anuncio"); self.send_header("Content-Length", "0"); self.end_headers(); return
+        elif caminho.startswith("/spa/") and "/ler/" not in caminho:  # página única: o endereço muda 1,5 s depois de carregar
+            n = int(caminho.rsplit("-", 1)[1])
+            corpo = (f"<body><h1>Chapter {n}</h1><button id=b>Next chapter</button><script>const b=document.getElementById('b');b.onclick=()=>location.href='/spa/ler/chapter-{n + 1}';"
+                     f"setTimeout(()=>history.replaceState(null,'','/spa/ler/chapter-{n}'),1500)</script></body>").encode()
         elif "/chapter-" in caminho:
-            _, nome, cap = caminho.split("/")
+            partes = caminho.split("/")
+            nome, cap = partes[1], partes[-1]
+            if nome in ("spa", "redir_slug2", "adredir", "outro"):
+                nome = "plano:" + "/".join(partes[1:-1])
             corpo = botao(nome, int(cap.split("-")[1])).encode()
         else:
             corpo = b"<body>propaganda</body>"
@@ -131,5 +171,42 @@ with mock.patch.object(captura, "_requisicao_permitida", lambda u: True), mock.p
             if "Comix" in linha:
                 print("        ", linha)
         s.fechar_navegador(); s._thread.join(20)
+
+    if PARTE in ("", "anuncios", "sobrepostos"):
+        # sobreposições: as bloqueadoras somem sem clique manual; as legítimas ficam
+        for tipo, avanca, deve_limpar in (("veu_fixo", True, True), ("veu_volta", True, True), ("veu_iframe", True, True), ("banner_fixo", True, False), ("leitor_legit", True, False)):
+            s = abrir(f"/{tipo}/chapter-1")
+            t = time.monotonic(); s.proximo_capitulo(); esperar(s, ("procurando",)); time.sleep(1.5)
+            certo, msg = s._resultado_proximo or (False, "sem resposta")
+            url = s.pagina_info.get("url", "")
+            limpou = any("Sobreposição de anúncio removida" in l for l in s.log)
+            ok(f"sobreposição [{tipo}]", certo and url.endswith("chapter-2") and limpou == deve_limpar and len(s._contexto.pages) <= 2 if hasattr(s, "_contexto") else certo and url.endswith("chapter-2") and limpou == deve_limpar,
+               f"{time.monotonic() - t:.0f}s limpou={limpou} url={url[-24:]} | {msg[:60]}")
+            s.fechar_navegador(); s._thread.join(20)
+
+    if PARTE in ("", "anuncios", "partida"):
+        # ponto de partida do "Verificar atualizações" (ler_lista sequencial)
+        from baixador.navegador import capitulos_site as cs
+        for nome, caminho, espera_ok, trecho in (
+            ("partida: site reescreve o endereço (302 para outro slug)", "/redir_slug/chapter-2", True, ""),
+            ("partida: página única troca a URL depois de carregar", "/spa/chapter-2", True, ""),
+            ("partida: 1ª abertura cai em anúncio de outro site", "/adredir/chapter-2", True, ""),
+            ("partida: abre página que não é capítulo → erro claro", "/errada/chapter-2", False, "outra página"),
+            ("partida: abre outro capítulo (7, esperava 2) → erro claro", "/outro/chapter-2", False, "capítulo 7"),
+        ):
+            s = SessaoManual(fabrica=lambda t, **k: Capturador(t, **{**k, "mostrar": False}))
+            url_ult = f"http://127.0.0.1:{porta}{caminho}"
+            t = time.monotonic()
+            pares, motivo, sonda = s.ler_lista(f"http://127.0.0.1:{porta}/obra", cs.modelo_url(url_ult), ultimo=url_ult, sequencia=True, espera_s=120)
+            s.liberar_lista()
+            if espera_ok:
+                bom = bool(pares) and sonda and all(len(p) > 2 for p in pares) and pares[0][2] == "3"
+            else:
+                bom = pares is None and trecho in motivo
+            ok(nome, bom, f"{time.monotonic() - t:.0f}s pares={pares} | {motivo[:90]}")
+            try:
+                s.fechar_navegador(); s._thread.join(20)
+            except Exception:
+                pass
 
 print("RESUMO", sum(res), "/", len(res)); os._exit(0 if all(res) else 1)

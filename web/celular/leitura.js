@@ -17,14 +17,6 @@ function urlDaObra(nome) { return nome ? '/?obra=' + encodeURIComponent(nome) : 
 function abrirObra(nome) { obraAberta = nome; filtroCap = ''; history.pushState(null, '', urlDaObra(nome)); desenhar(); window.scrollTo(0, 0); }
 window.addEventListener('popstate', () => { obraAberta = new URLSearchParams(location.search).get('obra'); filtroCap = ''; desenhar(); });
 const jaLido = (rel) => lido('lido:' + rel) === '1';
-function blocoContinuar() {
-  const u = H.ultima(); if (!u) return null;
-  const o = dados.obras.find((x) => x.capitulos.some((c) => c.rel === u.rel)), c = o && o.capitulos.find((x) => x.rel === u.rel);
-  if (!c) return null;
-  const b = el('div', 'bib-continuar'); b.append(el('span', '', `Continuar lendo: ${o.nome} — ${c.rotulo} (página ${u.p} de ${u.n})`));
-  const bt = el('button', 'btn principal pequeno', 'Continuar'); bt.type = 'button'; bt.addEventListener('click', () => abrir(o, c)); b.append(bt);
-  return b;
-}
 function abrir(o, c) { guardar('ultimo:' + o.nome, c.rel); location.href = urlCap(c.rel); }
 function continuar(o) {
   const rel = lido('ultimo:' + o.nome);
@@ -130,8 +122,7 @@ function desenhar() {
   } else {
     const visiveis = dados.obras.filter((o) => !filtro || norm(o.nome).includes(norm(filtro)));
     caixa.className = visiveis.length ? 'capas' : 'linhas';
-    const continuar = !filtro && blocoContinuar();
-    caixa.replaceChildren(...(continuar ? [continuar] : []), ...(visiveis.length ? visiveis.map(cartaoObra) : [el('p', 'bib-vazio-filtro', `Nenhuma obra com “${filtro}”.`)]));
+    caixa.replaceChildren(...(visiveis.length ? visiveis.map(cartaoObra) : [el('p', 'bib-vazio-filtro', `Nenhuma obra com “${filtro}”.`)]));
   }
   devolverRolagens(rol);
   if (focoBusca) { const i = $('bib-busca-cap'); if (i) { i.focus({preventScroll: true}); i.setSelectionRange(i.value.length, i.value.length); } }

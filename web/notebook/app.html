@@ -213,8 +213,8 @@
 <section id="pg-atualizacoes" class="pagina au" role="tabpanel" aria-labelledby="aba-atualizacoes" hidden>
   <header class="au-painel">
     <div class="au-topo">
-      <div class="au-titulo"><h2>Atualizações</h2><p class="suave">Descobre capítulos novos nas obras da biblioteca. Não baixa nem traduz nada: você escolhe o que baixar.</p></div>
-      <button type="button" id="at-verificar" class="btn principal grande au-verificar"><svg class="au-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg><span id="at-verificar-txt">Verificar agora</span></button>
+      <div class="au-titulo"><h2>Atualizações</h2><p class="suave">“Atualizar todas agora” faz, obra por obra, o mesmo que o botão Atualizar da Biblioteca: parte do último capítulo salvo, aperta em “próximo” e baixa só os novos (usa os ajustes da aba Baixar imagens).</p></div>
+      <button type="button" id="at-verificar" class="btn principal grande au-verificar"><svg class="au-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg><span id="at-verificar-txt">Atualizar todas agora</span></button>
     </div>
     <div class="au-status">
       <div class="au-linha-estado">
@@ -232,8 +232,9 @@
     </div>
     <p class="au-info-nota"><svg class="au-ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg><span>A verificação periódica só roda enquanto o programa estiver aberto. Parte do último capítulo baixado e segue o botão de próximo capítulo do próprio site.</span></p>
   </header>
+  <div id="at-geral" class="au-tempo" hidden></div>
   <div id="at-novos" class="au-novos"></div>
-  <div id="at-vazio" class="au-vazio" hidden><svg class="au-ic au-grande" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg><strong>Nenhum capítulo novo</strong><span>Use “Verificar agora” para procurar. As obras sem novidades continuam listadas abaixo.</span></div>
+  <div id="at-vazio" class="au-vazio" hidden><svg class="au-ic au-grande" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg><strong>Nenhum capítulo novo</strong><span>Use “Atualizar todas agora” para procurar e baixar. As obras sem novidades continuam listadas abaixo.</span></div>
   <details class="au-bloco" id="at-det-obras" open><summary><strong>Obras verificadas</strong> <span class="suave" id="at-qtd"></span><svg class="au-ic au-seta" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary><div id="at-obras" class="au-grade"></div></details>
   <details class="au-bloco"><summary><strong>Histórico de verificações</strong><svg class="au-ic au-seta" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary><div id="at-hist" class="au-tempo"></div></details>
 </section>

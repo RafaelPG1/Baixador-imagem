@@ -22,14 +22,6 @@ async function acao(caminho, corpo, ok) {
 
 function lerCapitulo(c) { window.open(urlLeitor(c.rel), '_blank', 'noopener'); }
 function carregarHistorico() { return ler('/api/historico').then((h) => { if (JSON.stringify(h.ultima) !== JSON.stringify(hist.ultima)) { hist = h; desenhar(); } else hist = h; }).catch(() => {}); }
-function blocoContinuar() {
-  const u = hist.ultima; if (!u) return null;
-  const o = bib.obras.find((x) => x.capitulos.some((c) => c.rel === u.rel)); const c = o && o.capitulos.find((x) => x.rel === u.rel);
-  if (!c) return null;
-  const b = el('div', 'bib-continuar'); b.append(el('span', '', `Continuar lendo: ${o.nome} — ${c.rotulo || nomeCap(c)} (página ${u.p} de ${u.n})`));
-  b.append(botao('Continuar', 'principal pequeno', () => lerCapitulo(c)));
-  return b;
-}
 function lerObra(o) {
   if (!o.capitulos.length) return;                                              // obra sem capítulos (esperando os novos): nada para ler
   // 1º) o capítulo que você selecionou nesta obra; 2º) o primeiro liberado (traduzido) ainda não lido; 3º) o último liberado; 4º) o último baixado.
@@ -418,8 +410,7 @@ function desenhar() {
   } else {
     const visiveis = bib.obras.filter((o) => !filtro || norm(o.nome).includes(norm(filtro)));
     caixa.className = visiveis.length ? 'capas' : 'linhas';
-    const continuar = !filtro && blocoContinuar();
-    caixa.replaceChildren(...(continuar ? [continuar] : []), ...(visiveis.length ? visiveis.map(cartaoObra) : [el('p', 'bib-vazio-filtro', `Nenhuma obra com “${filtro}”.`)]));
+    caixa.replaceChildren(...(visiveis.length ? visiveis.map(cartaoObra) : [el('p', 'bib-vazio-filtro', `Nenhuma obra com “${filtro}”.`)]));
   }
   devolverRolagens(rol);
   if (focoId) { const i = $(focoId); if (i) { i.focus({preventScroll: true}); i.setSelectionRange(i.value.length, i.value.length); } }

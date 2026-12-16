@@ -30,6 +30,7 @@ from urllib.parse import parse_qs, quote, unquote, urlsplit
 from baixador.biblioteca import acervo as biblioteca
 from baixador.traducao import config, edicoes, executor, idioma, legado, web_ia
 from baixador.navegador import navegadores
+from baixador.servidor.atualizacao_geral import AtualizacaoGeral
 from baixador.biblioteca import armazenamento, privado, capa as capa_obra, busca, estrutura, exportar, historico, lidos, lixeira, obra as dados_obra, organizacao, verificacao
 from baixador.servidor.base import (
     CSS, ESTATICOS_LEITOR, ESTATICOS_VERIFICACAO, JS, ServidorSilencioso, ler_capa, ler_web, pagina_leitor, web_em_cache,
@@ -371,6 +372,9 @@ class Manipulador(BaseHTTPRequestHandler):
         if caminho == "/api/biblioteca":
             return self._json(200, biblioteca.listar(raiz) if raiz.is_dir() else {"obras": [], "versao": ""})
 
+        if caminho == "/api/atualizacao-geral":                  # andamento de "atualizar todas as obras"
+            return self._json(200, self.server.atualizacao_geral.instantaneo())  # type: ignore[attr-defined]
+
         if caminho == "/api/verificacao":                        # aba Atualizações: novidades por obra, configuração, histórico
             return self._json(200, verificacao.painel(raiz) if raiz.is_dir() else {"config": verificacao.ler()["config"], "ultima": 0, "andamento": {}, "obras": [], "historico": []})
 
@@ -494,6 +498,20 @@ class Manipulador(BaseHTTPRequestHandler):
                 historico.anotar_capitulo(pasta_do_capitulo(raiz, rel), lido=True, pos={"p": dados.get("p"), "t": dados.get("n"), "f": dados.get("f")}, t=dados.get("t"))
             return self._json(200, {"ok": True, "gravou": gravou})
 
+        if caminho == "/api/atualizacao-geral/iniciar":          # o botão "Atualizar" de cada obra, repetido para todas, uma por vez
+            geral = self.server.atualizacao_geral  # type: ignore[attr-defined]
+            nomes = dados.get("obras")
+            if nomes is not None and not (isinstance(nomes, list) and all(isinstance(n, str) for n in nomes)):
+                return self._negar(400, "Lista de obras inválida.")
+            if not str(dados.get("pasta", "")).strip():
+                return self._negar(400, "Informe a pasta de destino (em “Navegador e destino”).")
+            if str(dados.get("perfil", "proprio")) not in ("proprio", "temporario"):
+                return self._negar(400, "Perfil inválido.")
+            chaves = ("navegador", "caminho", "perfil", "bloquear_abas", "pasta", "espera", "ignorar_comentarios", "modo_busca", "traduzir")
+            erro = geral.iniciar({k: dados[k] for k in chaves if k in dados}, nomes)
+            return self._negar(409, erro) if erro else self._json(200, {"ok": True})
+        if caminho == "/api/atualizacao-geral/cancelar":
+            return self._json(200, {"ok": self.server.atualizacao_geral.cancelar()})  # type: ignore[attr-defined]
         if caminho == "/api/verificacao/iniciar":                # só descobre: nada é baixado nem traduzido
             nomes = dados.get("obras")
             if nomes is not None and not (isinstance(nomes, list) and all(isinstance(n, str) for n in nomes)):
@@ -1082,45 +1100,9 @@ class Manipulador(BaseHTTPRequestHandler):
                     bloquear_abas=bool(dados.get("bloquear_abas", True)),
                 )
             elif acao == "automatico":
-                url = str(dados.get("url", "")).strip()
-                pasta = str(dados.get("pasta", "")).strip()
-                if not url or len(url) > 2048:
-                    return self._negar(400, "Informe a URL do site.")
-                if not pasta or len(pasta) > 400:
-                    return self._negar(400, "Informe a pasta de destino.")
-                if "://" not in url:
-                    url = "https://" + url
-                perfil = str(dados.get("perfil", "proprio"))
-                if perfil not in ("proprio", "temporario"):
-                    return self._negar(400, "Perfil inválido.")
-                espera = dados.get("espera", 30)
-                if isinstance(espera, bool) or not isinstance(espera, (int, float)):
-                    return self._negar(400, "O tempo de espera deve ser um número.")
-                organizar = None
-                if "obra" in dados:                       # organização por obra: capítulo identificado pela aba
-                    organizar = {
-                        "obra": str(dados.get("obra", ""))[:120], "numero": str(dados.get("numero", ""))[:10],
-                        "titulo": str(dados.get("titulo", ""))[:120],
-                    }
-                ao_concluir: Optional[Callable[[List[Path]], None]] = None
-                if bool(dados.get("traduzir", False)) and bool(dados.get("continuar", False)) and organizar is not None:
-                    tarefa = self.server.traducao  # type: ignore[attr-defined]
-
-                    ao_concluir = lambda pastas, tarefa=tarefa: tarefa.iniciar_lote(pastas)  # noqa: E731
-
-                manual.automatico(
-                    url, pasta if organizar is not None else pasta_do_conjunto(pasta, self._conjunto_dos_dados(dados)),
-                    str(dados.get("navegador", "auto")), str(dados.get("caminho", "")) or None, perfil,
-                    bloquear_abas=bool(dados.get("bloquear_abas", True)),
-                    espera=max(5, min(int(espera), 300)),
-                    ignorar_comentarios=bool(dados.get("ignorar_comentarios", True)),
-                    organizar=organizar,
-                    continuar=bool(dados.get("continuar", False)) and organizar is not None,
-                    modo_busca="carregamento" if str(dados.get("modo_busca", "")) == "carregamento" else "rapido",
-                    ao_concluir=ao_concluir,
-                    pular_primeiro=bool(dados.get("atualizar", False)),
-                    limite=self._limite_dos_dados(dados),
-                )
+                erro = iniciar_automatico(self.server, dados)
+                if erro:
+                    return self._negar(400, erro)
             elif acao == "continuar":
                 manual.definir_continuar(bool(dados.get("ativo", False)), self._limite_dos_dados(dados) if "limite" in dados else None)
             elif acao == "procurar":
@@ -1193,6 +1175,51 @@ class Manipulador(BaseHTTPRequestHandler):
         return self._json(200, {"ok": True})
 
 
+def iniciar_automatico(servidor: Any, dados: Dict[str, Any]) -> Optional[str]:
+    """Começa o download automático (o que o botão "Atualizar" e a atualização geral pedem). Devolve a mensagem de erro de validação, ou None.
+    Valor inválido levanta ValueError (quem chama decide); é a ÚNICA porta para o automático, para o individual e o geral não divergirem."""
+    url = str(dados.get("url", "")).strip()
+    pasta = str(dados.get("pasta", "")).strip()
+    if not url or len(url) > 2048:
+        return ("Informe a URL do site.")
+    if not pasta or len(pasta) > 400:
+        return ("Informe a pasta de destino.")
+    if "://" not in url:
+        url = "https://" + url
+    perfil = str(dados.get("perfil", "proprio"))
+    if perfil not in ("proprio", "temporario"):
+        return ("Perfil inválido.")
+    espera = dados.get("espera", 30)
+    if isinstance(espera, bool) or not isinstance(espera, (int, float)):
+        return ("O tempo de espera deve ser um número.")
+    organizar = None
+    if "obra" in dados:                       # organização por obra: capítulo identificado pela aba
+        organizar = {
+            "obra": str(dados.get("obra", ""))[:120], "numero": str(dados.get("numero", ""))[:10],
+            "titulo": str(dados.get("titulo", ""))[:120],
+        }
+    ao_concluir: Optional[Callable[[List[Path]], None]] = None
+    if bool(dados.get("traduzir", False)) and bool(dados.get("continuar", False)) and organizar is not None:
+        tarefa = servidor.traducao
+
+        ao_concluir = lambda pastas, tarefa=tarefa: tarefa.iniciar_lote(pastas)  # noqa: E731
+
+    servidor.manual.automatico(
+        url, pasta if organizar is not None else pasta_do_conjunto(pasta, Manipulador._conjunto_dos_dados(dados)),
+        str(dados.get("navegador", "auto")), str(dados.get("caminho", "")) or None, perfil,
+        bloquear_abas=bool(dados.get("bloquear_abas", True)),
+        espera=max(5, min(int(espera), 300)),
+        ignorar_comentarios=bool(dados.get("ignorar_comentarios", True)),
+        organizar=organizar,
+        continuar=bool(dados.get("continuar", False)) and organizar is not None,
+        modo_busca="carregamento" if str(dados.get("modo_busca", "")) == "carregamento" else "rapido",
+        ao_concluir=ao_concluir,
+        pular_primeiro=bool(dados.get("atualizar", False)),
+        limite=Manipulador._limite_dos_dados(dados),
+    )
+    return None
+
+
 def criar_servidor(
     token: str, porta: int = 0, manual: Optional[SessaoManual] = None, raiz: Optional[Path] = None,
     celular: Optional[ControleCelular] = None,
@@ -1205,6 +1232,17 @@ def criar_servidor(
     verificacao.iniciar_periodico(servidor.raiz)           # relógio da verificação periódica (desligada até a pessoa ligar)
     servidor.manual = manual if manual is not None else SessaoManual()  # type: ignore[attr-defined]
     servidor.traducao = TarefaTraducao()  # type: ignore[attr-defined]
+
+    def obras_para_atualizar(todas: bool = False) -> List[Dict[str, Any]]:
+        """As obras que a biblioteca mostra AGORA (privadas ocultas ficam de fora), menos as que a pessoa desligou/removeu na aba Atualizações."""
+        if not servidor.raiz.is_dir():
+            return []
+        cfg = verificacao.ler()["config"]
+        fora = set(cfg["desligadas"]) | set(cfg["removidas"])
+        return [{"nome": o["nome"], "ultima_url": o.get("ultima_url", ""), "capitulos": len(o["capitulos"])}
+                for o in biblioteca.listar(servidor.raiz)["obras"] if todas or o["nome"] not in fora]
+
+    servidor.atualizacao_geral = AtualizacaoGeral(servidor.manual, obras_para_atualizar, lambda d: iniciar_automatico(servidor, d))  # type: ignore[attr-defined]
     if raiz is None:                                      # só a biblioteca de verdade guarda a fila (testes e bibliotecas de teste não)
         servidor.traducao.usar_arquivo_fila(DADOS / "fila.json", servidor.raiz)  # type: ignore[attr-defined]
     servidor.celular = celular if celular is not None else ControleCelular(servidor.raiz)  # type: ignore[attr-defined]

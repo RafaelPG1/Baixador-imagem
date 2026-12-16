@@ -1,5 +1,5 @@
 /* Aba "Atualizações": mostra o que a verificação achou. Só descobre: baixar é uma decisão da pessoa (leva o capítulo para a aba Baixar). */
-let atDados = null, atTimer = null;
+let atDados = null, atTimer = null, atGeral = null;
 const dataHora = (t) => t ? new Date(t).toLocaleString('pt-BR', {dateStyle: 'short', timeStyle: 'short'}) : 'nunca';
 const ROTULO_STATUS = {ok: 'encontrada', erro: 'erro', sem_lista: 'sem lista', sem_url: 'sem endereço', adiada: 'adiada', nunca: 'ainda não verificada'};
 const seguro = (u) => /^https?:\/\//i.test(u || '');
@@ -65,7 +65,7 @@ function linhaObra(o) {
   if (o.erro) selo.title = o.erro;
   const meta = o.t ? dataHora(o.t) : '';
   const info = el('div', 'au-info'); info.append(selo); if (meta) info.append(el('span', 'suave', meta));
-  l.append(miniatura(o.nome), el('strong', 'au-nome', o.nome), cx, info, botaoPequeno('Verificar só esta', () => iniciarVerificacao([o.nome])));
+  l.append(miniatura(o.nome), el('strong', 'au-nome', o.nome), cx, info, botaoPequeno('Atualizar só esta', () => iniciarAtualizacao([o.nome])));
   if (o.erro && o.status !== 'ok') l.append(el('p', 'au-erro-txt', o.erro));
   return l;
 }
@@ -90,7 +90,7 @@ function desenharAtualizacoes(d) {
   const rodando = !!(d.andamento && d.andamento.rodando);
   $('at-verificar').disabled = rodando; $('at-verificar').classList.toggle('rodando', rodando);
   $('at-cancelar').hidden = !rodando; if (!rodando) $('at-cancelar').disabled = false;
-  $('at-verificar-txt').textContent = rodando ? 'Verificando…' : 'Verificar agora';
+  $('at-verificar-txt').textContent = rodando ? 'Verificando…' : 'Atualizar todas agora';
   const pct = rodando && d.andamento.total ? Math.round((d.andamento.feitas || 0) / d.andamento.total * 100) : 0;
   $('at-progresso').hidden = !rodando; $('at-prog-barra').style.width = Math.max(4, pct) + '%'; $('at-estado').classList.toggle('rodando', rodando);
   $('at-estado').textContent = rodando ? `Verificando ${d.andamento.feitas || 0} de ${d.andamento.total || 0}${d.andamento.obra ? ': ' + d.andamento.obra : ''}` : `Última verificação: ${dataHora(d.ultima)}`;
@@ -112,18 +112,46 @@ function desenharAtualizacoes(d) {
   notificar(d);
 }
 
+/* Andamento e resultado da atualização geral (a fila do servidor). */
+function desenharGeral(g) {
+  atGeral = g;
+  const rodando = !!g.rodando, caixa = $('at-geral');
+  if (rodando) {
+    $('at-progresso').hidden = false; $('at-prog-barra').style.width = Math.max(4, Math.round(100 * (g.feitas || 0) / Math.max(1, g.total || 1))) + '%';
+    $('at-estado').classList.add('rodando'); $('at-estado').textContent = `Atualizando ${Math.min((g.feitas || 0) + 1, g.total)} de ${g.total}${g.obra ? ': ' + g.obra : ''}`;
+  }
+  const velho = !!(atDados && atDados.andamento && atDados.andamento.rodando);
+  $('at-verificar').disabled = rodando || velho; $('at-cancelar').hidden = !rodando && !velho;
+  if (rodando) { $('at-verificar-txt').textContent = 'Atualizando…'; $('at-cancelar').disabled = false; $('at-cancelar').textContent = 'Cancelar atualização'; }
+  const linhas = (g.resultados || []).map((r) => {
+    const l = el('div', 'au-evento ' + (r.status === 'erro' ? 'erro' : r.novos ? 'ok' : ''));
+    const t = el('div', 'au-evento-t'); t.append(el('strong', null, r.obra), el('span', r.novos ? 'chip ok' : r.status === 'erro' ? 'chip erro' : 'suave', r.status === 'cancelada' ? 'cancelada' : r.status === 'erro' ? 'com problema' : r.novos ? `${r.novos} novo(s) baixado(s)` : 'em dia'));
+    l.append(t); if (r.mensagem && (r.status !== 'ok' || !r.novos)) l.append(el('div', 'au-evento-s suave', r.mensagem));
+    return l;
+  });
+  if (g.sem_endereco && g.sem_endereco.length) linhas.push(el('p', 'nota', `Sem endereço do último capítulo (não atualizadas): ${g.sem_endereco.join(', ')}.`));
+  caixa.hidden = !linhas.length;
+  caixa.replaceChildren(...(linhas.length ? [el('h3', null, rodando ? 'Atualização geral em andamento' : g.cancelada ? 'Última atualização geral (cancelada)' : 'Última atualização geral'), ...linhas] : []));
+}
+
 async function carregarAtualizacoes() {
   try { desenharAtualizacoes(await ler('/api/verificacao')); } catch (_) {}
+  try { desenharGeral(await ler('/api/atualizacao-geral')); } catch (_) {}
   clearTimeout(atTimer);
-  const ativa = !$('pg-atualizacoes').hidden, rodando = atDados && atDados.andamento && atDados.andamento.rodando;
+  const ativa = !$('pg-atualizacoes').hidden, rodando = (atDados && atDados.andamento && atDados.andamento.rodando) || (atGeral && atGeral.rodando);
   atTimer = setTimeout(carregarAtualizacoes, rodando ? 2000 : ativa ? 15000 : 60000);   // acompanha de perto só quando há verificação rodando
 }
-async function iniciarVerificacao(obras) {
-  try { await chamar('/api/verificacao/iniciar', obras ? {obras, forcar: true} : {forcar: true}); } catch (e) { aviso(e.message); }
+/* "Verificar atualizações" = o botão Atualizar de cada obra, na fila do servidor (Baixar.atualizarTodas). Nada de verificação paralela. */
+async function iniciarAtualizacao(obras) {
+  await Baixar.atualizarTodas(obras);
   carregarAtualizacoes();
 }
-$('at-verificar').addEventListener('click', () => iniciarVerificacao(null));
-$('at-cancelar').addEventListener('click', async () => { $('at-cancelar').disabled = true; try { await chamar('/api/verificacao/cancelar', {}); aviso('Cancelando a verificação…'); } catch (e) { aviso(e.message); } carregarAtualizacoes(); });
+$('at-verificar').addEventListener('click', () => iniciarAtualizacao(null));
+$('at-cancelar').addEventListener('click', async () => {
+  $('at-cancelar').disabled = true;
+  try { await chamar('/api/atualizacao-geral/cancelar', {}); await chamar('/api/verificacao/cancelar', {}); aviso('Cancelando…'); } catch (e) { aviso(e.message); }
+  carregarAtualizacoes();
+});
 $('at-periodica').addEventListener('change', async () => { try { await chamar('/api/verificacao/config', {periodica: $('at-periodica').checked}); aviso($('at-periodica').checked ? 'Verificação periódica ligada.' : 'Verificação periódica desligada.'); } catch (e) { aviso(e.message); } });
 $('at-intervalo').addEventListener('change', async () => { try { await chamar('/api/verificacao/config', {intervalo_h: Number($('at-intervalo').value)}); } catch (e) { aviso(e.message); } });
 $('at-notificar').checked = localStorage.getItem('at-notificar') === '1' && 'Notification' in window && Notification.permission === 'granted';

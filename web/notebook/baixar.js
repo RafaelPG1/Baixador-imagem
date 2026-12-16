@@ -418,6 +418,18 @@ async function atualizar() {
 /* ---- usado pela Biblioteca */
 const Baixar = {
   configuracaoNavegador: () => ({navegador: $('navegador').value, caminho: $('caminho').value, perfil: $('perfil').value, bloquear_abas: $('bloquear-abas').checked}),
+  /* Os ajustes da aba Baixar que valem para qualquer "Atualizar" (uma obra ou todas): o mesmo conjunto, para os dois caminhos nunca divergirem. */
+  parametrosAtualizar: () => ({...Baixar.configuracaoNavegador(), pasta: $('pasta').value, espera: Number($('espera').value || 30), ignorar_comentarios: $('sem-comentarios').checked,
+    modo_busca: $('modo-busca').value, traduzir: $('traduzir-auto').checked}),
+  /* "Atualizar todas": a fila do servidor repete, obra por obra, o mesmo que o botão Atualizar. `nomes` = só estas (ou null = todas as ligadas). */
+  async atualizarTodas(nomes) {
+    if (!$('pasta').value.trim()) { aviso('Informe a pasta de destino (em “Navegador e destino”, aba Baixar imagens) para atualizar.'); return false; }
+    try {
+      await chamar('/api/atualizacao-geral/iniciar', {...Baixar.parametrosAtualizar(), ...(nomes ? {obras: nomes} : {})});
+      aviso(nomes ? `Atualizando “${nomes.join('”, “')}” pelo mesmo caminho do botão Atualizar.` : 'Atualizando todas as obras, uma por vez, pelo mesmo caminho do botão Atualizar.');
+      return true;
+    } catch (erro) { aviso(erro.message); return false; }
+  },
   /* "Atualizar" a obra: parte do último capítulo salvo. Só começa se a aba Baixar estiver livre. Devolve true se começou. */
   async atualizarObra(urlUltimo, nomeObra) {
     let e;
@@ -435,8 +447,7 @@ const Baixar = {
       if (!$('pasta').value.trim()) { aviso('Informe a pasta de destino (em “Navegador e destino”) para o modo automático.'); return false; }
       modo = 'auto'; document.querySelector('input[name=modo][value=auto]').checked = true; aplicarModo();   // "Atualizar" sempre usa o automático, qualquer que seja o modo escolhido
       $('continuar-auto').checked = true; $('limitar-auto').checked = false; $('nota-continuar').hidden = false; opcaoAtualizar();
-      await chamar('/api/manual/automatico', {...comum, pasta: $('pasta').value, espera: Number($('espera').value || 30), ignorar_comentarios: $('sem-comentarios').checked,
-        continuar: true, atualizar: true, modo_busca: $('modo-busca').value, traduzir: $('traduzir-auto').checked});
+      await chamar('/api/manual/automatico', {...comum, ...Baixar.parametrosAtualizar(), continuar: true, atualizar: true});
       aviso(`Atualizando “${nomeObra}” no modo automático: o último capítulo salvo não é baixado de novo: o programa aperta em “próximo” e baixa só os novos.`);
       atualizarJa();
       return true;

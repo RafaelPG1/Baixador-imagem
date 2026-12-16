@@ -26,6 +26,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 from urllib.parse import urljoin, urlsplit
 
 from baixador.nucleo import energia, seguranca
+from baixador.navegador import anuncios
 from baixador.navegador import capitulos_site as cs
 from baixador.navegador import comix
 from baixador.nucleo.sequencia import dimensoes_suspeitas, numeros_ausentes
@@ -758,6 +759,13 @@ class SessaoManual:
         if estado == "erro":
             print(f"[erro] {erro}", file=sys.stderr, flush=True)  # também no terminal, para facilitar achar o problema
 
+    def _desbloquear(self, pagina) -> int:
+        """Remove sobreposições de anúncio que cobrem a página (sem clicar no anúncio). Nunca levanta."""
+        try:
+            return len(anuncios.desbloquear(pagina, self._registrar))
+        except Exception:
+            return 0
+
     def _registrar(self, mensagem: str) -> None:
         with self._lock:
             if len(self.log) < MAX_LINHAS_LOG:
@@ -925,6 +933,61 @@ class SessaoManual:
                 self.fechar_navegador()
                 self._thread.join(15)                            # a próxima verificação não pode pegar o navegador ainda "aguardando" que está fechando
 
+    def _conferir_partida(self, pagina, ultimo: str, modelo: Any, numero_de: Callable[[str], Optional[float]], parar: Callable[[], bool]) -> Tuple[Any, Optional[float], str]:
+        """A página aberta a partir do último capítulo baixado não casa com o modelo de endereço. Isso não prova que o capítulo não existe:
+        o site pode ter normalizado o endereço (www, outro slug), trocado a URL depois de carregar (página única) ou o clique/abertura caiu num anúncio.
+        Devolve (modelo, número, erro). `erro` vazio = a página é o capítulo esperado (ou o site o reescreveu) e o número vem do endereço/título."""
+        from playwright.sync_api import Error as ErroPlaywright
+        from baixador.biblioteca import organizacao
+
+        esperado = numero_de(ultimo) if ultimo else None
+        if esperado is None and ultimo:
+            m0 = cs.modelo_url(ultimo)
+            n0 = m0.numero(ultimo) if m0 else None
+            esperado = float(n0) if n0 is not None else None
+
+        def numero_da_pagina() -> Tuple[Any, Optional[float], str]:
+            m2 = cs.modelo_url(pagina.url)
+            n2 = m2.numero(pagina.url) if m2 else None
+            if n2 is not None:
+                return m2, float(n2), "endereço"
+            try:
+                t = organizacao.extrair_capitulo(self._titulo(pagina) or "").get("numero")
+            except Exception:
+                t = None
+            return (m2 or modelo), (float(t) if t else None), "título"
+
+        for volta in range(3):
+            fim = time.monotonic() + 8                           # página única: o endereço pode mudar depois de carregar
+            while time.monotonic() < fim and not parar():
+                atual = numero_de(pagina.url)
+                if atual is not None:
+                    return modelo, atual, ""
+                pagina.wait_for_timeout(500)
+            if parar():
+                break
+            if ultimo and not mesmo_site(pagina.url, ultimo):    # abriu outro site (anúncio/redirecionamento): volta ao capítulo e tenta de novo
+                self._registrar(f"A abertura caiu em outro site ({pagina.url[:60]}). Voltando ao último capítulo ({volta + 1}/3)…")
+                self._desbloquear(pagina)
+                try:
+                    pagina.goto(ultimo, wait_until="domcontentloaded", timeout=TEMPO_ABERTURA_MS)
+                except ErroPlaywright:
+                    pass
+                pagina.wait_for_timeout(1500)
+                continue
+            break
+        atual = numero_de(pagina.url)
+        if atual is not None:
+            return modelo, atual, ""
+        if ultimo and mesmo_site(pagina.url, ultimo):
+            m2, n2, fonte = numero_da_pagina()
+            if n2 is not None and (esperado is None or abs(n2 - esperado) < 1e-9):
+                self._registrar(f"O site reescreveu o endereço do último capítulo ({pagina.url[:80]}); é o capítulo {n2:g} ({fonte}). Sigo dele.")
+                return m2, n2, ""
+            if n2 is not None:
+                return modelo, None, f"O endereço do último capítulo baixado abriu o capítulo {n2:g}, e esperava o {esperado:g} ({pagina.url[:80]})."
+        return modelo, None, f"O endereço do último capítulo baixado abriu outra página ({pagina.url[:80]})."
+
     def _lista(self, contexto, pedido: Dict[str, Any]) -> None:
         from playwright.sync_api import Error as ErroPlaywright
 
@@ -1047,9 +1110,12 @@ class SessaoManual:
 
             def passar(antes: str) -> str:
                 """Uma tentativa de "próximo": "ok" (chegou a um capítulo novo), "fim" (sem botão/desabilitado) ou "falhou" (anúncio, aba extra, nada mudou)."""
+                self._desbloquear(pagina)
                 achado = procurar_botao()
                 if achado is False:
                     return "falhou"
+                if not achado and self._desbloquear(pagina):
+                    achado = procurar_botao()
                 if not achado:
                     return "sem_botao"
                 if achado.get("fim"):
@@ -1063,7 +1129,15 @@ class SessaoManual:
                     elif achado.get("marcado"):
                         pagina.locator("[data-baixador-prox]").first.click(timeout=4000)
                         fim = time.monotonic() + 8
+                        limpou = time.monotonic()
                         while time.monotonic() < fim and pagina.url == antes and not parar():
+                            if time.monotonic() - limpou > 2.0:
+                                limpou = time.monotonic()
+                                if self._desbloquear(pagina):
+                                    try:
+                                        pagina.locator("[data-baixador-prox]").first.click(timeout=3000)
+                                    except ErroPlaywright:
+                                        pass
                             pagina.wait_for_timeout(150)
                         try:
                             pagina.wait_for_load_state("domcontentloaded", timeout=8000)
@@ -1072,7 +1146,7 @@ class SessaoManual:
                     else:
                         return "sem_botao"
                 except ErroPlaywright:
-                    pass                                        # clique barrado por sobreposição/anúncio: a conferência abaixo decide
+                    self._desbloquear(pagina)                   # clique barrado por sobreposição/anúncio: limpa; a conferência abaixo decide
                 pagina.wait_for_timeout(1200)                   # sites de página única: o botão "próximo" da nova tela demora a atualizar
                 fechar_abas_novas()
                 if pagina.url != antes and pagina.url not in vistos and cs.itens_de_pares([[pagina.url, ""]], pagina.url, modelo):
@@ -1090,8 +1164,15 @@ class SessaoManual:
                     pass
                 pagina.wait_for_timeout(1500)                    # sites de página única: o botão “próximo” demora a aparecer
             atual = numero_de(pagina.url)
-            if seq and atual is None:                            # o capítulo de partida não é o que o registro diz: não segue às cegas
-                pedido["resultado"] = (None, f"O endereço do último capítulo baixado abriu outra página ({pagina.url[:80]}).", False)
+            if seq and atual is None:                            # o endereço mudou ao abrir: confere se ainda é o capítulo certo antes de desistir
+                novo_modelo, atual, erro_partida = self._conferir_partida(pagina, ultimo, modelo, numero_de, parar)
+                if erro_partida:
+                    pedido["resultado"] = (None, erro_partida, False)
+                    return
+                modelo = novo_modelo
+            esperado_n = numero_de(ultimo) if seq and ultimo else None
+            if seq and atual is not None and esperado_n is not None and abs(atual - esperado_n) > 1e-9:   # abriu OUTRO capítulo: seguir dele pularia capítulos
+                pedido["resultado"] = (None, f"O endereço do último capítulo baixado abriu o capítulo {atual:g}, e esperava o {esperado_n:g} ({pagina.url[:80]}).", False)
                 return
             resultado, problema = "fim", ""
             for _ in range(LIMITE_SEQUENCIA):
@@ -1118,7 +1199,7 @@ class SessaoManual:
                     problema = f"O “próximo” levou a uma numeração inesperada (do {atual:g} para {'?' if novo_n is None else format(novo_n, 'g')}); parei por segurança." if atual is not None else "O “próximo” levou a um endereço que não parece capítulo."
                     break
                 vistos.add(pagina.url)
-                achados.append([pagina.url, ""])
+                achados.append([pagina.url, "", f"{novo_n:g}"])
                 atual = novo_n
             self._registrar(f"“Próximo” a partir do último capítulo: {len(achados)} capítulo(s) novo(s)." + (f" {problema}" if problema else ""))
             if not achados and (problema or resultado in ("sem_botao", "falhou")):
@@ -1937,11 +2018,12 @@ class SessaoManual:
             if decisao.aviso:
                 self._registrar(f"Atenção: {decisao.aviso}")
             for tentativa in range(1, TENTATIVAS_PROXIMO + 1):
-                destino, status, anuncios = "", 0, False
+                destino, status, anuncios, anuncios_vistos = "", 0, False, False
                 self._redirect_bloqueado = False
                 self._abas_no_avanco = [] if self._varrer else None
                 if tentativa > 1:
                     self._registrar(f"Anúncio atrapalhou; tentando avançar de novo ({tentativa} de {TENTATIVAS_PROXIMO})…")
+                self._desbloquear(pagina)
                 if decisao.tipo == "lista" and decisao.item is not None:
                     destino = decisao.item.url
                     if not mesmo_site(destino, antes):
@@ -1956,6 +2038,8 @@ class SessaoManual:
                     status = int(resposta.status) if resposta is not None else 0
                 else:                                                 # sem lista confiável: procura o botão, mas confere a chegada
                     achado = pagina.evaluate(JS_PROXIMO)
+                    if not achado and self._desbloquear(pagina):    # a sobreposição escondia o botão
+                        achado = pagina.evaluate(JS_PROXIMO)
                     if not achado:
                         return self._resultado(False, "Não encontrei o botão de próximo capítulo nesta página. Passe pelo navegador mesmo.")
                     href = achado.get("href") or ""
@@ -1969,6 +2053,12 @@ class SessaoManual:
                         try:
                             pagina.locator("[data-baixador-prox]").first.click(timeout=4000)
                         except ErroPlaywright:
+                            if self._desbloquear(pagina):              # clique barrado por anúncio: tira a sobreposição e clica de novo
+                                try:
+                                    pagina.locator("[data-baixador-prox]").first.click(timeout=4000)
+                                    href = ""
+                                except ErroPlaywright:
+                                    pass
                             if href:                                   # clique barrado (sobreposição): vai direto ao endereço
                                 resposta = pagina.goto(href, wait_until="commit", timeout=TEMPO_ABERTURA_MS)
                                 status = int(resposta.status) if resposta is not None else 0
@@ -1978,11 +2068,20 @@ class SessaoManual:
                         resposta = pagina.goto(href, wait_until="commit", timeout=TEMPO_ABERTURA_MS)
                         status = int(resposta.status) if resposta is not None else 0
                     fim = time.monotonic() + 10
+                    limpou = time.monotonic()
                     while time.monotonic() < fim and pagina.url == antes and not self._fechar.is_set():
                         if self._abas_no_avanco or self._redirect_bloqueado:
                             fim = min(fim, time.monotonic() + 1.5)     # apareceu anúncio: não espera os 10 s inteiros
+                        elif time.monotonic() - limpou > 2.0:          # nada aconteceu: pode haver sobreposição segurando o clique
+                            limpou = time.monotonic()
+                            if self._desbloquear(pagina):
+                                anuncios_vistos = True
+                                try:
+                                    pagina.locator("[data-baixador-prox]").first.click(timeout=3000)
+                                except ErroPlaywright:
+                                    pass
                         pagina.wait_for_timeout(100)
-                    anuncios = self._julgar_abas(pagina, antes, destino, atual.numero, modelo, indice)
+                    anuncios = self._julgar_abas(pagina, antes, destino, atual.numero, modelo, indice) or anuncios_vistos
                     if pagina.url == antes:
                         if anuncios and tentativa < TENTATIVAS_PROXIMO:
                             continue
@@ -2396,6 +2495,8 @@ class SessaoManual:
         visitou = False
         for passo in range(1, 20000):
             capturador.checar()
+            if passo % 5 == 1:
+                self._desbloquear(pagina)               # anúncio por cima do leitor trava a rolagem/carregamento
             if time.monotonic() > limite:
                 break
             y_antes = pagina.evaluate("window.scrollY")
@@ -2638,6 +2739,7 @@ class SessaoManual:
         ignoradas = 0
         try:
             pagina = self._pagina_ativa(contexto)
+            self._desbloquear(pagina)
             abertas = [p for p in contexto.pages if not p.is_closed()]
             if len(abertas) > 1:
                 self._registrar(

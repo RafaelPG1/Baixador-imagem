@@ -263,7 +263,8 @@ def _verificar_obra(raiz: Path, o: Dict[str, Any], buscar: Callable[[str, int], 
         if not pares:                                       # sem próximo: a obra está em dia
             return {**base, "status": "ok", "erro": "", "primeira": False, "novos": [c for c in base["novos"] if c["numero"] not in _numeros_da_biblioteca(o)], "novos_agora": 0,
                     "total_site": 0, "ultimo_site": None, "fora_total": 0, "fora": []}
-        indice = cs.IndiceSite(cs.itens_de_pares(pares, url, modelo), "sonda", url)
+        itens = [cs.Item(n, urljoin(url, p[0]), p[1]) for p in pares if len(p) > 2 and (n := organizacao.normalizar_numero(p[2]))]     # número já conferido pelo navegador
+        indice = cs.IndiceSite(itens or cs.itens_de_pares(pares, url, modelo), "sonda", url)
     else:
         try:
             bruto = buscar(url, capa.LIMITE_PAGINA)
