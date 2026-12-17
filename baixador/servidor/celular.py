@@ -102,17 +102,46 @@ def _exe_tailscale() -> Optional[str]:
     return exe
 
 
+def _tailscale_cli(exe: str, *args: str) -> Any:
+    """Roda o CLI do Tailscale e devolve o JSON (dict) ou None. No Windows sem abrir janela de console."""
+    extra = {"creationflags": subprocess.CREATE_NO_WINDOW} if hasattr(subprocess, "CREATE_NO_WINDOW") else {}
+    try:
+        saida = subprocess.run([exe, *args], capture_output=True, timeout=20, check=False, text=True, encoding="utf-8", errors="replace", **extra)
+        texto = (saida.stdout or "").strip()
+        inicio = texto.find("{")                        # ignora qualquer aviso impresso antes do JSON
+        return json.loads(texto[inicio:]) if inicio >= 0 else None
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def nome_do_status(status: Any) -> str:
+    """Nome `*.ts.net` deste notebook no `tailscale status --json`: Self.DNSName; sem ele, HostName + domínio da rede (MagicDNS)."""
+    if not isinstance(status, dict):
+        return ""
+    eu = status.get("Self") or {}
+    nome = str(eu.get("DNSName") or "").rstrip(".").lower()
+    if not host_tailscale_valido(nome):
+        sufixo = str(((status.get("CurrentTailnet") or {}).get("MagicDNSSuffix")) or status.get("MagicDNSSuffix") or "").strip(".").lower()
+        host = str(eu.get("HostName") or "").strip().lower()
+        nome = f"{host}.{sufixo}" if host and sufixo else ""
+    return nome if host_tailscale_valido(nome) else ""
+
+
 def detectar_tailscale() -> str:
-    """Nome `*.ts.net` deste notebook, perguntando ao próprio Tailscale (`tailscale status --json`). "" se não achar."""
+    """Nome `*.ts.net` deste notebook, perguntando ao próprio Tailscale. Tenta `status --json`; se ele não trouxer o nome, olha o
+    `serve status --json` (o nome que o `serve` já usa). "" se não achar."""
     exe = _exe_tailscale()
     if exe is None:
         return ""
-    try:
-        saida = subprocess.run([exe, "status", "--json"], capture_output=True, timeout=8, check=False, text=True, encoding="utf-8")
-        nome = str((json.loads(saida.stdout or "{}").get("Self") or {}).get("DNSName") or "").rstrip(".").lower()
-    except (OSError, ValueError, subprocess.SubprocessError):
-        return ""
-    return nome if host_tailscale_valido(nome) else ""
+    nome = nome_do_status(_tailscale_cli(exe, "status", "--json"))
+    if nome:
+        return nome
+    serve = _tailscale_cli(exe, "serve", "status", "--json") or {}
+    for chave in (serve.get("Web") or {}):
+        host = str(chave).rsplit(":", 1)[0].lower()
+        if host_tailscale_valido(host):
+            return host
+    return ""
 
 
 def decidir_serve(status: Dict[str, Any], host: str, porta: int) -> str:

@@ -778,7 +778,7 @@ class Manipulador(BaseHTTPRequestHandler):
                 if dados.get("detectar"):
                     achado = celular_servidor.detectar_tailscale()
                     if not achado:
-                        return self._negar(404, "Não consegui perguntar ao Tailscale. Ele está instalado e conectado neste notebook? Você pode digitar o nome à mão.")
+                        return self._negar(404, "Não consegui achar o nome do Tailscale. Ele está instalado, aberto e conectado neste notebook (o comando `tailscale` funciona no PowerShell)? Você pode digitar o nome à mão: aparece em https://login.tailscale.com/admin/machines.")
                     celular.definir_tailscale(achado)
                 else:
                     celular.definir_tailscale(str(dados.get("host", "")))
@@ -1175,6 +1175,20 @@ class Manipulador(BaseHTTPRequestHandler):
         return self._json(200, {"ok": True})
 
 
+def _partida_da_atualizacao_geral(raiz: Path, o: Dict[str, Any]) -> str:
+    """Endereço de onde a atualização GERAL parte: o último capítulo que a obra já teve (registro persistente), mesmo que o arquivo tenha sido apagado,
+    para não redescobrir capítulos antigos como novidade. O botão "Atualizar" da obra continua partindo do último capítulo que está na biblioteca
+    (`ultima_url`), então baixar de novo um capítulo apagado segue possível por ele."""
+    guardado_n, guardado_url = verificacao.ultimo_conhecido(raiz, o["nome"], o.get("url", ""))
+    numeros = [float(c["numero"]) for c in o["capitulos"] if c.get("numero") is not None]
+    try:
+        if guardado_url and float(guardado_n) > max(numeros, default=-1.0):
+            return guardado_url
+    except (TypeError, ValueError):
+        pass
+    return o.get("ultima_url", "")
+
+
 def iniciar_automatico(servidor: Any, dados: Dict[str, Any]) -> Optional[str]:
     """Começa o download automático (o que o botão "Atualizar" e a atualização geral pedem). Devolve a mensagem de erro de validação, ou None.
     Valor inválido levanta ValueError (quem chama decide); é a ÚNICA porta para o automático, para o individual e o geral não divergirem."""
@@ -1239,7 +1253,7 @@ def criar_servidor(
             return []
         cfg = verificacao.ler()["config"]
         fora = set(cfg["desligadas"]) | set(cfg["removidas"])
-        return [{"nome": o["nome"], "ultima_url": o.get("ultima_url", ""), "capitulos": len(o["capitulos"])}
+        return [{"nome": o["nome"], "ultima_url": _partida_da_atualizacao_geral(servidor.raiz, o), "capitulos": len(o["capitulos"])}
                 for o in biblioteca.listar(servidor.raiz)["obras"] if todas or o["nome"] not in fora]
 
     servidor.atualizacao_geral = AtualizacaoGeral(servidor.manual, obras_para_atualizar, lambda d: iniciar_automatico(servidor, d))  # type: ignore[attr-defined]

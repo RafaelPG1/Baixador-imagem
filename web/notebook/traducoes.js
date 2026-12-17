@@ -164,7 +164,7 @@
     const modos = cfg.modos || {}; $('tr-modo').replaceChildren(...Object.entries(modos).map(([v, r]) => new Option(r, v))); $('tr-modo').value = cfg.modo || 'normal'; $('tr-modo-campo').hidden = !local || !Object.keys(modos).length;
     $('tr-fundo').checked = cfg.fundo_texto !== false;
     $('tr-modelo-campo').hidden = !local; $('tr-motor-resumo').textContent = (MOTOR_TEXTO[cfg.motor] || [rotulo])[0];
-    $('tr-uso').textContent = 'Próximas traduções: ' + rotulo + ' (' + (cfg.idiomas || 'en → pt-BR') + ')' + (local ? ' · modelo: ' + (modelos[cfg.modelo] || cfg.modelo) + (cfg.modo === 'velocidade' ? ' · modo velocidade' : '') : '');
+    $('tr-uso').textContent = 'Próximas traduções: ' + rotulo + ' (' + (cfg.idiomas || 'idioma original da obra → pt-BR') + ')' + (local ? ' · modelo: ' + (modelos[cfg.modelo] || cfg.modelo) + (cfg.modo === 'velocidade' ? ' · modo velocidade' : '') : '');
   }
   $('tr-fundo').addEventListener('change', () => Motor.escolherFundoTexto($('tr-fundo').checked));
   $('tr-modo').addEventListener('change', () => Motor.escolherModo($('tr-modo').value));

@@ -398,6 +398,9 @@ function desenhar() {
   const caixa = $('bib-linhas');
   const focoRel = document.activeElement && document.activeElement.dataset && document.activeElement.dataset.rel;
   const rol = rolagens();
+  // o menu "Mais ações" da obra mora dentro da área redesenhada (a cada mudança da biblioteca, de 3 em 3 s): lembra que estava aberto e reabre o novo
+  const menuReaberto = menuAberto && caixa.contains(menuAberto.painel) ? menuAberto.painel.id : '';
+  if (menuReaberto) menuAberto = null;
   const focoId = document.activeElement && /^bib-(busca-cap|sel-)/.test(document.activeElement.id) ? document.activeElement.id : '';
   $('bib-conta').textContent = bib.obras.length ? (obra ? '' : `${bib.obras.length} obra${bib.obras.length === 1 ? '' : 's'}`) : '';
   $('bib-filtro').closest('.bib-busca').hidden = !!obra || !bib.obras.length;
@@ -413,6 +416,8 @@ function desenhar() {
     caixa.replaceChildren(...(visiveis.length ? visiveis.map(cartaoObra) : [el('p', 'bib-vazio-filtro', `Nenhuma obra com “${filtro}”.`)]));
   }
   devolverRolagens(rol);
+  const novoPainel = menuReaberto && document.getElementById(menuReaberto);
+  if (novoPainel) { const b = novoPainel.previousElementSibling; novoPainel.hidden = false; b.setAttribute('aria-expanded', 'true'); menuAberto = {btn: b, painel: novoPainel}; posicionarPainel(b, novoPainel); }
   if (focoId) { const i = $(focoId); if (i) { i.focus({preventScroll: true}); i.setSelectionRange(i.value.length, i.value.length); } }
   desenharDetalhe();
   if (focoRel) { const b = document.querySelector(`.cap-item[data-rel="${CSS.escape(focoRel)}"]`); if (b) b.focus({preventScroll: true}); }

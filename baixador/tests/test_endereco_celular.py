@@ -125,3 +125,32 @@ class AlinharServe(unittest.TestCase):
     def test_sem_tailscale(self):
         with mock.patch.object(celular, "_exe_tailscale", return_value=None):
             self.assertEqual(celular.alinhar_serve(H, 8765), "")
+
+
+class DetectarTailscale(unittest.TestCase):
+    def roda(self, respostas):
+        def f(cmd, **k):
+            return mock.Mock(stdout=respostas.get(tuple(cmd[1:]), ""), returncode=0)
+        return mock.patch.object(celular.subprocess, "run", side_effect=f)
+
+    def test_dns_name_com_ponto_final(self):
+        self.assertEqual(celular.nome_do_status({"Self": {"DNSName": "Rafael.tail5002dd.ts.net."}}), "rafael.tail5002dd.ts.net")
+
+    def test_sem_dns_name_monta_com_host_e_dominio_da_rede(self):
+        st = {"Self": {"HostName": "Rafael"}, "CurrentTailnet": {"MagicDNSSuffix": "tail5002dd.ts.net"}}
+        self.assertEqual(celular.nome_do_status(st), "rafael.tail5002dd.ts.net")
+        self.assertEqual(celular.nome_do_status({"Self": {"HostName": "x"}}), "")
+
+    def test_aviso_antes_do_json_nao_atrapalha(self):
+        saida = 'aviso qualquer\n{"Self": {"DNSName": "rafael.tail5002dd.ts.net."}}'
+        with mock.patch.object(celular, "_exe_tailscale", return_value="ts"), self.roda({("status", "--json"): saida}):
+            self.assertEqual(celular.detectar_tailscale(), "rafael.tail5002dd.ts.net")
+
+    def test_sem_nome_no_status_usa_o_do_serve(self):
+        serve = json.dumps(serve_json("http://127.0.0.1:1"))
+        with mock.patch.object(celular, "_exe_tailscale", return_value="ts"), self.roda({("status", "--json"): "{}", ("serve", "status", "--json"): serve}):
+            self.assertEqual(celular.detectar_tailscale(), H)
+
+    def test_sem_nada_devolve_vazio(self):
+        with mock.patch.object(celular, "_exe_tailscale", return_value="ts"), self.roda({}):
+            self.assertEqual(celular.detectar_tailscale(), "")

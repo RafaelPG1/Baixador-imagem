@@ -127,14 +127,46 @@ def _numeros_da_biblioteca(o: Dict[str, Any]) -> set:
     return {c["numero"] for c in o["capitulos"] if c["numero"] is not None}
 
 
+def ultimo_conhecido(raiz: Path, nome: str, url_obra: str = "") -> Tuple[str, str]:
+    """(número, endereço) do último capítulo que a obra JÁ TEVE: o maior entre o que o histórico guarda como baixado (`baixado` + `conhecidos`, que só sobem)
+    e o que o registros.json guarda. Não depende da biblioteca: apagar o capítulo do disco não o faz voltar a ser novidade. Leitura NÃO conta.
+    "" se não há número com endereço."""
+    candidatos: List[Tuple[float, str, str]] = []
+    try:
+        f = historico.ficha(nome, url_obra) or {}
+        n = historico._num(f.get("baixado"))
+        if n is not None and (f.get("conhecidos") or {}).get(n):
+            candidatos.append((float(n), n, str(f["conhecidos"][n])))
+    except (OSError, ValueError, TypeError):
+        pass
+    reg = _ler_registros(raiz).get(nome) or {}
+    try:
+        u = reg.get("ultimo") or {}
+        if reg.get("site") and u.get("numero") and u.get("url"):
+            candidatos.append((float(u["numero"]), str(u["numero"]), str(reg["site"]) + str(u["url"])))
+    except (OSError, ValueError, TypeError):
+        pass
+    if not candidatos:
+        return "", ""
+    _, numero, url = max(candidatos, key=lambda c: c[0])
+    return numero, url
+
+
+def _mais_novo(a: Tuple[str, str], b: Tuple[str, str]) -> Tuple[str, str]:
+    """O (número, endereço) de maior número; sem número, o que tiver endereço."""
+    try:
+        return a if float(a[0]) >= float(b[0]) else b
+    except (TypeError, ValueError):
+        return a if a[1] else b
+
+
 def _topo(raiz: Path, o: Dict[str, Any]) -> float:
-    """Maior número que a pessoa já teve: o da biblioteca ou, sem capítulos (apagados por terem acabado), o último guardado em registros.json."""
+    """Maior número que a pessoa já teve: o da biblioteca ou o último que a obra já teve (histórico/registros.json), se for maior (capítulos apagados)."""
     topo = max((float(n) for n in _numeros_da_biblioteca(o)), default=-1.0)
-    if not o["capitulos"]:
-        try:
-            topo = max(topo, float((_ler_registros(raiz).get(o["nome"]) or {}).get("ultimo", {}).get("numero")))
-        except (TypeError, ValueError):
-            pass
+    try:
+        topo = max(topo, float(ultimo_conhecido(raiz, o["nome"])[0]))
+    except (TypeError, ValueError):
+        pass
     return topo
 
 
@@ -155,15 +187,14 @@ def _ultimo_da_biblioteca(raiz: Path, o: Dict[str, Any], ficha: Optional[Dict[st
     conhecidos = (ficha or {}).get("conhecidos", {})
     caps = sorted((c for c in o["capitulos"] if c["numero"] is not None), key=lambda c: float(c["numero"]), reverse=True)
     reg = _ler_registros(raiz).get(o["nome"]) or {}
+    guardado = ultimo_conhecido(raiz, o["nome"], (ficha or {}).get("url", ""))        # o último que a obra já teve (mesmo apagado do disco): nunca se volta atrás dele
     if caps and isinstance(reg.get("ultimo"), dict) and reg["ultimo"].get("numero") == caps[0]["numero"] and reg.get("site"):
-        return caps[0]["numero"], str(reg["site"]) + str(reg["ultimo"].get("url") or "")        # registro confere com a biblioteca: não abre as pastas
+        return _mais_novo((caps[0]["numero"], str(reg["site"]) + str(reg["ultimo"].get("url") or "")), guardado)   # registro confere com a biblioteca: não abre as pastas
     for c in caps:
         u = str(organizacao.ler_meta(Path(raiz) / c["rel"], copiar=False).get("url") or conhecidos.get(c["numero"]) or "")
         if u and cs.modelo_url(u):
-            return c["numero"], u
-    if not o["capitulos"] and isinstance(reg.get("ultimo"), dict) and reg["ultimo"].get("numero") and reg.get("site"):   # obra sem capítulos (acabaram e foram apagados): vale o último que a pessoa teve
-        return str(reg["ultimo"]["numero"]), str(reg["site"]) + str(reg["ultimo"].get("url") or "")
-    return "", ""
+            return _mais_novo((c["numero"], u), guardado)
+    return guardado
 
 
 def _url_do_ultimo(raiz: Path, o: Dict[str, Any], ficha: Optional[Dict[str, Any]]) -> str:
@@ -192,6 +223,16 @@ def _registrar(raiz: Path, nome: str, url_obra: str, numero: str, url_ultimo: st
         a, u = urlsplit(url_obra), urlsplit(url_ultimo)
         novo = {"site": f"{a.scheme}://{a.netloc}", "obra": a.path, "id": a.path.strip("/").split("/")[-1], "ultimo": {"numero": numero, "url": u.path}}
         antigo = d.get(nome) or {}
+        try:
+            velho = float((antigo.get("ultimo") or {}).get("numero"))
+        except (TypeError, ValueError):
+            velho = None
+        try:
+            novo_n = float(numero)
+        except (TypeError, ValueError):
+            novo_n = None
+        if velho is not None and (novo_n is None or velho > novo_n):                     # só sobe: apagar capítulos do disco não rebaixa o último que a obra já teve
+            novo["ultimo"] = antigo["ultimo"]
         if {k: v for k, v in antigo.items() if k != "atualizado"} == novo:
             return                                          # sem mudança: não mexe no arquivo
         d[nome] = {**novo, "atualizado": time.strftime("%Y-%m-%dT%H:%M:%S")}

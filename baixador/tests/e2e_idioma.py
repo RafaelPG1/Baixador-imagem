@@ -21,7 +21,7 @@ with sync_playwright() as p:
     pg.click('[aria-controls="bib-obra-mais"]'); pg.wait_for_timeout(300)
     ok("item no menu Mais ações", pg.get_by_text("Idioma original…").count()>=1)
     pg.locator("#bib-obra-mais").get_by_text("Idioma original…").click(); pg.wait_for_timeout(800)
-    ok("3 opções, inglês marcado", pg.locator('dialog[open] input[name="idioma-obra"]').count()==3 and pg.locator('dialog[open] input[value="en"]').is_checked())
+    ok("4 opções, inglês marcado", pg.locator('dialog[open] input[name="idioma-obra"]').count()==4 and pg.locator('dialog[open] input[value="en"]').is_checked())
     pg.locator('dialog[open] label', has_text='Japonês').click(); pg.wait_for_timeout(800)
     ok("japonês salvo no disco", idioma.ler(raiz,"Obra B")=="ja")
     pg.screenshot(path="/tmp/claude-0/idioma.png")

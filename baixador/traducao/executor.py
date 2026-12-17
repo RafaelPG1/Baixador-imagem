@@ -29,7 +29,7 @@ from baixador.traducao import config, idioma
 TRADUTOR = configuracao.RAIZ / "tradutor"
 ENTRADA = TRADUTOR / "src" / "processar-capitulo.js"
 NODE_MINIMO = (22, 9)
-IDIOMAS = "en → pt-BR"                                   # por enquanto só inglês para português
+IDIOMAS = "idioma original de cada obra → pt-BR"           # o idioma vem de <obra>/idioma.json (padrão inglês): ver traducao/idioma.py
 
 # Quanto cada etapa pesa na barra de progresso de um capítulo (soma 1).
 PESOS = {"etapa3": 0.15, "etapa8": 0.05, "etapa4a": 0.30, "etapa4b": 0.35, "etapa4c": 0.0, "etapa6": 0.10, "leitor": 0.05}
@@ -776,6 +776,7 @@ class TarefaTraducao:
         origem = idioma.do_capitulo(pasta)
         if origem != idioma.PADRAO:                           # inglês: a linha de comando é a de sempre
             comando += ["--origem", origem]
+            self._registrar(f"Idioma original desta obra: {idioma.IDIOMAS[origem]}.")
         proc = subprocess.Popen(
             comando, cwd=TRADUTOR, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             text=True, encoding="utf-8", errors="replace", bufsize=1, **_opcoes_processo(),
