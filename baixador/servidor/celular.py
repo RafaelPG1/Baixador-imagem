@@ -93,14 +93,18 @@ def host_tailscale_valido(texto: str) -> bool:
     return bool(HOST_TAILSCALE.match(texto.strip().lower())) and len(texto) <= 253
 
 
-def detectar_tailscale() -> str:
-    """Nome `*.ts.net` deste notebook, perguntando ao próprio Tailscale (`tailscale status --json`). "" se não achar."""
+def _exe_tailscale() -> Optional[str]:
     exe = shutil.which("tailscale") or shutil.which("tailscale.exe")
     if exe is None:
         for candidato in (r"C:\Program Files\Tailscale\tailscale.exe", "/usr/bin/tailscale", "/Applications/Tailscale.app/Contents/MacOS/Tailscale"):
             if Path(candidato).is_file():
-                exe = candidato
-                break
+                return candidato
+    return exe
+
+
+def detectar_tailscale() -> str:
+    """Nome `*.ts.net` deste notebook, perguntando ao próprio Tailscale (`tailscale status --json`). "" se não achar."""
+    exe = _exe_tailscale()
     if exe is None:
         return ""
     try:
@@ -109,6 +113,39 @@ def detectar_tailscale() -> str:
     except (OSError, ValueError, subprocess.SubprocessError):
         return ""
     return nome if host_tailscale_valido(nome) else ""
+
+
+def decidir_serve(status: Dict[str, Any], host: str, porta: int) -> str:
+    """Compara o `tailscale serve status --json` com a porta do programa: "ok", "ajustar" (vazio ou aponta para outra porta local) ou
+    "outro" (há algo que não é só este proxy: não mexe)."""
+    web = status.get("Web") or {}
+    if not web and not status.get("TCP"):
+        return "ajustar"
+    if set(web) != {f"{host}:443"}:
+        return "outro"
+    tratadores = (web[f"{host}:443"] or {}).get("Handlers") or {}
+    alvo = str((tratadores.get("/") or {}).get("Proxy") or "")
+    m = re.fullmatch(r"http://(127\.0\.0\.1|localhost):(\d+)/?", alvo)
+    if set(tratadores) != {"/"} or not m:
+        return "outro"
+    return "ok" if int(m.group(2)) == porta else "ajustar"
+
+
+def alinhar_serve(host: str, porta: int) -> str:
+    """Faz o `tailscale serve` apontar para a porta atual do programa. Devolve "ok", "ajustado", "outro" (config diferente: não mexeu) ou
+    "falhou"; "" se o Tailscale não está instalado. Só troca o proxy local deste notebook; nunca desliga nem apaga outras configurações."""
+    exe = _exe_tailscale()
+    if exe is None:
+        return ""
+    try:
+        saida = subprocess.run([exe, "serve", "status", "--json"], capture_output=True, timeout=8, check=False, text=True, encoding="utf-8")
+        decisao = decidir_serve(json.loads(saida.stdout or "{}"), host, porta)
+        if decisao != "ajustar":
+            return decisao
+        feito = subprocess.run([exe, "serve", "--bg", str(porta)], capture_output=True, timeout=15, check=False, text=True, encoding="utf-8")
+        return "ajustado" if feito.returncode == 0 else "falhou"
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return "falhou"
 
 
 def host_aceito(cabecalho: str, extras: Any = ()) -> bool:
@@ -461,6 +498,7 @@ class ControleCelular:
         dados = self._ler()
         self.chave: str = dados.get("chave") or chave_nova()
         self.porta: int = PORTA_PADRAO                  # endereço estável: sempre a mesma porta (o "porta" antigo do arquivo era a de um conflito passado)
+        self.serve: str = ""                            # resultado do último alinhamento do `tailscale serve` com a porta ativa
         self.porta_ativa: int = 0                       # a que está em uso agora (outra, só enquanto a preferida estiver ocupada)
         self.anunciador = Anunciador()
         self.ligar_ao_abrir: bool = bool(dados.get("ligar_ao_abrir", False))
@@ -516,6 +554,16 @@ class ControleCelular:
                 self._thread = threading.Thread(target=servidor.serve_forever, daemon=True, kwargs={"poll_interval": 0.3})
                 self._thread.start()
             self._gravar()
+        self._alinhar_serve()
+
+    def _alinhar_serve(self) -> None:
+        """Em segundo plano (o Tailscale pode demorar): conserta o `tailscale serve` se apontar para outra porta."""
+        host, porta = self.tailscale, self.porta_ativa
+        if not host or not self.ligado:
+            return
+        def trabalho():
+            self.serve = alinhar_serve(host, porta)
+        threading.Thread(target=trabalho, daemon=True).start()
 
     def _hosts_extras(self) -> set:
         return {h for h in (self.tailscale, self.anunciador.nome) if h}
@@ -550,6 +598,7 @@ class ControleCelular:
             if self._servidor is not None:
                 self._servidor.hosts_extras = self._hosts_extras()
             self._gravar()
+        self._alinhar_serve()
 
     def trocar_chave(self) -> None:
         """Gera outra chave: o QR antigo e os celulares já autorizados (cookie) deixam de funcionar na hora."""
@@ -575,4 +624,5 @@ class ControleCelular:
             "tailscale": self.tailscale,
             "url_app": f"https://{self.tailscale}/?k={self.chave}" if (self.tailscale and self.ligado) else "",
             "comando_tailscale": f"tailscale serve --bg {porta}",
+            "serve": self.serve,
         }

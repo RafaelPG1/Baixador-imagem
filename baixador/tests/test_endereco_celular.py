@@ -89,3 +89,39 @@ class EnderecoEstavel(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+H = "rafael.tail5002dd.ts.net"
+
+
+def serve_json(proxy: str) -> dict:
+    return {"TCP": {"443": {"HTTPS": True}}, "Web": {f"{H}:443": {"Handlers": {"/": {"Proxy": proxy}}}}}
+
+
+class AlinharServe(unittest.TestCase):
+    def test_decisao(self):
+        self.assertEqual(celular.decidir_serve(serve_json("http://127.0.0.1:8765"), H, 8765), "ok")
+        self.assertEqual(celular.decidir_serve(serve_json("http://127.0.0.1:54628"), H, 8765), "ajustar")
+        self.assertEqual(celular.decidir_serve({}, H, 8765), "ajustar")
+        self.assertEqual(celular.decidir_serve(serve_json("http://10.0.0.5:3000"), H, 8765), "outro")      # proxy para outra máquina: não mexe
+        dois = serve_json("http://127.0.0.1:54628"); dois["Web"][f"{H}:443"]["Handlers"]["/api"] = {"Proxy": "http://127.0.0.1:9"}
+        self.assertEqual(celular.decidir_serve(dois, H, 8765), "outro")
+        self.assertEqual(celular.decidir_serve({"Web": {"outro.ts.net:443": {}}}, H, 8765), "outro")
+
+    def test_troca_so_quando_precisa(self):
+        chamadas = []
+        def roda(cmd, **k):
+            chamadas.append(cmd[1:])
+            saida = json.dumps(serve_json("http://127.0.0.1:54628")) if cmd[1:3] == ["serve", "status"] else ""
+            return mock.Mock(stdout=saida, returncode=0)
+        with mock.patch.object(celular, "_exe_tailscale", return_value="ts"), mock.patch.object(celular.subprocess, "run", side_effect=roda):
+            self.assertEqual(celular.alinhar_serve(H, 8765), "ajustado")
+        self.assertIn(["serve", "--bg", "8765"], chamadas)
+        chamadas.clear()
+        with mock.patch.object(celular, "_exe_tailscale", return_value="ts"), mock.patch.object(celular.subprocess, "run", side_effect=roda):
+            self.assertEqual(celular.alinhar_serve(H, 54628), "ok")
+        self.assertEqual(chamadas, [["serve", "status", "--json"]])
+
+    def test_sem_tailscale(self):
+        with mock.patch.object(celular, "_exe_tailscale", return_value=None):
+            self.assertEqual(celular.alinhar_serve(H, 8765), "")

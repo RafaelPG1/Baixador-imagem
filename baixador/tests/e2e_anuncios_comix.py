@@ -35,8 +35,36 @@ OVERLAYS = {
 LEGITIMOS = {"banner_fixo", "leitor_legit"}
 
 
+SVG = "data:image/svg+xml;utf8,<svg xmlns=%22http://www.w3.org/2000/svg%22 width=%22600%22 height=%22800%22><rect width=%22600%22 height=%22800%22 fill=%22%23555%22/></svg>"
+BARRA = {   # onde fica o contêiner do botão flutuante (a faixa larga embaixo é a que a rotina de limpeza antiga escondia)
+    "tira": "position:fixed;right:8px;top:0;bottom:0;width:64px;display:flex;flex-direction:column;justify-content:center;z-index:200",
+    "barra": "position:fixed;left:0;right:0;bottom:0;height:100px;display:flex;justify-content:center;align-items:center;z-index:200",
+}
+
+
+def comix_real(tipo, n, prox):
+    """Leitor no formato do Comix: páginas, bloco do fim do capítulo (.rpage-chap-ending__nav-btn) e controle flutuante (.rpage-floatctl__btn)."""
+    _, variante, faixa = tipo.split("_", 2) if tipo.count("_") >= 2 else ("cx", tipo.split("_", 1)[1], "barra")
+    flut = (f"<div class=rpage-floatctl style='{BARRA[faixa]}'><button type=button class=rpage-floatctl__btn aria-label='Previous chapter' title='Previous chapter'>&lsaquo;</button>"
+            "<button type=button class=rpage-floatctl__btn aria-label='Next chapter' title='Next chapter'>&rsaquo;</button></div>")
+    fim = ("<div class=rpage-chap-ending style='text-align:center;padding:40px;color:#ccc'><p>Fim do capitulo</p>"
+           "<button type=button class=rpage-chap-ending__nav-btn>Previous</button> <button type=button class=rpage-chap-ending__nav-btn>Next chapter</button></div>")
+    if variante == "sofim":
+        flut = ""
+    elif variante == "soflut":
+        fim = "<div class=rpage-chap-ending style='padding:40px'><p>Fim</p></div>"
+    cobertura = ""
+    if variante == "coberto":      # anúncio de tela cheia por cima de tudo (o clique no próximo é barrado até ele sair)
+        cobertura = f"const o=document.createElement('div');o.className='popup-ad';o.style.cssText='position:fixed;inset:0;z-index:99999;background:rgba(0,0,0,.4)';o.innerHTML='<iframe src=about:blank style=width:100%;height:100%;border:0></iframe>';o.onclick=()=>window.open('{ADS}/anuncio');document.body.append(o);"
+    imgs = "".join(f"<img src='{SVG}' style='display:block;margin:0 auto'>" for _ in range(3))
+    liga = "document.querySelectorAll('.rpage-floatctl__btn[aria-label=\"Next chapter\"],.rpage-chap-ending__nav-btn:last-of-type').forEach(b=>b.onclick=()=>location.href='" + prox + "');"
+    return f"<body style='margin:0;background:#111'><h1 style='color:#ccc'>Chapter {n}</h1><div class=rpage-pages>{imgs}</div>{fim}{flut}<script>{liga}{cobertura}</script></body>"
+
+
 def botao(tipo, n):
     prox = f"/{tipo}/chapter-{n + 1}"
+    if tipo.startswith("cx_"):
+        return comix_real(tipo, n, prox)
     if tipo in OVERLAYS or tipo in LEGITIMOS:
         pop = f"window.open('{ADS}/anuncio')"
         corpo = {
@@ -182,6 +210,28 @@ with mock.patch.object(captura, "_requisicao_permitida", lambda u: True), mock.p
             limpou = any("Sobreposição de anúncio removida" in l for l in s.log)
             ok(f"sobreposição [{tipo}]", certo and url.endswith("chapter-2") and limpou == deve_limpar and len(s._contexto.pages) <= 2 if hasattr(s, "_contexto") else certo and url.endswith("chapter-2") and limpou == deve_limpar,
                f"{time.monotonic() - t:.0f}s limpou={limpou} url={url[-24:]} | {msg[:60]}")
+            s.fechar_navegador(); s._thread.join(20)
+
+    if PARTE in ("", "anuncios", "comixreal"):
+        # Comix de verdade: botão flutuante + botão do fim do capítulo; a interface do site não pode ser tocada
+        for nome, tipo, origem, limpa in (
+            ("Comix: os dois botões, faixa larga embaixo → usa o flutuante", "cx_ambos_barra", "flutuante", False),
+            ("Comix: os dois botões, faixa lateral → usa o flutuante", "cx_ambos_tira", "flutuante", False),
+            ("Comix: só o botão flutuante", "cx_soflut_barra", "flutuante", False),
+            ("Comix: só o botão do fim do capítulo", "cx_sofim_barra", "fim-do-capitulo", False),
+            ("Comix: anúncio de tela cheia por cima → avança e limpa só o anúncio", "cx_coberto_barra", None, True),
+        ):
+            s = abrir(f"/{tipo}/chapter-1")
+            t = time.monotonic(); capitulos = []
+            for _ in range(3):                                      # três capítulos seguidos: 1 → 2 → 3 → 4
+                s.proximo_capitulo(); esperar(s, ("procurando",)); time.sleep(1.0)
+                capitulos.append(s.pagina_info.get("url", "")[-10:])
+            url = s.pagina_info.get("url", "")
+            usou = origem is None or any(f"[{origem}]" in l for l in s.log)
+            tocou = any("Sobreposição de anúncio removida" in l for l in s.log)
+            if not (url.endswith("chapter-4") and usou and tocou == limpa):
+                print("   LOG:", [l[:110] for l in s.log[-10:]])
+            ok(nome, url.endswith("chapter-4") and usou and tocou == limpa, f"{time.monotonic() - t:.0f}s {capitulos} usou={origem} tocou_na_pagina={tocou}")
             s.fechar_navegador(); s._thread.join(20)
 
     if PARTE in ("", "anuncios", "partida"):

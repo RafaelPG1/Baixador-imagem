@@ -330,6 +330,35 @@ JS_PROXIMO = r"""
     return r.width > 4 && r.height > 4 && st.visibility !== 'hidden' && st.display !== 'none' && (relaxado || st.opacity !== '0')
       && (relaxado || !e.closest('[hidden],[aria-hidden=true]'));
   };
+  // Comix tem dois controles para o próximo capítulo: o botão flutuante (aria-label "Next chapter") e o botão do fim do capítulo.
+  // Usa o que estiver disponível: primeiro o flutuante, depois o do fim; um controle coberto por outra coisa fica por último.
+  // `op.alt` escolhe o seguinte quando o anterior não levou a lugar nenhum.
+  {
+    const rot = e => ((e.getAttribute('aria-label') || '') + ' ' + (e.title || '') + ' ' + (e.innerText || e.textContent || '')).trim().replace(/\s+/g, ' ');
+    const ativo = e => !e.disabled && e.getAttribute('aria-disabled') !== 'true';
+    const livre = e => {
+      const r = e.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+      if (x < 0 || y < 0 || x > innerWidth || y > innerHeight) return true;       // fora da tela: o clique rola até ele
+      const t = document.elementFromPoint(x, y);
+      return !!t && (t === e || e.contains(t) || t.contains(e));
+    };
+    const ehProx = e => POS.test(rot(e)) && !(NEG.test(e.getAttribute('aria-label') || '') && !POS.test(e.getAttribute('aria-label') || ''));
+    const flut = [...document.querySelectorAll('.rpage-floatctl__btn')].filter(e => ehProx(e) && visivel(e));
+    const grupo = [...document.querySelectorAll('.rpage-chap-ending__nav-btn')].filter(e => visivel(e));
+    let fimProx = grupo.filter(ehProx);
+    if (!fimProx.length) fimProx = grupo.filter(e => !NEG.test(rot(e))).slice(-1);   // sem rótulo claro: o último do grupo (o "anterior" vem antes)
+    const todos = [...flut, ...fimProx];
+    if (todos.length) {
+      const livres = todos.filter(e => ativo(e) && livre(e)), cobertos = todos.filter(e => ativo(e) && !livre(e));
+      const cands = [...livres, ...cobertos];
+      if (cands.length) {
+        const e = cands[((op && op.alt) || 0) % cands.length];
+        e.setAttribute('data-baixador-prox', '1');
+        return {href: '', texto: rot(e).slice(0, 60), marcado: true, nota: 100, origem: e.matches('.rpage-floatctl__btn') ? 'flutuante' : 'fim-do-capitulo', alternativas: cands.length};
+      }
+      return {fim: true};                                  // os controles de próximo existem, mas todos desativados: último capítulo
+    }
+  }
   const lista = [...document.querySelectorAll('a[href], link[rel~=next], button, [role=button], [role=link]')];
   let melhor = null, nota = 0, desativado = false;
   for (const e of lista) {
@@ -1079,24 +1108,8 @@ class SessaoManual:
             achados: List[Any] = []
             vistos = {pagina.url}
             def procurar_botao() -> Any:
-                """O botão “próximo” de sites de página única demora a aparecer (e alguns só aparecem com mouse/rolagem): espera até ~12 s antes de desistir.
-                Devolve o achado, None (sem botão) ou False (erro da página)."""
-                fim = time.monotonic() + 12
-                tentativa = 0
-                while True:
-                    try:
-                        achado = pagina.evaluate(JS_PROXIMO, {"relaxado": tentativa >= 2})
-                    except ErroPlaywright:
-                        achado = False
-                    if achado or time.monotonic() >= fim or parar():
-                        return achado
-                    try:
-                        pagina.mouse.move(200 + 30 * (tentativa % 5), 300)       # acorda controles que somem sem movimento
-                        pagina.evaluate("window.scrollTo(0, document.body ? document.body.scrollHeight : 0)")
-                    except ErroPlaywright:
-                        pass
-                    pagina.wait_for_timeout(700)
-                    tentativa += 1
+                return self._achar_proximo(pagina, parar, 12)
+
 
             def fechar_abas_novas() -> None:
                 for outra in list(contexto.pages):
@@ -1110,7 +1123,6 @@ class SessaoManual:
 
             def passar(antes: str) -> str:
                 """Uma tentativa de "próximo": "ok" (chegou a um capítulo novo), "fim" (sem botão/desabilitado) ou "falhou" (anúncio, aba extra, nada mudou)."""
-                self._desbloquear(pagina)
                 achado = procurar_botao()
                 if achado is False:
                     return "falhou"
@@ -2018,12 +2030,11 @@ class SessaoManual:
             if decisao.aviso:
                 self._registrar(f"Atenção: {decisao.aviso}")
             for tentativa in range(1, TENTATIVAS_PROXIMO + 1):
-                destino, status, anuncios, anuncios_vistos = "", 0, False, False
+                destino, status, anuncios, anuncios_vistos, alternativas = "", 0, False, False, 0
                 self._redirect_bloqueado = False
                 self._abas_no_avanco = [] if self._varrer else None
                 if tentativa > 1:
                     self._registrar(f"Anúncio atrapalhou; tentando avançar de novo ({tentativa} de {TENTATIVAS_PROXIMO})…")
-                self._desbloquear(pagina)
                 if decisao.tipo == "lista" and decisao.item is not None:
                     destino = decisao.item.url
                     if not mesmo_site(destino, antes):
@@ -2037,13 +2048,15 @@ class SessaoManual:
                         raise
                     status = int(resposta.status) if resposta is not None else 0
                 else:                                                 # sem lista confiável: procura o botão, mas confere a chegada
-                    achado = pagina.evaluate(JS_PROXIMO)
-                    if not achado and self._desbloquear(pagina):    # a sobreposição escondia o botão
-                        achado = pagina.evaluate(JS_PROXIMO)
+                    achado = self._achar_proximo(pagina, self._fechar.is_set, 8, tentativa - 1)
+                    if not achado and self._desbloquear(pagina):    # só se não achou: pode haver anúncio por cima
+                        achado = self._achar_proximo(pagina, self._fechar.is_set, 3, tentativa - 1)
                     if not achado:
                         return self._resultado(False, "Não encontrei o botão de próximo capítulo nesta página. Passe pelo navegador mesmo.")
                     href = achado.get("href") or ""
-                    self._registrar(f"Controle encontrado: “{achado.get('texto') or href[:80]}”. Passando de capítulo…")
+                    alternativas = int(achado.get("alternativas") or 0)
+                    origem = f" [{achado['origem']}]" if achado.get("origem") else ""
+                    self._registrar(f"Controle encontrado{origem}: “{achado.get('texto') or href[:80]}”. Passando de capítulo…")
                     if href and not href.startswith(("http://", "https://")):
                         href = ""
                     if href and not mesmo_site(href, antes):
@@ -2053,13 +2066,17 @@ class SessaoManual:
                         try:
                             pagina.locator("[data-baixador-prox]").first.click(timeout=4000)
                         except ErroPlaywright:
-                            if self._desbloquear(pagina):              # clique barrado por anúncio: tira a sobreposição e clica de novo
+                            reclicou = False
+                            if self._desbloquear(pagina):              # clique barrado por anúncio: tira a sobreposição, reavalia (o flutuante volta a ter prioridade) e clica de novo
+                                self._achar_proximo(pagina, self._fechar.is_set, 3)
                                 try:
                                     pagina.locator("[data-baixador-prox]").first.click(timeout=4000)
-                                    href = ""
+                                    reclicou = True
                                 except ErroPlaywright:
                                     pass
-                            if href:                                   # clique barrado (sobreposição): vai direto ao endereço
+                            if reclicou:
+                                pass
+                            elif href:                                 # clique barrado (sobreposição): vai direto ao endereço
                                 resposta = pagina.goto(href, wait_until="commit", timeout=TEMPO_ABERTURA_MS)
                                 status = int(resposta.status) if resposta is not None else 0
                             elif self._abas_no_avanco is not None:     # sobreposição de anúncio sem endereço: o clique nela a consome
@@ -2083,7 +2100,7 @@ class SessaoManual:
                         pagina.wait_for_timeout(100)
                     anuncios = self._julgar_abas(pagina, antes, destino, atual.numero, modelo, indice) or anuncios_vistos
                     if pagina.url == antes:
-                        if anuncios and tentativa < TENTATIVAS_PROXIMO:
+                        if (anuncios or alternativas > tentativa) and tentativa < TENTATIVAS_PROXIMO:    # outro controle de próximo (flutuante x fim do capítulo)
                             continue
                         return self._resultado(False, "Cliquei, mas a página não mudou. Pode ser o último capítulo ou o site pede outra ação.")
                 try:
@@ -2132,6 +2149,28 @@ class SessaoManual:
             with self._lock:
                 if self.estado == "procurando":
                     self._definir("aguardando")
+
+    def _achar_proximo(self, pagina, parar: Callable[[], bool], limite_s: float, alt: int = 0) -> Any:
+        """Procura o controle de “próximo”. Sites de página única o mostram tarde (ou só com mouse/rolagem): espera até `limite_s`, acordando a página.
+        Devolve o achado, None (sem botão) ou False (erro da página)."""
+        from playwright.sync_api import Error as ErroPlaywright
+
+        fim = time.monotonic() + limite_s
+        tentativa = 0
+        while True:
+            try:
+                achado = pagina.evaluate(JS_PROXIMO, {"relaxado": tentativa >= 2, "alt": alt})
+            except ErroPlaywright:
+                achado = False
+            if achado or time.monotonic() >= fim or parar():
+                return achado
+            try:
+                pagina.mouse.move(200 + 30 * (tentativa % 5), 300)               # acorda controles que somem sem movimento
+                pagina.evaluate("window.scrollTo(0, document.body ? document.body.scrollHeight : 0)")
+            except ErroPlaywright:
+                pass
+            pagina.wait_for_timeout(700)
+            tentativa += 1
 
     def _julgar_abas(self, pagina, antes: str, destino: str, numero: Optional[str], modelo: Any, indice: Any) -> bool:
         """Fecha as abas que surgiram durante o "próximo" (nunca a principal). Se uma delas for o próprio capítulo seguinte
@@ -2495,8 +2534,6 @@ class SessaoManual:
         visitou = False
         for passo in range(1, 20000):
             capturador.checar()
-            if passo % 5 == 1:
-                self._desbloquear(pagina)               # anúncio por cima do leitor trava a rolagem/carregamento
             if time.monotonic() > limite:
                 break
             y_antes = pagina.evaluate("window.scrollY")
@@ -2739,7 +2776,6 @@ class SessaoManual:
         ignoradas = 0
         try:
             pagina = self._pagina_ativa(contexto)
-            self._desbloquear(pagina)
             abertas = [p for p in contexto.pages if not p.is_closed()]
             if len(abertas) > 1:
                 self._registrar(

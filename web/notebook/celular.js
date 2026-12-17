@@ -16,6 +16,7 @@ function aplicarCelular(e) {
   if (!celularVisto) { celularVisto = true; $('cel-app').open = !e.tailscale; }   // configuração aberta só enquanto falta o Tailscale
   const temApp = !!e.url_app, temLocal = !!e.url;
   $('cel-comando').textContent = e.comando_tailscale || '';
+  $('cel-serve').textContent = {ajustado: 'Tailscale ajustado automaticamente para a porta ' + e.porta + '.', outro: 'O “tailscale serve” tem outra configuração: não mexi. Rode o comando acima se o app der erro 502.', falhou: 'Não consegui ajustar o “tailscale serve”. Rode o comando acima.'}[e.serve] || '';
   if (document.activeElement !== $('cel-ts')) $('cel-ts').value = e.tailscale || '';
   $('cel-app-url').textContent = e.url_app || 'Configure o Tailscale abaixo';
   $('cel-url').textContent = e.url || 'Ligue o acesso e conecte ao Wi-Fi';
