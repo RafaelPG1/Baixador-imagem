@@ -41,6 +41,11 @@ final class Rede {
         void aoReceber(long recebido, long total);
     }
 
+    /** Consultada a cada pedaço lido: true = parar já (o arquivo parcial é apagado e a falha sai com o código CANCELADO). */
+    interface Cancelado {
+        boolean sim();
+    }
+
     private Rede() {}
 
     static Falha classificar(Exception e) {
@@ -96,6 +101,10 @@ final class Rede {
 
     /** GET que grava direto em arquivo (ZIPs grandes: nada fica inteiro na memória). Devolve o status e confere o tamanho. */
     static long baixar(String url, Map<String, String> cabecalhos, File destino, int limiteMs, Progresso p) throws Falha {
+        return baixar(url, cabecalhos, destino, limiteMs, p, null);
+    }
+
+    static long baixar(String url, Map<String, String> cabecalhos, File destino, int limiteMs, Progresso p, Cancelado cancelado) throws Falha {
         HttpURLConnection c = null;
         try {
             c = abrir(url, cabecalhos, limiteMs);
@@ -106,6 +115,7 @@ final class Rede {
                 byte[] b = new byte[64 * 1024];
                 int n;
                 while ((n = in.read(b)) != -1) {
+                    if (cancelado != null && cancelado.sim()) throw new Falha("CANCELADO", "Cancelado.", null);
                     out.write(b, 0, n);
                     recebido += n;
                     long agora = System.currentTimeMillis();

@@ -428,6 +428,8 @@ public class SalvarZipPlugin extends Plugin {
                         }
                     }
                     File arquivo = new File(pasta, "d" + System.nanoTime() + ".bin");
+                    // registra no controle: "cancelar" (botão do app ou da notificação) interrompe ESTE download na hora, sem esperar o capítulo acabar
+                    final boolean registrado = ServicoDownload.CONTROLE.iniciar(id);
                     try {
                         long bytes = Rede.baixar(endereco, cabecalhos, arquivo, 120000, new Rede.Progresso() {
                             @Override
@@ -438,6 +440,11 @@ public class SalvarZipPlugin extends Plugin {
                                 evento.put("total", total);
                                 notifyListeners("progresso", evento);
                             }
+                        }, new Rede.Cancelado() {
+                            @Override
+                            public boolean sim() {
+                                return registrado && ServicoDownload.CONTROLE.cancelado(id);
+                            }
                         });
                         JSObject saida = new JSObject();
                         saida.put("caminho", arquivo.getAbsolutePath());
@@ -445,6 +452,10 @@ public class SalvarZipPlugin extends Plugin {
                         call.resolve(saida);
                     } catch (Rede.Falha f) {
                         rejeitar(call, f);
+                    } finally {
+                        if (registrado) {
+                            ServicoDownload.CONTROLE.terminar(id);
+                        }
                     }
                 }
             }

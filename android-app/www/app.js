@@ -239,14 +239,22 @@
     if (S && c && S.baixarParaCache) {                           // nativo: grava em arquivo e o WebView lê de lá (nada inteiro na memória do JS)
       if (aoProgredir) progressoNativo = aoProgredir; garantirOuvinte(S); var caminhoArq = null;
       try {
-        var dl = await S.baixarParaCache({ url: c.base + caminho, headers: Object.assign({ Authorization: 'Bearer ' + c.chave }, cabPriv()), id: caminho });
+        if (signal && signal.aborted) { var ab0 = new Error('Cancelado.'); ab0.name = 'AbortError'; throw ab0; }
+        var nat = S.baixarParaCache({ url: c.base + caminho, headers: Object.assign({ Authorization: 'Bearer ' + c.chave }, cabPriv()), id: caminho }), aoCancelar = null;
+        var parar = new Promise(function (_, rej) {                // cancelar interrompe o download nativo na hora (antes só esperava o capítulo acabar)
+          if (!signal) return;
+          aoCancelar = function () { Promise.resolve(S.cancelar && S.cancelar({ id: caminho })).catch(function () {}); var ab = new Error('Cancelado.'); ab.name = 'AbortError'; rej(ab); };
+          signal.addEventListener('abort', aoCancelar, { once: true });
+        });
+        nat.then(function (r) { if (signal && signal.aborted && r && r.caminho) S.apagarCache({ caminho: r.caminho }).catch(function () {}); }, function () {});   // terminou depois do cancelamento: não deixa arquivo no cache
+        var dl; try { dl = await Promise.race([nat, parar]); } finally { if (signal && aoCancelar) signal.removeEventListener('abort', aoCancelar); }
         caminhoArq = dl.caminho;
         var rr = await fetch(window.Capacitor.convertFileSrc('file://' + caminhoArq));
         if (!rr.ok) throw new Error('Não consegui ler o download guardado.');
         setEstado(true, 'notebook conectado');
         return await rr.blob();
       } catch (e) {
-        if (signal && signal.aborted) { var ab = new Error('Cancelado.'); ab.name = 'AbortError'; throw ab; }
+        if ((signal && signal.aborted) || (e && (e.name === 'AbortError' || e.code === 'CANCELADO'))) { var ab = new Error('Cancelado.'); ab.name = 'AbortError'; throw ab; }
         if (e && e.code === 'UNIMPLEMENTED') semNativo = true;
         else { setEstado(false, 'sem conexão'); throw erroNativo(e, c.base); }
       } finally { if (aoProgredir && progressoNativo === aoProgredir) progressoNativo = null; if (caminhoArq) S.apagarCache({ caminho: caminhoArq }).catch(function () {}); }
@@ -454,6 +462,15 @@
     try { sessionStorage.setItem('baixador-online', JSON.stringify(cacheOnline)); } catch (_) {}
     return cacheOnline;
   }
+  /* A sessão privada vive no notebook (30 min, e some se o programa reinicia): confere lá, não só pela hora guardada no celular. Sem isso o notebook
+     esconde as obras privadas da lista e o lote as deixa de fora (ou as descarta) sem avisar. null = notebook inalcançável. */
+  async function sessaoPrivadaNoNotebook() {
+    try {
+      var j = await (await fetchAuth('/api/app/privado', { tentativas: 1 })).json();
+      if (tokenPriv() && !j.aberto) { guardar('privado-token', ''); guardar('privado-ate', '0'); cacheOnline = null; try { sessionStorage.removeItem('baixador-online'); } catch (_) {} }
+      return { configurado: !!j.configurado, aberto: !!j.aberto };
+    } catch (_) { return null; }
+  }
   try { cacheOnline = JSON.parse(sessionStorage.getItem('baixador-online') || 'null'); } catch (_) { cacheOnline = null; }   // voltar do leitor não refaz a espera
 
   function erroOnline(tela, e) {
@@ -530,7 +547,11 @@
     ctlLote = new AbortController(); pedidoLote = null; lote.estado = 'rodando'; lote.motivo = ''; salvarLote();
     function pedirCancelar() { pedidoLote = 'cancelar'; if (ctlLote) ctlLote.abort(); }
     try {
+      await sessaoPrivadaNoNotebook();
       var dados = await carregarOnline();                      // lista fresca: o que deixou de ser "concluído" sai, o que já está completo no celular vira ok
+      var escondidas = function () { return lote.itens.filter(function (i) { return i.st !== 'ok' && ePrivada(i.obra) && !dados.obras.some(function (o) { return o.nome === i.obra; }); }); };
+      if (escondidas().length && await abrirArea()) dados = await carregarOnline();      // a sessão privada fechou: uma senha só, e o lote segue com as obras privadas
+      if (escondidas().length) throw Object.assign(new Error('privada'), { semSessao: true });   // sem senha: pausa sem descartar nada (a reconciliação tiraria essas obras do lote)
       LOTE.reconciliar(lote, dados.obras, await locaisValidos()); salvarLote();
       if (nativo) {
         await SZ.iniciarLote({ texto: textoLote() });
@@ -540,6 +561,9 @@
         if (pedidoLote) break;
         var c = LOTE.proximo(lote, adiados);
         if (!c) { if (LOTE.proximo(lote) && esperas++ < 30) { await dormir(2000); adiados.clear(); continue; } break; }   // sobrou só o que um download manual está baixando agora: espera ele acabar
+        // obra privada no notebook: sem a sessão dele o servidor responde 404
+        var obraC = dados.obras.find(function (o) { return o.nome === c.obra; });
+        if (obraC && obraC.privada && !tokenPriv()) { fim = 'pausado'; lote.motivo = 'A área privada fechou (vale 30 minutos). Toque em Retomar e digite a senha para continuar as obras privadas.'; break; }
         var sp = await espaco();
         if (sp && sp.livre < ESPACO_MINIMO) { fim = 'pausado'; lote.motivo = 'Pouco espaço livre (' + mb(Math.max(sp.livre, 0)) + '). Libere espaço e toque em Retomar.'; break; }
         var local = await obter('caps', c.rel);
@@ -551,17 +575,19 @@
           LOTE.marcar(lote, c.rel, 'ok'); seguidas = [];
         } catch (e) {
           if (e && e.name === 'AbortError') break;
+          if (obraC && obraC.privada) { var sp2 = await sessaoPrivadaNoNotebook(); if (sp2 && !sp2.aberto) { fim = 'pausado'; lote.motivo = 'A área privada fechou (vale 30 minutos). Toque em Retomar e digite a senha para continuar as obras privadas.'; break; } }   // o erro foi a sessão cair no meio do capítulo: não é falha do capítulo
           if (LOTE.semEspaco(e)) { fim = 'pausado'; lote.motivo = 'Sem espaço no celular. Apague capítulos que já leu e toque em Retomar.'; break; }
           LOTE.marcar(lote, c.rel, 'erro', mensagemErro(e)); seguidas.push(c.rel);
           if (seguidas.length >= 3) { seguidas.forEach(function (r) { LOTE.marcar(lote, r, 'pendente'); }); fim = 'pausado'; lote.motivo = 'Três falhas seguidas (' + mensagemErro(e) + '). Confira a conexão com o notebook e toque em Retomar.'; break; }
         }
         salvarLote();
       }
-    } catch (e) { fim = 'pausado'; lote.motivo = 'Não consegui falar com o notebook: ' + mensagemErro(e) + ' Toque em Retomar para tentar de novo.'; }
+    } catch (e) { fim = 'pausado'; if (e && e.semSessao) lote.motivo = 'As obras privadas do lote ficam esperando: a área privada está fechada. Toque em Retomar e digite a senha.'; else lote.motivo = 'Não consegui falar com o notebook: ' + mensagemErro(e) + ' Toque em Retomar para tentar de novo.'; }
     finally {
       if (vigia) clearInterval(vigia);
       if (nativo) { try { await SZ.finalizarLote(); } catch (_) {} }
       var r = LOTE.resumo(lote);
+      if (pedidoLote === 'cancelar') { lote.motivo = ''; descartarPendentes(); }
       lote.estado = pedidoLote === 'cancelar' ? 'cancelado' : pedidoLote === 'pausar' ? 'pausado' : fim === 'pausado' ? 'pausado' : 'concluido';
       if (lote.estado === 'pausado' && pedidoLote === 'pausar') lote.motivo = '';
       if (lote.estado === 'concluido' && r.pendente) lote.estado = 'pausado';
@@ -569,9 +595,15 @@
     }
   }
   function pausarLote() { if (ctlLote && !pedidoLote) { pedidoLote = 'pausar'; salvarLote(); } }
-  function cancelarLote() { if (ctlLote) { pedidoLote = 'cancelar'; ctlLote.abort(); } else if (lote) { lote.estado = 'cancelado'; salvarLote(); } }
+  function descartarPendentes() { lote.itens = lote.itens.filter(function (i) { return i.st !== 'pendente'; }); }   // cancelar de verdade: o que não baixou não volta sozinho num download novo; o que já baixou fica
+  function cancelarLote() {
+    if (ctlLote) { pedidoLote = 'cancelar'; lote.motivo = 'Cancelando…'; salvarLote(); ctlLote.abort(); }
+    else if (lote) { lote.estado = 'cancelado'; lote.motivo = ''; descartarPendentes(); salvarLote(); }
+  }
+  function liberarLoteCancelado() { if (lote && lote.estado === 'cancelado' && !ctlLote) { lote = null; salvarLote(); } }   // lote cancelado não bloqueia o próximo download
   function fecharLote() { if (ctlLote) return; lote = null; salvarLote(); }
-  async function iniciarLote(escopo) {                          // só planeja e baixa; nunca inicia tradução nem mexe nos dados do notebook (só GET)
+  async function iniciarLote(escopo) {
+    liberarLoteCancelado();                          // só planeja e baixa; nunca inicia tradução nem mexe nos dados do notebook (só GET)
     if (lote) { aviso('Já existe um lote ' + (lote.estado === 'rodando' ? 'em andamento' : 'aberto') + '. Conclua ou feche antes de iniciar outro.'); return; }
     var dados = await carregarOnline(), job = LOTE.criar(dados.obras, await locaisValidos(), escopo);
     if (!job.itens.length) { aviso('Nada novo para baixar: todas as traduções concluídas já estão no celular.'); return; }
@@ -581,6 +613,7 @@
   /* Download pedido à mão (um capítulo, seleção, "baixar traduzidos"): entra no MESMO lote e no mesmo serviço em primeiro plano, então
      continua ao trocar de aba ou sair do app e usa os mesmos Pausar/Retomar/Cancelar. Capítulo já íntegro no celular não entra. */
   async function enfileirar(obra, caps, modo) {
+    liberarLoteCancelado();
     var r = LOTE.itensDe(obra, caps, await locaisValidos(), modo);
     if (!r.itens.length) { aviso(r.puladas === 1 ? 'Este capítulo já está no celular.' : 'Todos os ' + r.puladas + ' capítulos já estão no celular.'); return 0; }
     if (lote) {
@@ -643,7 +676,8 @@
     ouvintesLote.add(f); desenharLote(host);
   }
   async function folhaLote(escopo) {
-    var dados; try { dados = await carregarOnline(); } catch (e) { aviso(mensagemErro(e)); return; }
+    liberarLoteCancelado();
+    var priv = escopo ? null : await sessaoPrivadaNoNotebook(), dados; try { dados = await carregarOnline(); } catch (e) { aviso(mensagemErro(e)); return; }
     var job = LOTE.criar(dados.obras, await locaisValidos(), escopo), sp = await espaco(), est = sp ? LOTE.estimar(job, sp.paginas, sp.uso) : { paginas: 0, bytes: null };
     var fundo = el('div', 'folha-fundo'), f = el('div', 'folha'); f.setAttribute('role', 'dialog'); f.setAttribute('aria-modal', 'true');
     var fechar = function () { fundo.remove(); }; fundo.addEventListener('click', function (ev) { if (ev.target === fundo) fechar(); });
@@ -658,6 +692,10 @@
     if (est.bytes != null && sp && est.bytes > sp.livre) f.append(el('p', 'msg erro', 'A estimativa passa do espaço livre. O lote pausa sozinho quando faltar espaço.'));
     if (lote) f.append(el('p', 'msg erro', 'Já existe um lote aberto (' + ROTULO_LOTE[lote.estado].toLowerCase() + '). Conclua ou feche antes.'));
     var acoes = el('div', 'acoes'), go = btnLote('Baixar ' + pend + ' capítulo' + (pend === 1 ? '' : 's'), 'principal grande', function () { fechar(); iniciarLote(escopo); }), nao = btnLote('Cancelar', '', fechar);
+    if (priv && priv.configurado && !priv.aberto) {            // o notebook esconde as obras privadas de quem não abriu a área: avisa e deixa abrir aqui, uma vez, sem abrir obra por obra
+      var np = el('p', 'nota', 'As obras privadas ficam de fora enquanto a área privada estiver fechada.'), bp = btnLote('Abrir área privada e incluí-las', '', async function () { fechar(); if (await abrirArea()) folhaLote(escopo); });
+      f.append(np, bp);
+    }
     go.disabled = !pend || !!lote; acoes.append(go, nao); f.append(acoes); fundo.append(f); document.body.append(fundo); (go.disabled ? nao : go).focus();
   }
 
@@ -675,12 +713,6 @@
     tela.append(el('h1', '', 'Obras no notebook'));
     var hostLote = el('div'), bTodas = btnLote('Baixar todas as traduções', 'grande', function () { folhaLote(null); }); bTodas.style.marginTop = '12px'; bTodas.style.display = 'block';
     tela.append(bTodas, hostLote); montarLote(eu, hostLote);
-    var u = H.ultima(), uObra = u && dados.obras.find(function (o) { return o.capitulos.some(function (c) { return c.rel === u.rel; }); });
-    var uCap = uObra && uObra.capitulos.find(function (c) { return c.rel === u.rel; });
-    if (uCap) {
-      var cont = el('a', 'btn principal grande', 'Continuar lendo: ' + uObra.nome + ' — ' + (uCap.rotulo || uCap.rel) + ' (página ' + u.p + ' de ' + u.n + ')'); cont.href = 'leitor.html?c=' + enc(uCap.rel); cont.style.display = 'block'; cont.style.marginTop = '12px';
-      tela.append(cont);
-    }
     var grade = el('div', 'capas'); grade.style.marginTop = '14px';
     dados.obras.forEach(function (o) {
       var meus = locais.filter(function (c) { return c.obra === o.nome; }).length;
