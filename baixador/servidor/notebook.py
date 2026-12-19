@@ -45,6 +45,8 @@ from baixador.nucleo.imagens import pasta_do_conjunto
 from baixador.biblioteca.capitulo import dados_do_capitulo, listar_imagens, pasta_do_capitulo
 from baixador.navegador.manual import ESTADOS_ATIVOS, SessaoManual
 from baixador.traducao.executor import ErroTraducao, TarefaTraducao
+from baixador.traducao.google import navegador as google_nav
+from baixador.traducao.google.tarefa import TarefaGoogle
 
 PAGINA = "notebook/app.html"
 ESTATICOS = {
@@ -412,6 +414,7 @@ class Manipulador(BaseHTTPRequestHandler):
         if caminho == "/api/traducao/estado":
             tarefa: TarefaTraducao = self.server.traducao  # type: ignore[attr-defined]
             estado = tarefa.instantaneo(max(self._numero(consulta, "log", 0), 0))
+            estado["google"] = {k: v for k, v in self.server.google.instantaneo().items() if k != "log"}  # type: ignore[attr-defined]
             # capítulos com textos preparados para a IA web vêm do disco: não somem entre lotes nem ao reabrir o programa
             presentes = {i.get("rel") for i in estado["itens"]}
             estado["itens"] = estado["itens"] + [
@@ -422,6 +425,9 @@ class Manipulador(BaseHTTPRequestHandler):
             if ocultas:                                          # modo privado fechou no meio: a fila privada continua, só não é mostrada (nem o nome)
                 estado["avisos"] = list(estado.get("avisos") or []) + [f"{len(ocultas)} capítulo(s) de obra privada seguem na fila; abra o modo privado para ver."]
             return self._json(200, estado)
+
+        if caminho == "/api/google/estado":
+            return self._json(200, self.server.google.instantaneo())  # type: ignore[attr-defined]
 
         if caminho == "/api/traducao/config":
             return self._json(200, {**config.ler(), "motores": config.MOTORES, "modelos": config.MODELOS, "modos": config.MODOS, "idiomas": executor.IDIOMAS})
@@ -555,7 +561,7 @@ class Manipulador(BaseHTTPRequestHandler):
 
         if caminho == "/api/traducao/config":
             try:
-                nova = config.salvar(dados.get("motor"), dados.get("modelo"), dados.get("modo"), dados.get("fundo_texto"))
+                nova = config.salvar(dados.get("motor"), dados.get("modelo"), dados.get("modo"), dados.get("fundo_texto"), dados.get("google_revisao_ia"))
             except ValueError as erro:
                 return self._negar(400, str(erro))
             return self._json(200, {**nova, "motores": config.MOTORES, "modelos": config.MODELOS, "modos": config.MODOS, "idiomas": executor.IDIOMAS})
@@ -586,8 +592,23 @@ class Manipulador(BaseHTTPRequestHandler):
             return self._json(200, executor.verificar(str(dados.get("motor") or "") or None, str(dados.get("modelo") or "") or None))
 
         if caminho == "/api/traducao/cancelar":
+            self.server.google.cancelar()  # type: ignore[attr-defined]
             self.server.traducao.parar()  # type: ignore[attr-defined]
             return self._json(200, {"ok": True})
+
+        if caminho == "/api/google/iniciar":                    # capítulos com textos preparados (ou só com falas faltando): o Google traduz de novo só o que falta
+            pedidos = {str(r)[:300] for r in dados["rels"]} if isinstance(dados.get("rels"), list) else set()
+            obra = str(dados.get("obra", ""))[:120]
+            if not pedidos and not obra:
+                return self._negar(400, "Escolha capítulos (rels) ou uma obra.")
+            alvo = [raiz / a["rel"] for a in web_ia.aguardando_da_biblioteca(raiz)
+                    if (a["rel"] in pedidos) or (obra and organizacao._chave(a["rel"].split("/", 1)[0]) == organizacao._chave(obra))]
+            if not alvo:
+                return self._negar(404, "Nenhum capítulo com textos preparados para o Google traduzir.")
+            erro = google_nav.disponivel()
+            if erro:
+                return self._negar(422, erro)
+            return self._json(200, {"ok": True, "conjuntos": self.server.google.enfileirar(alvo)})  # type: ignore[attr-defined]
 
         if caminho == "/api/traducao/cancelar-item":
             r = self.server.traducao.cancelar_item(str(dados.get("rel") or ""))  # type: ignore[attr-defined]
@@ -852,8 +873,15 @@ class Manipulador(BaseHTTPRequestHandler):
         except ValueError as erro:
             return self._negar(400, str(erro))
         restantes = 0
-        web = dados.get("motor") == "web"
-        cfg = {**config.ler(), "motor": "web"} if web else None     # só esta tarefa usa o motor "web"; a configuração geral não muda
+        if not dados.get("motor") and config.ler()["motor"] == "google":   # motor escolhido na configuração: mesmo caminho do pedido explícito
+            dados = {**dados, "motor": "google"}
+        google = dados.get("motor") == "google"
+        web = dados.get("motor") in ("web", "google")
+        cfg = config.para_execucao({**config.ler(), "motor": dados["motor"]}) if web else None     # só esta tarefa usa o motor "web"/"google"; a configuração geral não muda
+        if google:
+            erro_google = google_nav.disponivel()
+            if erro_google:
+                return self._negar(422, erro_google)
 
         def iniciar(lista: List[Path]) -> None:
             if not web:
@@ -867,9 +895,12 @@ class Manipulador(BaseHTTPRequestHandler):
             bloqueio = web_ia.conferir_mesma_obra(rels, existentes)
             if bloqueio:
                 raise ErroBaixador(bloqueio)
-            tarefa.preparar_web(lista)                           # entra na preparação existente, sem refazer nem duplicar os capítulos dela
+            if google:
+                tarefa.iniciar_ou_enfileirar_web(lista, importado=False, google=True)
+            else:
+                tarefa.preparar_web(lista)                       # entra na preparação existente, sem refazer nem duplicar os capítulos dela
         try:
-            if dados.get("motor") == "web":                              # preparar só o que ainda precisa de tradução
+            if web:                                                      # preparar só o que ainda precisa de tradução
                 alvo = [str(r)[:300] for r in dados["rels"]] if isinstance(dados.get("rels"), list) else []
                 feitos = web_ia.ja_concluidos(raiz, alvo)
                 if alvo and len(feitos) == len(set(alvo)):
@@ -877,7 +908,13 @@ class Manipulador(BaseHTTPRequestHandler):
                 if feitos:
                     dados = {**dados, "rels": [r for r in alvo if r not in feitos]}
                 preparados = [r for r in dados["rels"] if web_ia.ler_textos(raiz / r)] if isinstance(dados.get("rels"), list) else []   # textos já preparados no disco: não prepara de novo nem duplica
-                if preparados:
+                if preparados and google:                                # já preparados: o Google traduz direto, sem preparar de novo
+                    self.server.google.enfileirar([raiz / r for r in preparados])  # type: ignore[attr-defined]
+                    restam = [r for r in dados["rels"] if r not in preparados]
+                    if not restam:
+                        return self._json(200, {"ok": True, "conjuntos": len(preparados)})
+                    dados = {**dados, "rels": restam}
+                elif preparados:
                     restam = [r for r in dados["rels"] if r not in preparados]
                     if not restam:
                         return self._negar(409, "Estes capítulos já têm os textos preparados (ou a tradução importada): " + ", ".join(preparados[:5]))
@@ -887,7 +924,7 @@ class Manipulador(BaseHTTPRequestHandler):
                 achados = [
                     (raiz / c["rel"], c) for o in biblioteca.listar(raiz)["obras"]
                     if not obra or organizacao._chave(o["nome"]) == organizacao._chave(obra)
-                    for c in o["capitulos"] if (lote == "todos" and dados.get("motor") != "web" and not limite) or not c["traduzido"] or (dados.get("motor") == "web" and c["incompleta"])   # com limite, nunca entra o que já está traduzido
+                    for c in o["capitulos"] if (lote == "todos" and not web and not limite) or not c["traduzido"] or (web and c["incompleta"])   # com limite, nunca entra o que já está traduzido
                 ]
                 lista = [p for p, _ in achados]
                 if not lista:
@@ -1247,6 +1284,10 @@ def criar_servidor(
     verificacao.iniciar_periodico(servidor.raiz)           # relógio da verificação periódica (desligada até a pessoa ligar)
     servidor.manual = manual if manual is not None else SessaoManual()  # type: ignore[attr-defined]
     servidor.traducao = TarefaTraducao()  # type: ignore[attr-defined]
+    servidor.google = TarefaGoogle(  # type: ignore[attr-defined]
+        servidor.raiz, concluir=lambda pastas: servidor.traducao.iniciar_ou_enfileirar_web(pastas, importado=True, google=True),
+        anotar=servidor.traducao.anotar_etapa, registrar=servidor.traducao.registrar, mais_vem=servidor.traducao.preparando)
+    servidor.traducao.ao_aguardar = lambda pasta: servidor.google.enfileirar([pasta])  # type: ignore[attr-defined]
 
     def obras_para_atualizar(todas: bool = False) -> List[Dict[str, Any]]:
         """As obras que a biblioteca mostra AGORA (privadas ocultas ficam de fora), menos as que a pessoa desligou/removeu na aba Atualizações."""

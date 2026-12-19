@@ -25,7 +25,7 @@ with sync_playwright() as p:
     pg.on("request",lambda r: corpos.append(r.post_data) if "/api/traduzir" in r.url else None)
     pg.goto(f"http://127.0.0.1:{n}/?t=tok#biblioteca"); pg.wait_for_timeout(1500)
     pg.click('#bib-tr-btn'); pg.wait_for_timeout(500)
-    ok("3 cartões de motor", pg.locator('.trad-motor').count()==3)
+    ok("4 cartões de motor", pg.locator(".trad-motor").count()==4)
     ok("escopo escondido sem obra aberta", pg.locator('#trad-escopo-grupo').is_hidden())
     ok("sem limite: resume tudo", "9 de 9" in pg.locator('#trad-resumo').inner_text(), pg.locator('#trad-resumo').inner_text())
     pg.click('#trad-atalhos button[data-v="5"]')

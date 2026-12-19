@@ -141,7 +141,7 @@
     pendente = setTimeout(sondar, proximo);
   }
   /* ---- motor de tradução (a configuração é a mesma da Biblioteca) */
-  const MOTOR_TEXTO = {local: ['TranslateGemma', 'Roda no Ollama, neste computador. Grátis e padrão.'], mymemory: ['MyMemory', 'Na nuvem, grátis. Tradução literal, qualidade básica.'],
+  const MOTOR_TEXTO = {google: ['Google Tradutor', 'Automático: abre uma janela do navegador e traduz sozinho. Sem API nem chave; pode pedir verificação do Google.'], local: ['TranslateGemma', 'Roda no Ollama, neste computador. Grátis e padrão.'], mymemory: ['MyMemory', 'Na nuvem, grátis. Tradução literal, qualidade básica.'],
     web: ['IA na web', 'Manual: você copia os textos, traduz no ChatGPT, Gemini ou Claude e importa de volta. Sem API nem chave.']};
   function desenharMotores(cfg) {
     const caixa = $('tr-motor-opcoes');
@@ -163,10 +163,12 @@
     const rotulo = (cfg.motores || {})[cfg.motor] || cfg.motor, local = cfg.motor === 'local';
     const modos = cfg.modos || {}; $('tr-modo').replaceChildren(...Object.entries(modos).map(([v, r]) => new Option(r, v))); $('tr-modo').value = cfg.modo || 'normal'; $('tr-modo-campo').hidden = !local || !Object.keys(modos).length;
     $('tr-fundo').checked = cfg.fundo_texto !== false;
+    $('tr-google-campo').hidden = cfg.motor !== 'google'; $('tr-google-ia').checked = cfg.google_revisao_ia === true;
     $('tr-modelo-campo').hidden = !local; $('tr-motor-resumo').textContent = (MOTOR_TEXTO[cfg.motor] || [rotulo])[0];
     $('tr-uso').textContent = 'Próximas traduções: ' + rotulo + ' (' + (cfg.idiomas || 'idioma original da obra → pt-BR') + ')' + (local ? ' · modelo: ' + (modelos[cfg.modelo] || cfg.modelo) + (cfg.modo === 'velocidade' ? ' · modo velocidade' : '') : '');
   }
   $('tr-fundo').addEventListener('change', () => Motor.escolherFundoTexto($('tr-fundo').checked));
+  $('tr-google-ia').addEventListener('change', () => Motor.escolherGoogleIA($('tr-google-ia').checked));
   $('tr-modo').addEventListener('change', () => Motor.escolherModo($('tr-modo').value));
   $('tr-modelo').addEventListener('change', async () => { await Motor.escolherModelo($('tr-modelo').value); if (Motor.atual.motor === 'local') verificarMotor(); });
   document.addEventListener('motor-mudou', (ev) => desenharMotores(ev.detail));

@@ -69,6 +69,18 @@ export async function situacao(work, textos = null) {
   return { importadas, completo: total > 0 ? importadas === total : true };
 }
 
+// `web/sinais.json` ({ codigo, sinais: { id: [{ codigo, detalhe }] } }): só vale se for do mesmo capítulo; entradas fora do formato são ignoradas.
+export function sinaisValidos(dado, textos) {
+  const saida = {};
+  if (!dado || typeof dado !== 'object' || !textos || dado.codigo !== textos.codigo || !dado.sinais || typeof dado.sinais !== 'object') return saida;
+  for (const [id, lista] of Object.entries(dado.sinais)) {
+    if (!Array.isArray(lista)) continue;
+    const ok = lista.filter((x) => x && typeof x.codigo === 'string' && typeof x.detalhe === 'string').slice(0, 5).map((x) => ({ codigo: x.codigo.slice(0, 40), detalhe: x.detalhe.slice(0, 300) }));
+    if (ok.length) saida[id] = ok;
+  }
+  return saida;
+}
+
 // Etapa 4b do motor "web": sem chamar nenhum serviço. Mesmo formato de translateChapter.
 export async function translateWeb(ocrFile, outDir, { log = console.log } = {}) {
   const base = path.dirname(ocrFile);
@@ -82,6 +94,7 @@ export async function translateWeb(ocrFile, outDir, { log = console.log } = {}) 
   const imp = await readJson(path.join(webDir(work), 'importadas.json'), null);
   const valida = imp && textos && imp.codigo === textos.codigo ? imp.traducoes ?? {} : {};
   const lang = normalizar(ocr.idioma);
+  const sinais = sinaisValidos(await readJson(path.join(webDir(work), 'sinais.json'), null), textos); // falas que o Google/qualidade marcou como suspeitas
   const units = collectUnits(ocr, fixes);
   const stats = { units: units.length, batches: 0, cached: 0, translated: 0, individual: 0, errors: 0 };
   const out = applyEdits(units.map((u) => {
@@ -95,7 +108,8 @@ export async function translateWeb(ocrFile, outDir, { log = console.log } = {}) 
     }
     stats.translated++;
     const misses = glossaryMisses(u.source, t, glossary, lang);
-    return { ...b, translation: t, status: misses.length ? 'revisar' : 'ok', glossary: misses, mode: 'web', batch: null };
+    const problemas = sinais[u.id] ?? [];
+    return { ...b, translation: t, status: misses.length || problemas.length ? 'revisar' : 'ok', glossary: misses, ...(problemas.length ? { problemas } : {}), mode: 'web', batch: null };
   }), edits);
   const doc = { generatedAt: new Date().toISOString(), engine: 'web', provider: NOME_WEB, ...(lang !== PADRAO ? { idioma: lang } : {}), source: path.relative(outDir, ocrFile).split(path.sep).join('/'), stats, units: out };
   await mkdir(outDir, { recursive: true });

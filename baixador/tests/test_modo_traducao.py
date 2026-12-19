@@ -25,7 +25,7 @@ class ModoTraducao(unittest.TestCase):
     def test_padrao_e_normal_mesmo_com_arquivo_antigo_sem_modo(self):
         self.assertEqual(config.ler()["modo"], "normal")
         (self.pasta / "traducao.json").write_text(json.dumps({"motor": "local", "modelo": "translategemma:4b"}), encoding="utf-8")
-        self.assertEqual(config.ler(), {"motor": "local", "modelo": "translategemma:4b", "modo": "normal", "fundo_texto": True})
+        self.assertEqual(config.ler(), {"motor": "local", "modelo": "translategemma:4b", "modo": "normal", "fundo_texto": True, "google_revisao_ia": False})
 
     def test_salvar_e_ler(self):
         self.assertEqual(config.salvar(modo="velocidade")["modo"], "velocidade")

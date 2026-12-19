@@ -89,10 +89,16 @@ const Motor = (() => {
     mudou();
     return cfg;
   }
+  async function escolherGoogleIA(valor) {
+    try { cfg = await chamar('/api/traducao/config', {google_revisao_ia: valor}); aviso(valor ? 'Revisão com IA local das falas suspeitas do Google: ligada.' : 'Revisão com IA local: desligada.'); }
+    catch (e) { aviso(e.message); }
+    mudou();
+    return cfg;
+  }
   /* Confere o que o motor escolhido precisa (Ollama + modelo; motores de nuvem). Quem responde é o próprio sistema de tradução. */
   async function verificar(valor) {
     try { return await chamar('/api/traducao/verificar', {motor: valor}); }
     catch (e) { return {pronto: false, mensagem: e.message}; }
   }
-  return {carregar, escolher, escolherModelo, escolherModo, escolherFundoTexto, verificar, get atual() { return cfg; }};
+  return {carregar, escolher, escolherModelo, escolherModo, escolherFundoTexto, escolherGoogleIA, verificar, get atual() { return cfg; }};
 })();

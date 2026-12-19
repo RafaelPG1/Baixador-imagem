@@ -1,0 +1,31 @@
+Qualidade da tradução do Google Tradutor
+=========================================
+
+Roda sozinha, por capítulo, depois que o Google traduziu e ANTES de importar (traducao/google/tarefa.py):
+
+1. Correções da obra  (correcoes.py)   - só se existir <pasta da obra>/qualidade.json; sem o arquivo, nada é alterado.
+2. Detector            (detector.py)   - marca traduções suspeitas (regras em dados/regras_detector.json, só para inglês;
+                                          palavras inexistentes com dicionário pt-BR; números, nomes e estrutura).
+3. Revisão com IA      (revisao_ia.py) - OPCIONAL (Traduções > Motor > "Revisar com IA local"). Usa o Ollama local e SÓ as falas
+                                          de severidade ALTA, no máximo 120 por capítulo, nunca texto de OCR ilegível.
+                                          A resposta do modelo passa por validação rígida; se reprovar, fica o texto do Google.
+                                          Sem Ollama/modelo, a revisão é pulada com aviso.
+
+Falas que continuam suspeitas viram status "revisar" no capítulo (traducao.nova/web/sinais.json -> traducao.json).
+Antes/depois de tudo: <capítulo>/qualidade_google.json. Ids, ordem e quantidade de falas nunca mudam.
+
+Dependências OPCIONAIS (sem elas o detector faz menos verificações):  python -m pip install spylls pyspellchecker
+
+qualidade.json (opcional, por obra; chaves ausentes ou malformadas são ignoradas)
+---------------------------------------------------------------------------------
+{
+  "nomes": ["Kael"],                                   nomes próprios que não se traduzem
+  "permitidas": ["hyung"],                             palavras que o dicionário não conhece mas são válidas
+  "variantes_erradas": {"Kael": ["Cael", "Quel"]},     o Google trocou o nome: só corrige se o ORIGINAL tem o nome
+  "termos": [{"origem": "crown prince", "correto": "príncipe herdeiro", "errado": ["príncipe da coroa"]}],
+  "ortografia": [{"errado": "agente vai", "correto": "a gente vai"}],
+  "titulos": [{"origem": "LADY", "preferido": "Lady", "alternativas": ["Senhora", "Dama"]}],
+  "estilo": "tom informal, estilo manhwa"              vai no prompt da revisão com IA
+}
+(JSON de verdade não aceita os comentários acima; apague-os ao usar.)
+O glossário da obra (glossario.json) também é usado: termos fixos entram no prompt e a revisão é recusada se perder um deles.

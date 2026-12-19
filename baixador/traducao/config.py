@@ -18,6 +18,7 @@ MOTORES = {
     "local": "TranslateGemma via Ollama (local, grátis) — padrão",
     "mymemory": "MyMemory (na nuvem, grátis; tradução literal, qualidade básica)",
     "web": "IA na web (manual): você copia os textos, traduz no ChatGPT/Gemini/Claude e importa de volta; sem API nem chave",
+    "google": "Google Tradutor (pelo navegador, automático; sem API nem chave; abre uma janela do navegador)",
 }
 MODO_PADRAO = "normal"
 MODOS = {                                                    # só vale para o motor local; vale para as próximas traduções
@@ -44,6 +45,7 @@ def ler() -> Dict[str, Any]:
         pass
     motor, modelo, modo = dados.get("motor"), dados.get("modelo"), dados.get("modo")
     return {
+        "google_revisao_ia": dados.get("google_revisao_ia") is True,   # revisão opcional (Ollama local) só das falas suspeitas do Google; desligada por padrão
         "motor": motor if motor in MOTORES else MOTOR_PADRAO,
         "modelo": modelo if modelo in MODELOS else MODELO_PADRAO,
         "modo": modo if modo in MODOS else MODO_PADRAO,
@@ -55,7 +57,14 @@ def motor() -> str:
     return ler()["motor"]
 
 
-def salvar(motor_novo: Any = None, modelo: Any = None, modo: Any = None, fundo_texto: Any = None) -> Dict[str, Any]:
+def para_execucao(cfg: Dict[str, Any]) -> Dict[str, Any]:
+    """Configuração como o executor usa: o Google Tradutor roda sobre o fluxo do motor "web" (o Node só conhece "web"); a marca `google` diz quem traduz."""
+    if cfg.get("motor") == "google":
+        return {**cfg, "motor": "web", "google": True}
+    return dict(cfg)
+
+
+def salvar(motor_novo: Any = None, modelo: Any = None, modo: Any = None, fundo_texto: Any = None, google_revisao_ia: Any = None) -> Dict[str, Any]:
     """Grava só o que veio e é válido; devolve a configuração resultante."""
     with _trava:
         atual = ler()
@@ -75,6 +84,10 @@ def salvar(motor_novo: Any = None, modelo: Any = None, modo: Any = None, fundo_t
             if not isinstance(fundo_texto, bool):
                 raise ValueError("Fundo do texto: use ligado ou desligado.")
             atual["fundo_texto"] = fundo_texto
+        if google_revisao_ia is not None:
+            if not isinstance(google_revisao_ia, bool):
+                raise ValueError("Revisão com IA: use ligado ou desligado.")
+            atual["google_revisao_ia"] = google_revisao_ia
         try:
             ARQUIVO.parent.mkdir(parents=True, exist_ok=True)
             temporario = ARQUIVO.with_suffix(".tmp")

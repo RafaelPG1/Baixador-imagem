@@ -120,7 +120,7 @@ def ambiente_do_node(cfg: Optional[Dict[str, Any]] = None) -> Dict[str, str]:
     for nome in config.VARIAVEIS_ENV:
         if lido.get(nome, "").strip():
             env[nome] = lido[nome].strip()
-    env["TRANSLATION_ENGINE"] = cfg["motor"]
+    env["TRANSLATION_ENGINE"] = config.para_execucao(cfg)["motor"]
     env["LOCAL_MODEL"] = cfg["modelo"]
     env["TRANSLATION_MODE"] = cfg.get("modo") or config.MODO_PADRAO     # fixo durante a tarefa: mudar o modo depois só vale na próxima
     env["TRADUTOR_EVENTOS"] = "1"
@@ -143,8 +143,12 @@ def verificar(motor: Optional[str] = None, modelo: Optional[str] = None) -> Dict
     d = disponibilidade()
     if not d["pronto"]:
         return {"pronto": False, "mensagem": d["mensagem"], "motor": cfg["motor"]}
+    if cfg["motor"] == "google":                                   # o Node não participa: o que importa é o Playwright
+        from baixador.traducao.google import navegador as google_nav
+        falta = google_nav.disponivel()
+        return {"pronto": not falta, "mensagem": falta or "Pronto: Google Tradutor (abre uma janela do navegador ao traduzir).", "motor": "google"}
     try:
-        r = subprocess.run(_comando("--verificar", "--motor", cfg["motor"]), cwd=TRADUTOR, env=ambiente_do_node(cfg),
+        r = subprocess.run(_comando("--verificar", "--motor", config.para_execucao(cfg)["motor"]), cwd=TRADUTOR, env=ambiente_do_node(cfg),
                            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30,
                            **({"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}))
         resposta = json.loads(r.stdout.strip().splitlines()[-1])
@@ -168,6 +172,7 @@ def apagar_traducao(pasta: Path) -> int:
             shutil.rmtree(alvo)
             achou = achou or 1
     (pasta / "traducao.json.tmp").unlink(missing_ok=True)
+    (pasta / "qualidade_google.json").unlink(missing_ok=True)
     return achou
 
 
@@ -214,6 +219,7 @@ class TarefaTraducao:
         self._ultimo_salvar = 0.0
         self._atividade = 0.0           # último sinal de vida do tradutor (linha de log ou andamento): detecta tradução travada
         self._duracoes: Dict[str, List[float]] = {}  # segundos por capítulo, por motor (estimativa de término)
+        self.ao_aguardar: Optional[Any] = None   # callback(pasta): capítulo com textos prontos no motor "google" (quem traduz é outra tarefa)
 
     # -- início
     def iniciar(self, pasta: Path, cfg: Optional[Dict[str, Any]] = None) -> None:
@@ -227,9 +233,9 @@ class TarefaTraducao:
         with self._lock:
             if self.estado == "executando":
                 raise RuntimeError("Já existe uma tradução em andamento.")
-            cfg = dict(cfg) if cfg else config.ler()
+            cfg = config.para_execucao(cfg if cfg else config.ler())
             self.estado, self.log, self.feitas, self.total = "executando", [], 0, ESCALA
-            self.modo, self.avisos = cfg["motor"], []
+            self.modo, self.avisos = self._nome_modo(cfg), []
             self.prontos, self.capitulos, self.aguardando = 0, len(pastas), 0
             lista = [Path(p) for p in pastas]
             novos = {f"{p.parent.name}/{p.name}" for p in lista}
@@ -246,6 +252,15 @@ class TarefaTraducao:
             self._thread = threading.Thread(target=self._rodar, args=(lista, cfg), daemon=True)   # `lista` é a mesma de `_pastas`: pode crescer
             self._thread.start()
             self._salvar_fila()
+
+    @staticmethod
+    def _assinatura(cfg: Dict[str, Any]) -> tuple:
+        """Quem pode dividir a mesma fila: o motor e, no motor web, se quem traduz é o Google."""
+        return (cfg.get("motor"), bool(cfg.get("google")))
+
+    @staticmethod
+    def _nome_modo(cfg: Dict[str, Any]) -> str:
+        return "google" if cfg.get("google") else cfg["motor"]
 
     @staticmethod
     def _rel(pasta: Path) -> str:
@@ -291,7 +306,7 @@ class TarefaTraducao:
     def _arrancar(self, cfg: Dict[str, Any]) -> None:
         """(sob a trava, sem tarefa rodando) Começa a thread sobre os itens que já estão na lista, sem recriá-la."""
         vivos = [it for it in self.itens if not it.get("oculto") and it["estado"] not in ("cancelado", "refeito")]
-        self.estado, self.log, self.feitas, self.total, self.modo, self.avisos = "executando", [], 0, ESCALA, cfg["motor"], []
+        self.estado, self.log, self.feitas, self.total, self.modo, self.avisos = "executando", [], 0, ESCALA, self._nome_modo(cfg), []
         self.prontos = sum(it["estado"] == "pronto" for it in vivos)
         self.aguardando = sum(it["estado"] == "aguardando" for it in vivos)
         self.capitulos = sum(it["estado"] not in ("aguardando", "interrompido") for it in vivos)
@@ -303,29 +318,29 @@ class TarefaTraducao:
         self._thread.start()
         self._salvar_fila()
 
-    def iniciar_ou_enfileirar_web(self, pastas: List[Path], importado: bool = True) -> int:
+    def iniciar_ou_enfileirar_web(self, pastas: List[Path], importado: bool = True, google: bool = False) -> int:
         """Motor web: põe capítulos na fila da tarefa web, sempre no registro que já existe (sem duplicar). Com uma preparação web em
         andamento, entram na fila dela (importados furam a fila, depois do capítulo que está sendo preparado agora, que nunca é
         interrompido). Sem tarefa rodando, uma nova começa MANTENDO os registros anteriores. Com outro motor rodando, levanta RuntimeError."""
         with self._lock:
             if self.estado == "executando":
-                if self._cfg.get("motor") != "web" or self._fechada or self._parar.is_set():
+                if self._assinatura(self._cfg) != ("web", google) or self._fechada or self._parar.is_set():
                     raise RuntimeError("Já existe uma tradução em andamento.")
                 self._colocar_web(pastas, importado)
                 self._salvar_fila()
                 return len(pastas)
             if self._colocar_web(pastas, importado):
-                self._arrancar({**config.ler(), "motor": "web"})
+                self._arrancar({**config.ler(), "motor": "web", **({"google": True} if google else {})})
         return len(pastas)
 
     def adicionar(self, pastas: List[Path], cfg: Optional[Dict[str, Any]] = None) -> int:
         """Pedir mais capítulos com uma tradução (mesmo motor) em andamento: entram no fim da fila dela, sem interromper nada nem repetir quem
         já está lá. Sem tarefa rodando, começa uma nova (só os itens "aguardando"/"interrompido" da anterior continuam na lista).
         Motor diferente do que está rodando: RuntimeError."""
-        cfg = dict(cfg) if cfg else config.ler()
+        cfg = config.para_execucao(cfg if cfg else config.ler())
         with self._lock:
             if self.estado == "executando":
-                if self._cfg.get("motor") != cfg["motor"] or self._fechada or self._parar.is_set():
+                if self._assinatura(self._cfg) != self._assinatura(cfg) or self._fechada or self._parar.is_set():
                     raise RuntimeError("Já existe uma tradução em andamento.")
                 self._colocar_web(pastas, False)
                 self._salvar_fila()
@@ -387,7 +402,8 @@ class TarefaTraducao:
                 self._pastas.append(pasta)
                 n += 1
             if n:
-                self._cfg, self.modo = {"motor": motor, "modelo": modelo}, motor
+                self._cfg = config.para_execucao({"motor": motor, "modelo": modelo})
+                self.modo = self._nome_modo(self._cfg)
             self._fila_salva = self._instantaneo_da_fila()
         return n
 
@@ -406,7 +422,7 @@ class TarefaTraducao:
                 if m:
                     r["etapa"] = m.group(1)
             pend.append(r)
-        return json.dumps({"versao": 2, "motor": self._cfg.get("motor") or self.modo or config.MOTOR_PADRAO, "modelo": self._cfg.get("modelo") or config.MODELO_PADRAO, "itens": pend} if pend else {}, ensure_ascii=False)
+        return json.dumps({"versao": 2, "motor": ("google" if self._cfg.get("google") else self._cfg.get("motor")) or self.modo or config.MOTOR_PADRAO, "modelo": self._cfg.get("modelo") or config.MODELO_PADRAO, "itens": pend} if pend else {}, ensure_ascii=False)
 
     def _salvar_fila(self) -> None:
         """Grava o que falta fazer, só quando mudou (andamento de uma fala não grava nada). Falha ao gravar nunca derruba a tradução."""
@@ -432,9 +448,11 @@ class TarefaTraducao:
             alvo = [k for k, it in enumerate(self.itens) if it["estado"] == "interrompido" and (not rels or it["rel"] in rels)]
             if not alvo:
                 return 0
-            cfg = {**config.ler(), **{k: v for k, v in self._cfg.items() if k in ("motor", "modelo")}} if self._cfg else config.ler()
+            cfg = config.para_execucao({**config.ler(), **{k: v for k, v in self._cfg.items() if k in ("motor", "modelo")}} if self._cfg else config.ler())
+            if self._cfg.get("google"):
+                cfg["motor"], cfg["google"] = "web", True
             if self.estado == "executando":
-                if self._cfg.get("motor") != cfg["motor"] or self._fechada or self._parar.is_set():
+                if self._assinatura(self._cfg) != self._assinatura(cfg) or self._fechada or self._parar.is_set():
                     raise RuntimeError("Já existe uma tradução em andamento.")
             for k in alvo:
                 self.itens[k].update(estado="fila", etapa="", feitas=0)
@@ -586,6 +604,21 @@ class TarefaTraducao:
         if mensagem.startswith(("Erro", "O Ollama", "O modelo", "A tradução", "Não foi possível")):
             print(f"[tradução] {mensagem}", file=sys.stderr, flush=True)
 
+    def registrar(self, mensagem: str) -> None:
+        self._registrar(mensagem)
+
+    def preparando(self) -> bool:
+        """Ainda há capítulos sendo preparados (quem traduz fora do Node pode receber mais)."""
+        with self._lock:
+            return self.estado == "executando" and not self._fechada
+
+    def anotar_etapa(self, rel: str, etapa: str) -> None:
+        """Etapa mostrada no item (ex.: "Google: bloco 2/5") por quem traduz fora do Node. Só altera item aguardando; nunca grava a fila."""
+        with self._lock:
+            for it in self.itens:
+                if it["rel"] == rel and it["estado"] == "aguardando":
+                    it["etapa"] = etapa[:120]
+
     def _item(self, indice: int, **campos: Any) -> None:
         with self._lock:
             self._atividade = time.time()
@@ -674,7 +707,7 @@ class TarefaTraducao:
             if not d["pronto"]:
                 raise ErroTraducao(d["mensagem"])
             env = ambiente_do_node(cfg)
-            self._registrar(f"Motor: {config.MOTORES[cfg['motor']]} ({IDIOMAS}).")
+            self._registrar(f"Motor: {config.MOTORES['google' if cfg.get('google') else cfg['motor']]} ({IDIOMAS}).")
             indice = -1
             while True:
                 with self._lock:
@@ -724,6 +757,11 @@ class TarefaTraducao:
                         self.aguardando += 1
                         self.capitulos = max(0, self.capitulos - 1)       # não conta como "pronto para ler"
                     self._atualizar_global(indice, 1.0)
+                    if cfg.get("google") and self.ao_aguardar:         # o Google traduz em outra thread, enquanto a preparação segue
+                        try:
+                            self.ao_aguardar(pasta)
+                        except Exception as erro:  # noqa: BLE001 — a fila de preparação não pode cair por causa dele
+                            self._registrar(f"Não foi possível iniciar o Google Tradutor: {str(erro)[:160]}")
                     continue
                 if desfecho == "falhou":
                     self._registrar(f"{pasta.name}: {dados['mensagem']}")
@@ -748,7 +786,7 @@ class TarefaTraducao:
                 self.estado, self.feitas = "concluido", ESCALA
                 self.resumo = {"capitulos": self.prontos, "falas": falas, "revisar": revisar, "erros": erros, "falhas": falhas, "aguardando": self.aguardando}
             self._registrar(f"Concluído: {falas} fala(s) em {self.prontos} capítulo(s); {revisar} para revisar, {erros} com erro."
-                            + (f" {self.aguardando} capítulo(s) esperam a tradução da IA na web." if self.aguardando else ""))
+                            + (f" {self.aguardando} capítulo(s) esperam a tradução {'do Google Tradutor' if cfg.get('google') else 'da IA na web'}." if self.aguardando else ""))
         except _AbortarFila as erro:
             self._encerrar_fila("cancelado", por_erro=True)
             with self._lock:

@@ -97,7 +97,7 @@ function agrupar(nums) {
   if (ini !== null) r.push(ini === fim ? String(ini) : ini + '–' + fim);
   return r;
 }
-const naFila = (c) => !!fila[c.rel] && (['fila', 'traduzindo', 'interrompido'].includes(fila[c.rel].estado) || (fila[c.rel].estado === 'aguardando' && (Motor.atual || {}).motor === 'web'));   // tradução em curso/interrompida, ou textos já preparados (só no motor web, como o servidor): não é "pendente"
+const naFila = (c) => !!fila[c.rel] && (['fila', 'traduzindo', 'interrompido'].includes(fila[c.rel].estado) || (fila[c.rel].estado === 'aguardando' && motorComTextos()));   // tradução em curso/interrompida, ou textos já preparados (só no motor web, como o servidor): não é "pendente"
 function estadoDoCapitulo(c) {
   const f = fila[c.rel];
   if (f) {
@@ -449,13 +449,13 @@ function definirLimite(n) {
   document.dispatchEvent(new CustomEvent('limite-rodada'));
 }
 function pendentesDoEscopo() {                                   // mesma regra do servidor: sem tradução e fora da fila, do mais antigo ao mais novo
-  const web = (Motor.atual || {}).motor === 'web';
+  const web = motorComTextos();
   return bib.obras.filter((o) => !escopoObra() || o.nome === obraAberta)
     .flatMap((o) => o.capitulos.filter((c) => (!c.traduzido || (web && c.incompleta)) && !naFila(c)).map((c) => ({o, c})))
     .sort((a, b) => a.o.nome.localeCompare(b.o.nome) || (numCap(a.c) ?? Infinity) - (numCap(b.c) ?? Infinity));
 }
 function atualizarPainelTrad() {
-  const web = (Motor.atual || {}).motor === 'web', lim = limiteRodada(), lista = pendentesDoEscopo(), n = lista.length, vai = lim ? Math.min(lim, n) : n;
+  const web = motorComTextos(), google = (Motor.atual || {}).motor === 'google', lim = limiteRodada(), lista = pendentesDoEscopo(), n = lista.length, vai = lim ? Math.min(lim, n) : n;
   $('trad-escopo-grupo').hidden = !obraAberta;
   document.querySelectorAll('#trad-escopo button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.v === (escopoObra() ? 'obra' : 'tudo'))));
   const c = $('bib-limite'); if (document.activeElement !== c) c.value = lim || '';
@@ -471,7 +471,7 @@ function atualizarPainelTrad() {
     r.append(el('span', 'suave', n > vai ? `Depois sobram ${n - vai}: clique de novo para a próxima rodada.` : 'É tudo o que falta.'));
   }
   const b = $('trad-pendentes');
-  b.textContent = !n ? 'Nada para traduzir' : web ? `Preparar ${vai} capítulo${vai === 1 ? '' : 's'} para a IA` : `Traduzir ${vai} capítulo${vai === 1 ? '' : 's'}`;
+  b.textContent = !n ? 'Nada para traduzir' : google ? `Traduzir ${vai} capítulo${vai === 1 ? '' : 's'} com o Google` : web ? `Preparar ${vai} capítulo${vai === 1 ? '' : 's'} para a IA` : `Traduzir ${vai} capítulo${vai === 1 ? '' : 's'}`;
   b.disabled = !n || b.dataset.rodando === '1';
 }
 function campoLimite() {
@@ -516,7 +516,8 @@ campoLimite();
 $('bib-tr-btn').addEventListener('click', atualizarPainelTrad);
 
 /* ---- motor de tradução (o mesmo da aba Traduções; a escolha é sempre explícita) */
-const MOTOR_TXT = {local: ['TranslateGemma', 'Roda no seu notebook (Ollama). Grátis, mas mais lento.'], mymemory: ['MyMemory', 'Na nuvem, grátis. Tradução literal, qualidade básica.'], web: ['IA na web', 'Manual: você copia os textos, traduz no ChatGPT, Gemini ou Claude e importa de volta.']};
+const motorComTextos = () => ['web', 'google'].includes((Motor.atual || {}).motor);   // motores que preparam os textos e esperam a tradução (o servidor trata os dois do mesmo jeito)
+const MOTOR_TXT = {google: ['Google Tradutor', 'Automático pelo navegador (abre uma janela). Sem API nem chave.'], local: ['TranslateGemma', 'Roda no seu notebook (Ollama). Grátis, mas mais lento.'], mymemory: ['MyMemory', 'Na nuvem, grátis. Tradução literal, qualidade básica.'], web: ['IA na web', 'Manual: você copia os textos, traduz no ChatGPT, Gemini ou Claude e importa de volta.']};
 function desenharMotorBib(cfg) {
   const box = $('bib-motor'); box.textContent = '';
   Object.keys(cfg.motores || {}).forEach((v) => {

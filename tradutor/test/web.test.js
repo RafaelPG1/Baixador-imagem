@@ -77,3 +77,21 @@ test('processChapter com ate:"etapa4a" para depois do OCR e não roda 4b/6', asy
   assert.equal(r.parcial, true);
   assert.deepEqual(calls, ['3', '8', '4a']);
 });
+
+test('translateWeb: web/sinais.json (do mesmo código) marca a fala como revisar, sem mudar a tradução; sinais de outro capítulo ou malformados são ignorados', async () => {
+  const t = await trabalho([unit('p001-b1', '001.png', 'Hello', 0), unit('p001-b2', '001.png', 'Bye', 50)]);
+  await prepararTextos({ ocrFile: t.ocrFile, work: t.work });
+  const textos = await lerTextos(t.work);
+  await importar(t.work, textos.codigo, textos, { 'p001-b1': 'Olá', 'p001-b2': 'Tchau' });
+  const sinais = (codigo, s) => writeFile(path.join(t.work, 'web', 'sinais.json'), JSON.stringify({ versao: 1, codigo, sinais: s }));
+  await sinais(textos.codigo, { 'p001-b1': [{ codigo: 'alive_kicking', detalhe: 'expressão traduzida ao pé da letra' }], 'p001-b2': 'lixo', 'x': [{ codigo: 1 }] });
+  let doc = await translateWeb(t.ocrFile, t.outDir, { log: () => {} });
+  let por = Object.fromEntries(doc.units.map((u) => [u.id, u]));
+  assert.equal(por['p001-b1'].status, 'revisar');
+  assert.equal(por['p001-b1'].translation, 'Olá');
+  assert.deepEqual(por['p001-b1'].problemas, [{ codigo: 'alive_kicking', detalhe: 'expressão traduzida ao pé da letra' }]);
+  assert.equal(por['p001-b2'].status, 'ok');
+  await sinais('outro-codigo', { 'p001-b1': [{ codigo: 'a', detalhe: 'b' }] });
+  doc = await translateWeb(t.ocrFile, t.outDir, { log: () => {} });
+  assert.equal(doc.units.find((u) => u.id === 'p001-b1').status, 'ok', 'sinais de outro capítulo não valem');
+});
