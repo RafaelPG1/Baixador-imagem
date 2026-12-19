@@ -45,8 +45,10 @@
   function resposta(status, corpo) { return new Response(typeof corpo === 'string' ? corpo : JSON.stringify(corpo), { status: status, headers: { 'Content-Type': 'application/json' } }); }
   /* HTTP nativo (sem as regras de CORS/rede local do WebView); sem o plugin novo, usa o fetch do WebView. Até 2 tentativas, só para falha de rede. */
   var semNativo = false;
+  /* Dentro do quadro do app, a ponte nativa (Capacitor) fica na página de fora: o mesmo HTTP nativo vale aqui. */
+  function capacitor() { try { return window.Capacitor || (window.parent !== window && window.parent.Capacitor) || null; } catch (_) { return null; } }
   async function umaVez(c, caminho, limite) {
-    var S = !semNativo && window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.SalvarZip;
+    var C = capacitor(), S = !semNativo && C && C.Plugins && C.Plugins.SalvarZip;
     if (S) {
       try {
         var r = await S.requisitar({ url: c.base + caminho, headers: Object.assign({ Authorization: 'Bearer ' + c.chave }, cabPriv()), limite: limite || 20000, binario: true });

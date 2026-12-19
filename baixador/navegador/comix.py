@@ -10,6 +10,8 @@ from __future__ import annotations
 # Devolve null (leitor não reconhecido) ou {total, paginas: [[endereços já carregados do bloco 0], [do bloco 1], ...], perto: [blocos na tela]}.
 JS_LEITOR = r"""
 () => {
+  // comentários nunca são o leitor: nem como contêiner das páginas nem como fonte de imagens
+  const emComentario = (e) => !!e.closest('.cm-widget,.cm-item,[class*="comment" i],[id*="comment" i]');
   const totais = new Set();
   for (const e of document.body.querySelectorAll('*')) {
     if (e.firstElementChild) continue;
@@ -22,7 +24,7 @@ JS_LEITOR = r"""
   const pronta = (i) => i.complete && i.naturalWidth >= 200 && i.naturalHeight >= 100 && /^https?:/.test(i.currentSrc || i.src);
   let melhor = null;
   for (const pai of document.body.querySelectorAll('*')) {
-    if (pai.children.length < 2) continue;
+    if (pai.children.length < 2 || emComentario(pai)) continue;
     const grupos = new Map();
     for (const f of pai.children) { const k = formato(f); if (!grupos.has(k)) grupos.set(k, []); grupos.get(k).push(f); }
     for (const blocos of grupos.values()) {
@@ -31,7 +33,7 @@ JS_LEITOR = r"""
       // uma coluna só, um bloco abaixo do outro (descarta grades de capas/recomendações)
       if (!caixas.every((r, k) => k === 0 || r.top >= caixas[k - 1].bottom - 2)) continue;
       // contam as imagens grandes e as que ainda não carregaram (ícones pequenos prontos ficam de fora)
-      const imagens = blocos.map(b => [...b.querySelectorAll('img')].filter(i => i.getBoundingClientRect().width >= minL || !i.complete || !i.naturalWidth));
+      const imagens = blocos.map(b => [...b.querySelectorAll('img')].filter(i => !emComentario(i) && i.getBoundingClientRect().width >= minL || !i.complete || !i.naturalWidth));
       if (!imagens.some(l => l.some(pronta))) continue;
       const altura = pai.getBoundingClientRect().height;
       if (!melhor || altura > melhor.altura) melhor = {altura, blocos, imagens, pronta};

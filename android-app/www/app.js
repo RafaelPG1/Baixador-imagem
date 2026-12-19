@@ -3,6 +3,12 @@
    Nenhuma chave de API entra aqui: só a chave de pareamento do notebook, guardada neste aparelho. */
 (function () {
   'use strict';
+  /* O leitor abre num quadro POR CIMA do app (veja abrirLeitor). Se o app for carregado DENTRO desse quadro (link do leitor para a obra/biblioteca),
+     esta cópia não roda: avisa a página de fora, que fecha o quadro e vai para a tela certa. */
+  if (window.parent !== window && window.name === 'leitor-quadro') {
+    try { window.parent.postMessage({ baixador: 'sair-do-leitor', obra: new URLSearchParams(location.search).get('obra') || '' }, location.origin); } catch (_) {}
+    return;
+  }
   var $ = function (id) { return document.getElementById(id); };
   function el(tag, classe, texto) { var e = document.createElement(tag); if (classe) e.className = classe; if (texto != null) e.textContent = texto; return e; }
   function guardar(k, v) { try { localStorage.setItem(k, v); } catch (_) {} }
@@ -237,7 +243,7 @@
   async function baixarBlob(caminho, aoProgredir, signal) {
     var S = nativoRede(), c = cfg();
     if (S && c && S.baixarParaCache) {                           // nativo: grava em arquivo e o WebView lê de lá (nada inteiro na memória do JS)
-      if (aoProgredir) progressoNativo = aoProgredir; garantirOuvinte(S); var caminhoArq = null;
+      seguirProgresso(caminho, aoProgredir); garantirOuvinte(S); var caminhoArq = null;
       try {
         if (signal && signal.aborted) { var ab0 = new Error('Cancelado.'); ab0.name = 'AbortError'; throw ab0; }
         var nat = S.baixarParaCache({ url: c.base + caminho, headers: Object.assign({ Authorization: 'Bearer ' + c.chave }, cabPriv()), id: caminho }), aoCancelar = null;
@@ -257,7 +263,7 @@
         if ((signal && signal.aborted) || (e && (e.name === 'AbortError' || e.code === 'CANCELADO'))) { var ab = new Error('Cancelado.'); ab.name = 'AbortError'; throw ab; }
         if (e && e.code === 'UNIMPLEMENTED') semNativo = true;
         else { setEstado(false, 'sem conexão'); throw erroNativo(e, c.base); }
-      } finally { if (aoProgredir && progressoNativo === aoProgredir) progressoNativo = null; if (caminhoArq) S.apagarCache({ caminho: caminhoArq }).catch(function () {}); }
+      } finally { soltarProgresso(caminho, aoProgredir); if (caminhoArq) S.apagarCache({ caminho: caminhoArq }).catch(function () {}); }
     }
     var r0 = await fetchAuth(caminho, { limite: 0, signal: signal, tentativas: 1 }), r = r0.bruto;
     if (!r) return r0.blob();
@@ -1021,17 +1027,21 @@
   }
 
   /* Um ZIP por capítulo, em Download/Baixador/ZIPs/<obra>/ (obra privada: dentro do app, nunca em Downloads) (nativo: direto no armazenamento, sem passar pela memória). */
-  var ouvindoProgresso = false, progressoNativo = null;
-  function garantirOuvinte(SZ) { if (!ouvindoProgresso) { ouvindoProgresso = true; SZ.addListener('progresso', function (ev) { if (progressoNativo) progressoNativo(ev.recebido, ev.total); }); } }
+  /* Progresso dos downloads nativos: cada download tem o seu id (o APK usa 'apk', o capítulo usa o caminho/rel) e o evento 'progresso' traz esse id.
+     Antes havia UM callback global: com o APK e capítulos baixando juntos, a % de um aparecia na barra do outro (16%, 88%, 55%, 0%…). */
+  var ouvindoProgresso = false, progressos = new Map();
+  function garantirOuvinte(SZ) { if (!ouvindoProgresso) { ouvindoProgresso = true; SZ.addListener('progresso', function (ev) { var f = progressos.get(ev.id); if (f) f(ev.recebido, ev.total); }); } }
+  function seguirProgresso(id, fn) { if (fn) progressos.set(id, fn); }
+  function soltarProgresso(id, fn) { if (fn && progressos.get(id) === fn) progressos.delete(id); }
   async function salvarZip(obra, c, sinal, prg) {
     var conf = cfg(), nome = (obra.nome + ' - ' + (c.rotulo || 'capitulo') + '.zip');
     var SZ = plugin('SalvarZip');
     if (SZ) {
       garantirOuvinte(SZ);
-      progressoNativo = prg;
+      seguirProgresso(c.rel, prg);
       if (sinal) sinal.addEventListener('abort', function () { try { SZ.cancelar({ id: c.rel }); } catch (_) {} });   // cancelar na tela também cancela o download nativo
       try { await SZ.salvar({ url: conf.base + '/api/app/exportar?rel=' + enc(c.rel) + SUFIXO_COMPACTO(), headers: Object.assign({ Authorization: 'Bearer ' + conf.chave }, cabPriv()), pasta: obra.nome, tipo: 'zip', privada: ePrivada(obra.nome), nome: nome, id: c.rel }); }
-      finally { progressoNativo = null; }
+      finally { soltarProgresso(c.rel, prg); }
       return;
     }
     var blob = await baixarBlob('/api/app/exportar?rel=' + enc(c.rel) + SUFIXO_COMPACTO(), prg, sinal);     // fora do app (teste no navegador): download comum
@@ -1243,7 +1253,7 @@
   async function instalarAtualizacao(aoProgredir) {
     var SZ = plugin('SalvarZip'), conf = cfg() || {};
     if (!SZ || !SZ.instalarApk) throw new Error('A instalação só funciona no app instalado no celular.');
-    garantirOuvinte(SZ); progressoNativo = aoProgredir;
+    garantirOuvinte(SZ); seguirProgresso('apk', aoProgredir);
     try {
       if (atualizacaoNova && atualizacaoNova.direto) await SZ.instalarApk({ url: atualizacaoNova.direto, headers: {}, id: 'apk' });   // direto do GitHub (público)
       else await SZ.instalarApk({ url: conf.base + '/api/app/apk', headers: { Authorization: 'Bearer ' + conf.chave }, id: 'apk' });
@@ -1252,7 +1262,7 @@
       if (e && (e.message === 'permissao' || e === 'permissao')) throw new Error('Libere “Instalar apps desconhecidos” para o Baixador Leitor na tela que abriu, volte ao app e toque em Baixar e instalar de novo.');
       if (e && e.code === 'ASSINATURA') throw new Error(e.message + '\n\nPara atualizar sem apagar nada, o APK precisa ser assinado com a MESMA chave do app instalado: no GitHub, cadastre em KEYSTORE_BASE64 a chave original (o arquivo chave-apk.base64.txt guardado) e compile de novo. Se essa chave foi perdida, o Android só aceita o app novo depois de desinstalar o atual (as obras baixadas no celular se perdem; as do notebook continuam).');
       throw e;
-    } finally { progressoNativo = null; }
+    } finally { soltarProgresso('apk', aoProgredir); }
   }
   var atualizando = { ativo: false, rec: 0, tot: 0, msg: '', ok: false, pintar: null };
   function emAjustes() { return /^#\/ajustes/.test(location.hash); }
@@ -1549,7 +1559,34 @@
   window.addEventListener('beforeunload', soltarUrls);
   /* Botão voltar do celular: sobe um nível (obra -> lista, abas -> início) e só no início fecha o app. Sem este tratamento o Android fecha o app direto. */
   var nativoApp = plugin('App');
+  /* Leitor num quadro sobre o app: a página do app NÃO é descarregada ao ler, então o download em lote (que roda aqui) continua enquanto você lê.
+     Antes, abrir leitor.html trocava a página inteira, o laço do lote morria e na volta aparecia "Interrompido (o app foi fechado)". */
+  var quadroLeitor = null, rolagemAntes = 0, viewportAntes = null;
+  function abrirLeitor(href) {
+    if (quadroLeitor) return;
+    rolagemAntes = window.pageYOffset || 0;
+    var m = document.querySelector('meta[name="viewport"]'); if (m) { viewportAntes = m.getAttribute('content'); m.setAttribute('content', 'width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=1, user-scalable=no'); }
+    var f = document.createElement('iframe'); f.id = 'leitor-quadro'; f.name = 'leitor-quadro'; f.title = 'Leitor'; f.src = href;
+    quadroLeitor = f; document.documentElement.classList.add('lendo'); document.body.append(f);
+  }
+  function fecharLeitor(obra) {
+    if (!quadroLeitor) return;
+    quadroLeitor.remove(); quadroLeitor = null; document.documentElement.classList.remove('lendo');
+    var m = document.querySelector('meta[name="viewport"]'); if (m && viewportAntes != null) m.setAttribute('content', viewportAntes); viewportAntes = null;
+    if (obra) { location.hash = (cfg() && navigator.onLine !== false ? '#/online/' : '#/obra/') + encodeURIComponent(obra); return; }
+    var y = rolagemAntes; Promise.resolve(rotear()).then(function () { window.scrollTo(0, y); });       // refaz a tela (Lido, posição…) e volta para onde estava
+  }
+  document.addEventListener('click', function (ev) {
+    if (ev.defaultPrevented || ev.button > 0 || ev.metaKey || ev.ctrlKey) return;
+    var a = ev.target.closest && ev.target.closest('a[href^="leitor.html"]'); if (!a) return;
+    ev.preventDefault(); abrirLeitor(a.getAttribute('href'));
+  }, true);
+  window.addEventListener('message', function (ev) {
+    if (ev.origin !== location.origin || !ev.data || ev.data.baixador !== 'sair-do-leitor') return;
+    fecharLeitor(ev.data.obra);
+  });
   if (nativoApp && nativoApp.addListener) nativoApp.addListener('backButton', function () {
+    if (quadroLeitor) { fecharLeitor(); return; }                                 // voltar do celular fecha o leitor e fica no app
     var h = location.hash || '#/';
     if (h === '#/' || h === '#/conectar') { nativoApp.exitApp(); return; }
     var pai = h.indexOf('#/obra/') === 0 ? '#/baixadas' : '#/';

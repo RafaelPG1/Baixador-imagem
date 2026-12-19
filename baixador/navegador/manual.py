@@ -53,13 +53,21 @@ TEMPO_ABERTURA_MS = 30_000
 TENTATIVAS_PROXIMO = 4                # 1 tentativa + 3 repetições quando um anúncio atrapalha o "próximo"
 
 # Imagens com endereço que ainda não terminaram de carregar.
-_JS_PENDENTES = "() => [...document.images].filter(i => (i.currentSrc || i.src) && !i.complete).length"
+# Imagens que SÓ PODEM ser de comentários, em qualquer site: o widget de comentários do Comix (cm-widget / cm-item), a mídia que o usuário
+# cola no comentário (rich-img) e o avatar (uavatar). Só estrutura da página: nada de extensão, tamanho ou endereço, e o limite de "bloco
+# geral" não vale para estes (um comentário nunca é o contêiner das páginas).
+_JS_ECOMENTARIO = """
+const CERTO_COMENTARIO = '.cm-widget,.cm-item,.rich-img,.uavatar';
+const ehComentario = (i) => !!i.closest(CERTO_COMENTARIO);
+"""
+
+_JS_PENDENTES = "() => [...document.images].filter(i => (i.currentSrc || i.src) && !i.complete && !i.closest('.cm-widget,.cm-item,.rich-img,.uavatar')).length"
 
 # Imagens "lazy" do navegador passam a carregar já; devolve quantas ainda não carregaram.
 _JS_PREPARAR_LAZY = """
 () => {
   document.querySelectorAll('img[loading="lazy"]').forEach(i => { i.loading = 'eager'; });
-  return [...document.images].filter(i => !(i.complete && i.naturalWidth > 0)).length;
+  return [...document.images].filter(i => !(i.complete && i.naturalWidth > 0) && !i.closest('.cm-widget,.cm-item,.rich-img,.uavatar')).length;
 }
 """
 
@@ -77,9 +85,9 @@ _JS_MOSTRAR_PROXIMA = """
 
 # Parada antecipada da descida: devolve quantas <img> a página tem se TODAS já carregaram de verdade (com endereço, com tamanho, e sem
 # um data-src ainda por trocar); senão null. Um site que carrega tudo de uma vez não precisa ser percorrido de cima a baixo.
-_JS_TUDO_PRONTO = """
+_JS_TUDO_PRONTO = _JS_ECOMENTARIO + """
 () => {
-  const imgs = [...document.images];
+  const imgs = [...document.images].filter(i => !ehComentario(i));
   for (const i of imgs) {
     const u = i.currentSrc || i.src;
     if (!u || !i.complete || i.naturalWidth === 0) return null;
@@ -100,7 +108,7 @@ _JS_TUDO_PRONTO = """
 #   esqueletos spinners/esqueletos do site; canvas: <canvas> grandes (o atalho não vale com eles)
 #   cauda      px de página depois da última imagem; marcador: há "próximo capítulo"/comentários/rodapé abaixo da última imagem
 #   lacunaY/alvoY posição (px do documento) do primeiro buraco / da primeira imagem sem endereço
-_JS_LAYOUT = """
+_JS_LAYOUT = _JS_ECOMENTARIO + """
 () => {
   const W = innerWidth, alt = Math.max(document.documentElement.scrollHeight, 1);
   const minL = Math.min(200, W * 0.3);
@@ -110,6 +118,7 @@ _JS_LAYOUT = """
   const faixas = [];
   let semSrc = 0, alvoY = null;
   for (const i of document.images) {
+    if (ehComentario(i)) continue;                 // imagem de comentário não é página: não pode esticar o "fundo" do capítulo
     const r = i.getBoundingClientRect(), u = i.currentSrc || i.src;
     if (!u) { if (AT.some(a => i.getAttribute(a))) { semSrc++; if (alvoY === null) alvoY = topo(r); } continue; }
     if (!i.complete || i.naturalWidth <= 1) continue;
@@ -188,7 +197,7 @@ _JS_REINTENTAR = """
 #  1) dentro de um bloco cujo id/classe indica comentário, avatar, emoji, resposta...;
 #  2) abaixo de um título "Comentários" que esteja na parte de baixo da página.
 # Blocos que contêm a maior parte das imagens da página (um contêiner geral) nunca valem.
-_JS_COLETAR = """
+_JS_COLETAR = _JS_ECOMENTARIO + """
 (opcoes) => {
   const imgs = [...document.images];
   const total = imgs.length;
@@ -202,6 +211,7 @@ _JS_COLETAR = """
   const marcadas = new Set();
   if (opcoes.ignorar) {
     for (const img of imgs) {
+      if (ehComentario(img)) { marcadas.add(img); continue; }
       if (img.matches(SEL)) { marcadas.add(img); continue; }
       let el = img.parentElement;
       while (el && el !== document.body && el !== document.documentElement) {
@@ -278,11 +288,12 @@ _JS_DIMENSOES = """
 })
 """
 # [imagens ainda carregando perto da tela, total de imagens já carregadas] (sinais de progresso).
-_JS_ESTADO = """
+_JS_ESTADO = _JS_ECOMENTARIO + """
 () => {
   const H = innerHeight;
   let perto = 0, completas = 0;
   for (const i of document.images) {
+    if (ehComentario(i)) continue;
     if (i.complete && i.naturalWidth > 0) { completas++; continue; }
     if (!(i.currentSrc || i.src) || i.complete) continue;     // sem endereço ou já falhou: não há o que esperar
     const r = i.getBoundingClientRect();
