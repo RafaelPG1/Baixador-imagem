@@ -41,3 +41,17 @@ export function lowerHalf(grayA, grayB, W, HA, HB, balloonA) {
   const xs = polygon.map((p) => p[0]), ys = polygon.map((p) => p[1]);
   return { bbox: [Math.min(...xs), 0, Math.max(...xs) - Math.min(...xs), Math.max(...ys)], polygon };
 }
+
+// Espelho de lowerHalf: o balão está na página de BAIXO (toca o topo) e a de cima não o detectou (pedaço fino na base, quase sem tinta).
+// Vira as duas páginas de cabeça para baixo e reaproveita lowerHalf; devolve { bbox, polygon } nas coordenadas da página de cima ou null.
+export function upperHalf(grayA, grayB, W, HA, HB, balloonB) {
+  const flip = (g, H) => { const o = new Uint8Array(g.length); for (let y = 0; y < H; y++) o.set(g.subarray((H - 1 - y) * W, (H - y) * W), y * W); return o; };
+  const polygon = balloonB.polygon.map(([x, y]) => [x, HB - y]);
+  const ys = polygon.map((p) => p[1]);
+  const bbox = [balloonB.bbox[0], Math.min(...ys), balloonB.bbox[2], Math.max(...ys) - Math.min(...ys)];
+  const half = lowerHalf(flip(grayB, HB), flip(grayA, HA), W, HB, HA, { bbox, polygon });
+  if (!half) return null;
+  const poly = half.polygon.map(([x, y]) => [x, HA - y]);
+  const py = poly.map((p) => p[1]);
+  return { bbox: [half.bbox[0], Math.min(...py), half.bbox[2], HA - Math.min(...py)], polygon: poly };
+}

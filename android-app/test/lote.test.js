@@ -87,3 +87,23 @@ test('reconciliar mantém pedido manual de capítulo sem tradução e não marca
   L.reconciliar(j, [{ nome: 'Obra', capitulos: [cap('o1', false), cap('c1', true)] }], { o1: { traduzido: false }, c1: pronto() });
   assert.deepEqual(j.itens.map((i) => [i.rel, i.st]), [['o1', 'ok'], ['c1', 'pendente']]);   // x9 sumiu do notebook: sai
 });
+
+test('lote global com "pular": capítulos já lidos ficam de fora e são contados', () => {
+  const lidos = new Set(['c1', 'c2', 'p1']);
+  const j = L.criar(obras, {}, null, (c) => lidos.has(c.rel));
+  assert.deepEqual(j.itens.map((i) => i.rel), ['c3']);
+  assert.equal(j.res.lidos, 3);
+  assert.equal(j.res.traduzidos, 4);            // continuam contando como traduzidos
+  assert.equal(j.res.comTraducao, 2);
+});
+
+test('sem "pular" nada muda (sem campo lidos)', () => {
+  const j = L.criar(obras, {});
+  assert.equal(j.res.lidos, undefined);
+  assert.equal(j.itens.length, 4);
+});
+
+test('"pular" não afeta o que já foi escolhido à mão (itensDe)', () => {
+  const r = L.itensDe('Completa', obras[0].capitulos, {}, 'offline');
+  assert.deepEqual(r.itens.map((i) => i.rel), ['c1', 'c2', 'c3']);
+});

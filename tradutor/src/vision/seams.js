@@ -1,4 +1,6 @@
+import sharp from 'sharp';
 import { components } from './detect.js';
+import { upperHalf } from './seam.js';
 
 // Páginas de webtoon são fatias de uma tira contínua: uma linha de texto pode ser cortada ao meio pela emenda.
 // Aqui só se olha a faixa colada (fim da página N + começo da N+1). Balões, caixas dos outros textos e coordenadas
@@ -127,4 +129,38 @@ export function joinSeam(cv, prev, next, bandPrev, bandNext) {
     }
   }
   return done;
+}
+
+// Balão cortado na emenda cuja metade de CIMA (base da página N) a detecção não achou: o pedaço é fino e quase sem tinta ("pouca-tinta"),
+// então o texto dele ficava sem balão (original mantido, tradução minúscula por cima). Se a página N+1 tem um balão encostado no topo e
+// a N não tem nenhum ali, procura o miolo do balão subindo a partir da base da N (seam.js) e, só se já há texto detectado dentro dele,
+// o acrescenta como balão normal. Devolve quantos foram resgatados. Lê as imagens só quando há candidato.
+// Interior de balão é liso (fundo + um pouco de letra): ≥ 75% dos pixels dentro do polígono ficam perto da luminância mediana.
+function interiorPlano(g, W, polygon, [bx, by, bw, bh]) {
+  const v = [];
+  for (let y = Math.max(0, by); y < by + bh; y += 3) for (let x = bx; x < bx + bw; x += 3) if (inside(polygon, x, y)) v.push(g[y * W + x]);
+  if (v.length < 30) return false;
+  const m = Float64Array.from(v).sort()[v.length >> 1];
+  return v.filter((l) => Math.abs(l - m) <= 25).length >= 0.75 * v.length;
+}
+
+export async function resgatarMetadeDeCima(a, b, fileA, fileB) {
+  const cands = b.balloons.filter((q) => q.bbox[1] <= 2 && q.polygon?.length && !a.balloons.some((x) => x.bbox[1] + x.bbox[3] >= a.height - 3 && Math.min(x.bbox[0] + x.bbox[2], q.bbox[0] + q.bbox[2]) > Math.max(x.bbox[0], q.bbox[0])));
+  if (!cands.length) return 0;
+  const gray = (f) => sharp(f).flatten({ background: '#fff' }).greyscale().raw().toBuffer({ resolveWithObject: true });
+  const [ga, gb] = await Promise.all([gray(fileA), gray(fileB)]);
+  if (ga.info.width !== a.width || ga.info.height !== a.height || gb.info.height !== b.height) return 0; // páginas reduzidas na análise: coordenadas não batem
+  let n = 0;
+  for (const q of cands) {
+    const half = upperHalf(ga.data, gb.data, a.width, a.height, b.height, q);
+    if (!half) continue;
+    if (!interiorPlano(ga.data, a.width, half.polygon, half.bbox)) continue; // painel de arte com fundo suave, não balão
+    const dentro = a.texts.filter((t) => !t.balloonId && ['free_text', 'balloon_text'].includes(t.kind) && inside(half.polygon, t.bbox[0] + t.bbox[2] / 2, t.bbox[1] + t.bbox[3] / 2));
+    if (!dentro.length) continue;
+    const id = Math.max(0, ...a.balloons.map((x) => x.id)) + 1;
+    a.balloons.push({ id, kind: 'balloon', certainty: 'média', resgatadoNaEmenda: true, bbox: half.bbox, polygon: half.polygon, textIds: dentro.map((t) => t.id) });
+    for (const t of dentro) { t.kind = 'balloon_text'; t.balloonId = id; t.certainty = 'média'; }
+    n++;
+  }
+  return n;
 }

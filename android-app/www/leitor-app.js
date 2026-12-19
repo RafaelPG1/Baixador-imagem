@@ -90,11 +90,21 @@
   }
 
   /* ---------- /api/biblioteca: o que o notebook tem + o que já está baixado ---------- */
-  var ultimaBiblioteca = null;
+  var ultimaBiblioteca = null, PRAZO_LISTA = 3000;
+  /* cada capítulo é uma página nova (location.replace): a lembrança de "o notebook acabou de falhar" fica na sessão */
+  function falhouEm() { try { return Number(sessionStorage.getItem('leitor-lista-falhou') || 0); } catch (_) { return 0; } }
+  function marcarFalha(v) { try { sessionStorage.setItem('leitor-lista-falhou', String(v)); } catch (_) {} }
   async function biblioteca() {
     var remota = null;
-    if (cfg()) {
-      try { var r = await doNotebook('/api/biblioteca', 8000); if (r.ok) remota = await r.json(); } catch (_) {}
+    /* O seletor de capítulos (‹ 2/6 ›) espera esta lista. Notebook inacessível ou lento (Tailscale desligado…) não pode deixá-lo em "–" por 15 s a cada capítulo:
+       espera o notebook só PRAZO_LISTA e, se não vier, monta a lista com os capítulos baixados (que abrem sem internet). */
+    var origem = ''; try { origem = sessionStorage.getItem('leitor-origem') || ''; } catch (_) {}
+    /* aberto pela aba Baixadas: lista só dos capítulos baixados, na hora; o notebook não entra (nem precisa estar ligado) */
+    if (origem !== 'baixadas' && cfg() && navigator.onLine !== false && Date.now() - falhouEm() > 30000) {          // acabou de falhar? não espera de novo no capítulo seguinte
+      var pedidoRemoto = doNotebook('/api/biblioteca', 8000).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; });
+      pedidoRemoto.then(function (j) { if (j) marcarFalha(0); });
+      remota = await Promise.race([pedidoRemoto, new Promise(function (ok) { setTimeout(function () { ok(null); }, PRAZO_LISTA); })]);
+      if (!remota) marcarFalha(Date.now());
     }
     var obras = remota && remota.obras ? remota.obras : [], achados = {};
     obras.forEach(function (o) { o.capitulos.forEach(function (c) { achados[c.rel] = 1; }); });

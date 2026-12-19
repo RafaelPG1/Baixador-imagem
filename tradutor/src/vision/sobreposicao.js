@@ -7,6 +7,7 @@
 import { ehInterjeicao, wordFreq } from '../ocr/lexicon.js';
 import { analisarLeitura } from './leitura-suspeita.js';
 import { SCORE_BALAO_CONFIRMADO } from './balao-do-modelo.js';
+import { LIMIARES } from './validar-baloes.js';
 
 const MAX_FRACAO_PAGINA = 0.35;   // região de texto maior que isso da página não é fala
 const FREQ_PALAVRA_COMUM = 2000;  // uma palavra só e menos comum que isto é onomatopeia (WHACK 455, THWACK 2, SWOOSH 12; GOOD 133 mil)
@@ -46,7 +47,9 @@ export function coresDaSobreposicao(rgb, W, H, bbox, margem = 8) {
 // balão do modelo (encolhido 8%), que é a parte do balão que aparece nesta imagem.
 export function caixaDaSobreposicao(bbox, balaoModelo, W, H, { costurada = false } = {}) {
   const [x, y, w, h] = bbox;
-  const confirmado = balaoModelo && balaoModelo.score >= SCORE_BALAO_CONFIRMADO;
+  // Fala costurada: o texto está pela metade em cada imagem (às vezes só uma faixa de poucos pixels), então a caixa do texto não serve para
+  // dimensionar a tradução; o balão do modelo basta com a confiança mínima de detecção (não a de "confirmado").
+  const confirmado = balaoModelo && balaoModelo.score >= (costurada ? LIMIARES.scoreBalao : SCORE_BALAO_CONFIRMADO);
   let x0, y0, x1, y1;
   if (costurada && confirmado) {
     const [bx, by, bw, bh] = balaoModelo.bbox;

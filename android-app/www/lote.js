@@ -7,7 +7,7 @@
   var VERSAO = 1;
 
   /* obras: [{nome, capitulos:[{rel, rotulo, imagens, traduzido, incompleta}]}]; locais: { rel: capítuloLocal }; escopo: nome da obra ou null (todas). */
-  function criar(obras, locais, escopo) {
+  function criar(obras, locais, escopo, pular) {
     var job = { v: VERSAO, criado: Date.now(), escopo: escopo || null, estado: 'pronto', motivo: '', itens: [], res: { obras: 0, comTraducao: 0, traduzidos: 0, jaNoCelular: 0, parciais: 0, semTraducao: 0 } };
     obras.forEach(function (o) {
       if (escopo && o.nome !== escopo) return;
@@ -16,7 +16,9 @@
       job.res.traduzidos += p.baixar.length + p.jaNoCelular.length;
       job.res.jaNoCelular += p.jaNoCelular.length; job.res.parciais += p.incompletos.length; job.res.semTraducao += p.semTraducao.length;
       if (p.baixar.length + p.jaNoCelular.length) job.res.comTraducao++;
-      p.baixar.forEach(function (c) { job.itens.push({ rel: c.rel, obra: o.nome, rotulo: c.rotulo || c.rel, paginas: c.imagens || 0, concl: true, modo: 'offline', st: 'pendente', erro: '' }); });   // do mais antigo ao mais novo
+      var lidos = pular ? p.baixar.filter(pular) : [];                            // já lidos: ficam de fora do download em massa (baixar um deles é na lista da obra)
+      if (pular) job.res.lidos = (job.res.lidos || 0) + lidos.length;
+      (pular ? p.baixar.filter(function (c) { return !pular(c); }) : p.baixar).forEach(function (c) { job.itens.push({ rel: c.rel, obra: o.nome, rotulo: c.rotulo || c.rel, paginas: c.imagens || 0, concl: true, modo: 'offline', st: 'pendente', erro: '' }); });   // do mais antigo ao mais novo
     });
     return job;
   }

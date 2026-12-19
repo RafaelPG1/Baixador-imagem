@@ -6,7 +6,7 @@ import path from 'node:path';
 import sharp from 'sharp';
 import { detectPage, loadCv } from './detect.js';
 import { listPages } from './pages.js';
-import { bandRows, joinSeam, relinkEdgeTexts } from './seams.js';
+import { bandRows, joinSeam, relinkEdgeTexts, resgatarMetadeDeCima } from './seams.js';
 import { deveFatiar, juntarFatias, planoDeFatias } from './tiles.js';
 import { progresso } from '../progresso.js';
 
@@ -79,6 +79,12 @@ export async function run(inDir, outDir) {
     if (!a || !b || a.width !== b.width) continue;
     joined += joinSeam(cv, a, b, await band(pages[i].path, a.width, a.height, false), await band(pages[i + 1].path, b.width, b.height, true));
   }
+  let resgatados = 0;
+  for (let i = 0; i + 1 < pages.length; i++) {
+    const a = analyzed[i].page, b = analyzed[i + 1].page;
+    if (a && b && a.width === b.width) resgatados += await resgatarMetadeDeCima(a, b, pages[i].path, pages[i + 1].path);
+  }
+  if (resgatados) console.log(`Balões cortados na emenda cuja metade de cima não foi detectada, resgatados: ${resgatados}`);
   const results = [];
   for (const [i, p] of pages.entries()) {
     const num = String(p.number).padStart(3, '0');
