@@ -39,21 +39,18 @@ import android.util.Base64;
 @CapacitorPlugin(name = "SalvarZip")
 public class SalvarZipPlugin extends Plugin {
 
-    /** Tira caracteres que não podem ir em nome de arquivo/pasta e limita o tamanho. */
     private static String limpar(String texto) {
-        if (texto == null) {
-            return "";
-        }
-        String s = texto.replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", "_").replaceAll("^[ .]+|[ .]+$", "");
-        return s.length() > 120 ? s.substring(0, 120) : s;
+        return PastaBaixador.limpar(texto);
     }
 
     @PluginMethod
     public void salvar(final PluginCall call) {
         final String endereco = call.getString("url");
-        final String pasta = limpar(call.getString("pasta", ""));
+        final String pasta = PastaBaixador.obraSegura(call.getString("pasta", ""));
+        final String tipo = "txt".equalsIgnoreCase(call.getString("tipo", "zip")) ? "txt" : "zip";
+        final boolean privada = Boolean.TRUE.equals(call.getBoolean("privada", false));   // obra privada: fica dentro do app, nunca em Downloads
         String pedido = limpar(call.getString("nome", "baixador.zip"));
-        final String nome = pedido.isEmpty() ? "baixador.zip" : pedido;
+        final String nome = pedido.isEmpty() ? "baixador." + tipo : pedido;
         final String id = call.getString("id", "");
         final JSObject cabecalhos = call.getObject("headers", new JSObject());
         if (endereco == null || !endereco.startsWith("https://")) {
@@ -72,6 +69,8 @@ public class SalvarZipPlugin extends Plugin {
                 public void run() {
                     ContentResolver resolver = getContext().getContentResolver();
                     Uri destino = null;
+                    File arquivoPrivado = null;
+                    File parcial = null;
                     HttpURLConnection conexao = null;
                     try {
                         conexao = (HttpURLConnection) new URL(endereco).openConnection();
@@ -89,21 +88,33 @@ public class SalvarZipPlugin extends Plugin {
                             return;
                         }
                         long total = conexao.getContentLengthLong();
-                        String relativo = Environment.DIRECTORY_DOWNLOADS + "/Baixador" + (pasta.isEmpty() ? "" : "/" + pasta);
-                        ContentValues valores = new ContentValues();
-                        valores.put(MediaStore.MediaColumns.DISPLAY_NAME, nome);
-                        valores.put(MediaStore.MediaColumns.MIME_TYPE, "application/zip");
-                        valores.put(MediaStore.MediaColumns.RELATIVE_PATH, relativo);
-                        valores.put(MediaStore.MediaColumns.IS_PENDING, 1);
-                        destino = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, valores);
-                        if (destino == null) {
-                            call.reject("Não consegui criar o arquivo em Downloads.");
-                            return;
+                        String relativo;
+                        if (privada) {
+                            File dir = PastaBaixador.pastaPrivada(getContext().getFilesDir(), tipo, pasta);
+                            if (!dir.isDirectory() && !dir.mkdirs()) {
+                                call.reject("Não consegui criar a pasta privada do app.");
+                                return;
+                            }
+                            arquivoPrivado = new File(dir, nome);
+                            parcial = new File(dir, nome + ".part");
+                            relativo = "(privado, dentro do app)/" + tipo.toUpperCase() + "/" + pasta;
+                        } else {
+                            relativo = PastaBaixador.relativoPublico(tipo, pasta);
+                            ContentValues valores = new ContentValues();
+                            valores.put(MediaStore.MediaColumns.DISPLAY_NAME, nome);
+                            valores.put(MediaStore.MediaColumns.MIME_TYPE, PastaBaixador.mime(tipo));
+                            valores.put(MediaStore.MediaColumns.RELATIVE_PATH, relativo);
+                            valores.put(MediaStore.MediaColumns.IS_PENDING, 1);
+                            destino = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, valores);
+                            if (destino == null) {
+                                call.reject("Não consegui criar o arquivo em Downloads.");
+                                return;
+                            }
                         }
                         long recebido = 0;
                         long ultimoAviso = 0;
                         byte[] buffer = new byte[64 * 1024];
-                        try (InputStream entrada = conexao.getInputStream(); OutputStream saida = resolver.openOutputStream(destino)) {
+                        try (InputStream entrada = conexao.getInputStream(); OutputStream saida = privada ? new FileOutputStream(parcial) : resolver.openOutputStream(destino)) {
                             if (saida == null) {
                                 throw new java.io.IOException("Sem acesso para gravar o arquivo.");
                             }
@@ -129,15 +140,28 @@ public class SalvarZipPlugin extends Plugin {
                         if (total > 0 && recebido != total) {
                             throw new java.io.IOException("Download incompleto (" + recebido + " de " + total + " bytes).");   // nunca aparece como concluído
                         }
-                        ContentValues pronto = new ContentValues();
-                        pronto.put(MediaStore.MediaColumns.IS_PENDING, 0);
-                        resolver.update(destino, pronto, null, null);
+                        if (privada) {
+                            if (arquivoPrivado.exists() && !arquivoPrivado.delete()) {
+                                throw new java.io.IOException("Não consegui substituir o arquivo antigo.");
+                            }
+                            if (!parcial.renameTo(arquivoPrivado)) {
+                                throw new java.io.IOException("Não consegui concluir o arquivo.");
+                            }
+                        } else {
+                            ContentValues pronto = new ContentValues();
+                            pronto.put(MediaStore.MediaColumns.IS_PENDING, 0);
+                            resolver.update(destino, pronto, null, null);
+                        }
                         JSObject resultado = new JSObject();
+                        resultado.put("privada", privada);
                         resultado.put("nome", nome);
                         resultado.put("pasta", relativo);
                         resultado.put("bytes", recebido);
                         call.resolve(resultado);
                     } catch (Exception erro) {
+                        if (parcial != null) {
+                            parcial.delete();
+                        }
                         if (destino != null) {
                             try {
                                 resolver.delete(destino, null, null);
@@ -473,6 +497,183 @@ public class SalvarZipPlugin extends Plugin {
             // arquivo temporário: o próximo download limpa o que sobrou
         }
         call.resolve();
+    }
+
+    // ------------------------------------------------------------------ pasta Baixador: preparar, listar, abrir, compartilhar, copiar
+    // Públicos: MediaStore em Download/Baixador/{ZIPs|TXT}/<obra>/ (sem permissão de armazenamento). Privados: getFilesDir()/Baixador/...,
+    // fora do alcance de outros apps e do app Arquivos; só saem do app por abrir/compartilhar/copiar, que o JS só oferece com a área privada aberta.
+
+    private static final String PREFIXO_MEDIA = MediaStore.Downloads.EXTERNAL_CONTENT_URI.toString();
+    private static final int LIMITE_COPIA = 500 * 1024;
+
+    /** Cria Download/Baixador com um LEIA-ME.txt (a pasta só passa a existir no MediaStore quando há um arquivo nela). Idempotente. */
+    @PluginMethod
+    public void prepararPasta(final PluginCall call) {
+        try {
+            ContentResolver r = getContext().getContentResolver();
+            boolean existe = false;
+            try (android.database.Cursor c = r.query(MediaStore.Downloads.EXTERNAL_CONTENT_URI, new String[] {MediaStore.MediaColumns._ID},
+                MediaStore.MediaColumns.DISPLAY_NAME + "=? AND " + MediaStore.MediaColumns.RELATIVE_PATH + " LIKE ?", new String[] {"LEIA-ME.txt", PastaBaixador.RAIZ_PUBLICA + "/"}, null)) {
+                existe = c != null && c.moveToFirst();
+            }
+            boolean criada = false;
+            if (!existe) {
+                ContentValues v = new ContentValues();
+                v.put(MediaStore.MediaColumns.DISPLAY_NAME, "LEIA-ME.txt");
+                v.put(MediaStore.MediaColumns.MIME_TYPE, "text/plain");
+                v.put(MediaStore.MediaColumns.RELATIVE_PATH, PastaBaixador.RAIZ_PUBLICA);
+                Uri u = r.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
+                if (u == null) {
+                    call.reject("O Android não deixou criar Download/Baixador.", "PASTA");
+                    return;
+                }
+                try (OutputStream o = r.openOutputStream(u)) {
+                    o.write(PastaBaixador.leiaMe().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                }
+                criada = true;
+            }
+            JSObject saida = new JSObject();
+            saida.put("pasta", PastaBaixador.RAIZ_PUBLICA);
+            saida.put("criada", criada);
+            call.resolve(saida);
+        } catch (Exception erro) {
+            call.reject("Não consegui preparar a pasta: " + (erro.getMessage() == null ? erro.getClass().getSimpleName() : erro.getMessage()), "PASTA");
+        }
+    }
+
+    /** Lista os arquivos que ESTE app salvou (o Android só mostra ao app os arquivos que ele mesmo criou). privada=true lista a área interna. */
+    @PluginMethod
+    public void listar(final PluginCall call) {
+        boolean privada = Boolean.TRUE.equals(call.getBoolean("privada", false));
+        com.getcapacitor.JSArray lista = new com.getcapacitor.JSArray();
+        try {
+            if (privada) {
+                File raiz = new File(getContext().getFilesDir(), "Baixador");
+                for (String tipo : new String[] {"ZIPs", "TXT"}) {
+                    File[] obras = new File(raiz, tipo).listFiles();
+                    if (obras == null) continue;
+                    for (File obra : obras) {
+                        File[] arqs = obra.listFiles();
+                        if (arqs == null) continue;
+                        for (File f : arqs) {
+                            if (!f.isFile() || f.getName().endsWith(".part")) continue;
+                            JSObject o = new JSObject();
+                            o.put("nome", f.getName()); o.put("obra", obra.getName()); o.put("tipo", tipo.equals("TXT") ? "txt" : "zip");
+                            o.put("bytes", f.length()); o.put("data", f.lastModified()); o.put("privada", true); o.put("caminho", f.getAbsolutePath());
+                            lista.put(o);
+                        }
+                    }
+                }
+            } else {
+                try (android.database.Cursor c = getContext().getContentResolver().query(MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                    new String[] {MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.RELATIVE_PATH, MediaStore.MediaColumns.SIZE, MediaStore.MediaColumns.DATE_MODIFIED},
+                    MediaStore.MediaColumns.RELATIVE_PATH + " LIKE ?", new String[] {PastaBaixador.RAIZ_PUBLICA + "/%"}, MediaStore.MediaColumns.DATE_MODIFIED + " DESC")) {
+                    while (c != null && c.moveToNext()) {
+                        String rel = c.getString(2) == null ? "" : c.getString(2);
+                        String[] partes = rel.split("/");                       // Download, Baixador, TXT|ZIPs, <obra>
+                        if (partes.length < 4 || (!partes[2].equals("TXT") && !partes[2].equals("ZIPs"))) continue;
+                        JSObject o = new JSObject();
+                        o.put("nome", c.getString(1)); o.put("obra", partes[3]); o.put("tipo", partes[2].equals("TXT") ? "txt" : "zip");
+                        o.put("bytes", c.getLong(3)); o.put("data", c.getLong(4) * 1000L); o.put("privada", false);
+                        o.put("uri", android.content.ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, c.getLong(0)).toString());
+                        lista.put(o);
+                    }
+                }
+            }
+        } catch (Exception erro) {
+            call.reject("Não consegui listar os arquivos: " + erro.getClass().getSimpleName(), "LISTAR");
+            return;
+        }
+        JSObject saida = new JSObject();
+        saida.put("arquivos", lista);
+        call.resolve(saida);
+    }
+
+    /** Endereço que outro app pode ler: MediaStore (público) ou FileProvider (privado). Só aceita o que este plugin criou. */
+    private Uri uriDe(PluginCall call) {
+        String uri = call.getString("uri");
+        if (uri != null && !uri.isEmpty()) {
+            return uri.startsWith(PREFIXO_MEDIA + "/") ? Uri.parse(uri) : null;
+        }
+        String caminho = call.getString("caminho");
+        if (caminho == null || caminho.isEmpty()) return null;
+        File f = new File(caminho);
+        if (!PastaBaixador.dentroDaRaizPrivada(getContext().getFilesDir(), f) || !f.isFile()) return null;
+        return FileProvider.getUriForFile(getContext(), getContext().getPackageName() + ".baixadorfp", f);
+    }
+
+    private static String mimeDe(String nome) {
+        return nome != null && nome.toLowerCase().endsWith(".txt") ? "text/plain" : "application/zip";
+    }
+
+    @PluginMethod
+    public void abrir(PluginCall call) {
+        Uri uri = uriDe(call);
+        if (uri == null) { call.reject("Arquivo inválido.", "ARQUIVO"); return; }
+        try {
+            Intent i = new Intent(Intent.ACTION_VIEW);
+            i.setDataAndType(uri, mimeDe(call.getString("nome")));
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(i);
+            call.resolve();
+        } catch (Exception erro) {
+            call.reject("Nenhum app para abrir este arquivo.", "SEM_APP");
+        }
+    }
+
+    @PluginMethod
+    public void compartilhar(PluginCall call) {
+        Uri uri = uriDe(call);
+        if (uri == null) { call.reject("Arquivo inválido.", "ARQUIVO"); return; }
+        try {
+            Intent i = new Intent(Intent.ACTION_SEND);
+            i.setType(mimeDe(call.getString("nome")));
+            i.putExtra(Intent.EXTRA_STREAM, uri);
+            i.setClipData(android.content.ClipData.newRawUri("", uri));
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            Intent escolha = Intent.createChooser(i, "Compartilhar");
+            escolha.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(escolha);
+            call.resolve();
+        } catch (Exception erro) {
+            call.reject("Não consegui compartilhar.", "SEM_APP");
+        }
+    }
+
+    /** Copia o conteúdo do TXT salvo para a área de transferência (lido do arquivo, não de um campo de texto). */
+    @PluginMethod
+    public void copiarTexto(PluginCall call) {
+        Uri uri = uriDe(call);
+        if (uri == null) { call.reject("Arquivo inválido.", "ARQUIVO"); return; }
+        try (InputStream in = getContext().getContentResolver().openInputStream(uri)) {
+            java.io.ByteArrayOutputStream buf = new java.io.ByteArrayOutputStream();
+            byte[] b = new byte[16 * 1024];
+            int n;
+            while (in != null && (n = in.read(b)) != -1) {
+                buf.write(b, 0, n);
+                if (buf.size() > LIMITE_COPIA) { call.reject("Texto grande demais para copiar; use Compartilhar.", "TAMANHO"); return; }
+            }
+            android.content.ClipboardManager cm = (android.content.ClipboardManager) getContext().getSystemService(Context.CLIPBOARD_SERVICE);
+            cm.setPrimaryClip(android.content.ClipData.newPlainText("Baixador", new String(buf.toByteArray(), java.nio.charset.StandardCharsets.UTF_8)));
+            JSObject r = new JSObject();
+            r.put("bytes", buf.size());
+            call.resolve(r);
+        } catch (Exception erro) {
+            call.reject("Não consegui copiar.", "COPIAR");
+        }
+    }
+
+    /** Abre o app de Downloads do sistema (o app Arquivos), onde está a pasta Baixador. */
+    @PluginMethod
+    public void abrirPasta(PluginCall call) {
+        try {
+            Intent i = new Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS);
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(i);
+            call.resolve();
+        } catch (Exception erro) {
+            call.reject("Não consegui abrir o app Arquivos.", "SEM_APP");
+        }
     }
 
     // ------------------------------------------------------------------ configuração guardada fora do WebView

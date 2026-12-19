@@ -35,6 +35,7 @@ from baixador.biblioteca import busca, exportar, historico, privado
 from baixador.traducao import config as config_traducao
 from baixador.biblioteca.capitulo import dados_do_capitulo, pasta_do_capitulo
 from baixador.servidor.anuncio_rede import Anunciador
+from baixador.traducao.txt import txt_do_capitulo
 from baixador.servidor.base import CSS, ESTATICOS_LEITOR, ESTATICOS_VERIFICACAO, JS, TIPOS_IMAGEM, ServidorSilencioso, ler_capa, ler_web, pagina_leitor
 
 PORTA_PADRAO = 8765
@@ -290,12 +291,25 @@ class _Manipulador(BaseHTTPRequestHandler):
         self._json(200, {"configurado": privado.configurado(), "aberto": privado.token_valido(token), "restante": privado.restante_token(token)})
 
     def do_POST(self) -> None:
-        """Escritas aceitas: /api/app/sincronia (histórico de leitura do aparelho) e /api/app/privado/{abrir,fechar}. Exigem a chave; não tocam em arquivo da biblioteca."""
+        """Escritas aceitas: /api/app/sincronia (histórico de leitura do aparelho), /api/app/privado/{abrir,fechar} e /api/app/comandos[/cancelar]
+        (pedidos de tarefa ao notebook: `servidor.comandos` valida e executa). Exigem a chave; não tocam em arquivo da biblioteca."""
         partes = urlsplit(self.path)
-        if partes.path not in ("/api/app/sincronia", "/api/app/privado/abrir", "/api/app/privado/fechar"):
+        if partes.path not in ("/api/app/sincronia", "/api/app/privado/abrir", "/api/app/privado/fechar", "/api/app/comandos", "/api/app/comandos/cancelar"):
             return self._recusar()
         if self._liberado(parse_qs(partes.query)) is None:
             return
+        if partes.path.startswith("/api/app/comandos"):
+            gerente = self.server.comandos  # type: ignore[attr-defined]
+            if gerente is None:
+                return self._json(503, {"erro": "O notebook ainda não está pronto para receber comandos."})
+            dados = self._corpo_json()
+            if dados is None:
+                return None
+            if partes.path.endswith("/cancelar"):
+                status, saida = gerente.cancelar(str(dados.get("id", "")), self._priv())
+            else:
+                status, saida = gerente.enviar(dados, self._priv())
+            return self._json(status, saida)
         if partes.path.startswith("/api/app/privado"):
             dados = self._corpo_json()
             return None if dados is None else self._privado(partes.path, dados)
@@ -418,7 +432,17 @@ class _Manipulador(BaseHTTPRequestHandler):
                 return self._json(404, {"erro": "Sem capa."})
             return self._enviar(200, achada[1], achada[0], cache="private, max-age=300")
         if caminho == "/api/app/ping":                         # o app testa a conexão e a chave
-            return self._json(200, {"ok": True, "api": 2})      # barato de propósito: não varre a biblioteca (a lista vem de /api/biblioteca)
+            return self._json(200, {"ok": True, "api": 2, "comandos": self.server.comandos is not None})      # barato de propósito: não varre a biblioteca (a lista vem de /api/biblioteca)
+        if caminho == "/api/app/comandos":                     # o que o notebook está fazendo + estado dos comandos do celular
+            if servidor.comandos is None:
+                return self._json(503, {"erro": "O notebook ainda não está pronto para receber comandos."})
+            return self._json(200, servidor.comandos.estado(self._priv()))
+        if caminho == "/api/app/txt":                          # TXT de tradução concluída (?rel=…, &original=1 junta o original); a obra privada já foi barrada acima
+            achado = txt_do_capitulo(servidor.raiz, (consulta.get("rel") or [""])[0], (consulta.get("original") or [""])[0] == "1")
+            if achado is None:
+                return self._json(404, {"erro": "Tradução concluída não encontrada para este capítulo."})
+            nome, texto = achado
+            return self._enviar(200, "text/plain; charset=utf-8", texto.encode("utf-8"), extras={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(nome)}"})
         if caminho == "/api/app/exportar":                     # ZIP de capítulos escolhidos (?rel=… repetível) ou de uma obra (?obra=)
             rels, obra = consulta.get("rel", []), (consulta.get("obra") or [""])[0]
             if not (rels or obra):
@@ -492,6 +516,7 @@ class ServidorCelular(ServidorSilencioso):
     def __init__(self, raiz: Path, chave: str, porta: int = PORTA_PADRAO, endereco: str = "0.0.0.0"):
         self.raiz = Path(raiz)
         self.chave = chave
+        self.comandos: Any = None                              # servidor.comandos.GerenteComandos (pedidos do app); None até o notebook ligar
         self.atualizador: Any = None                           # atualização do app (atualizacao.Atualizador), se houver
         self.hosts_extras: set = set()                         # nomes aceitos além do IP local (ex.: o *.ts.net do Tailscale)
         self._erros: Dict[str, List[float]] = {}
@@ -521,6 +546,7 @@ class ControleCelular:
         self.raiz = Path(raiz)
         self.arquivo = arquivo
         self.atualizador = atualizador
+        self.comandos: Any = None
         self._servidor: Optional[ServidorCelular] = None
         self._thread: Optional[threading.Thread] = None
         self._trava = threading.Lock()
@@ -577,6 +603,7 @@ class ControleCelular:
                 self.erro = ""
                 self.porta_ativa = servidor.porta           # não sobrescreve a preferida: no próximo uso volta à porta de sempre
                 servidor.atualizador = self.atualizador
+                servidor.comandos = self.comandos
                 self._servidor = servidor
                 self._anunciar()
                 servidor.hosts_extras = self._hosts_extras()
@@ -584,6 +611,13 @@ class ControleCelular:
                 self._thread.start()
             self._gravar()
         self._alinhar_serve()
+
+    def definir_comandos(self, gerente: Any) -> None:
+        """Liga o gerente de comandos do notebook (criado depois do servidor de controle); vale também se o acesso do celular já estiver ligado."""
+        with self._trava:
+            self.comandos = gerente
+            if self._servidor is not None:
+                self._servidor.comandos = gerente
 
     def _alinhar_serve(self) -> None:
         """Em segundo plano (o Tailscale pode demorar): conserta o `tailscale serve` se apontar para outra porta."""

@@ -229,7 +229,7 @@
     if (r.status === 401) { setEstado(false, 'chave recusada'); throw Object.assign(new Error('Chave recusada: o notebook gerou outra chave. No notebook, abra “Leitura pelo celular”, copie o QR atual e use “Parear de novo”.'), { codigo: 'CHAVE' }); }
     if (r.status === 403) { setEstado(false, 'recusado'); throw Object.assign(new Error('O notebook recusou o endereço. Confira se o nome .ts.net foi salvo na aba Leitura pelo celular e se o comando “tailscale serve” foi executado.'), { codigo: 'HOST' }); }
     if (r.status === 429) throw Object.assign(new Error('Muitas tentativas erradas. Aguarde um minuto.'), { codigo: 'BLOQUEIO' });
-    if (!r.ok) { setEstado(false, 'erro ' + r.status); throw new Error('O notebook respondeu erro ' + r.status + '.'); }
+    if (!r.ok && !opcoes.tudo) { setEstado(false, 'erro ' + r.status); throw new Error('O notebook respondeu erro ' + r.status + '.'); }   // `tudo`: quem chama trata 4xx/5xx (corpo JSON com o motivo)
     setEstado(true, 'notebook conectado');
     return r;
   }
@@ -748,6 +748,9 @@
     var cab = el('div', 'obra-cab'), info = el('div'), resumo = el('p', 'nota');
     var capa = capaObra(nome); info.append(el('h1', '', nome), resumo); cab.append(capa, info);
     tela.append(voltarPara('#/', 'Obras'), cab);
+    var acObra = el('div', 'linha-tarefas');         // pedidos ao notebook: ele confere se está livre, executa e informa em Tarefas
+    acObra.append(btnLote('Buscar capítulos novos', '', function () { pedirTarefa('buscar_novos', { obra: nome }, ePrivada(nome)); }), btnLote('Traduzir pendentes', '', function () { pedirTarefa('traduzir', { obra: nome }, ePrivada(nome)); }));
+    tela.append(acObra);
     if (obra.pasta && obra.capa) fetchAuth('/api/capa?p=' + enc(obra.pasta) + '&v=' + (obra.capa_v || 0), { binario: true, tentativas: 1 }).then(function (r) { return r.blob(); }).then(function (b) {
       if (!vivo(eu)) return; var i = el('img'); i.alt = ''; i.src = url(b); capa.replaceChildren(i);
     }).catch(function () {});
@@ -786,6 +789,9 @@
           b.disabled = jaTem || naFila(c.rel); b.dataset.rel = c.rel;
           b.addEventListener('click', function () { rodar([c], 'offline'); });
           li.append(b);
+          var bt = el('button', 'acao', 'TXT'); bt.type = 'button'; bt.title = 'Salvar as falas traduzidas em TXT'; bt.setAttribute('aria-label', 'Salvar TXT: ' + (c.rotulo || c.rel));
+          bt.addEventListener('click', function () { bt.disabled = true; pedirTxt(nome, c, false).then(function () { bt.disabled = false; }); });
+          li.append(bt);
         }
         ul.append(li);
       });
@@ -854,7 +860,7 @@
     });
   }
 
-  /* Um ZIP por capítulo, em Download/Baixador/<obra>/ (nativo: direto no armazenamento, sem passar pela memória). */
+  /* Um ZIP por capítulo, em Download/Baixador/ZIPs/<obra>/ (obra privada: dentro do app, nunca em Downloads) (nativo: direto no armazenamento, sem passar pela memória). */
   var ouvindoProgresso = false, progressoNativo = null;
   function garantirOuvinte(SZ) { if (!ouvindoProgresso) { ouvindoProgresso = true; SZ.addListener('progresso', function (ev) { if (progressoNativo) progressoNativo(ev.recebido, ev.total); }); } }
   async function salvarZip(obra, c, sinal, prg) {
@@ -864,13 +870,58 @@
       garantirOuvinte(SZ);
       progressoNativo = prg;
       if (sinal) sinal.addEventListener('abort', function () { try { SZ.cancelar({ id: c.rel }); } catch (_) {} });   // cancelar na tela também cancela o download nativo
-      try { await SZ.salvar({ url: conf.base + '/api/app/exportar?rel=' + enc(c.rel) + SUFIXO_COMPACTO(), headers: Object.assign({ Authorization: 'Bearer ' + conf.chave }, cabPriv()), pasta: obra.nome, nome: nome, id: c.rel }); }
+      try { await SZ.salvar({ url: conf.base + '/api/app/exportar?rel=' + enc(c.rel) + SUFIXO_COMPACTO(), headers: Object.assign({ Authorization: 'Bearer ' + conf.chave }, cabPriv()), pasta: obra.nome, tipo: 'zip', privada: ePrivada(obra.nome), nome: nome, id: c.rel }); }
       finally { progressoNativo = null; }
       return;
     }
     var blob = await baixarBlob('/api/app/exportar?rel=' + enc(c.rel) + SUFIXO_COMPACTO(), prg, sinal);     // fora do app (teste no navegador): download comum
     var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = nome; document.body.append(a); a.click(); a.remove();
     setTimeout(function () { URL.revokeObjectURL(a.href); }, 10000);
+  }
+
+  /* TXT das falas traduzidas (id + tradução, na ordem original): arquivo em Download/Baixador/TXT/<obra>/ (privada: dentro do app). */
+  async function salvarTxt(obraNome, c, original) {
+    var nome = obraNome + ' - ' + (c.rotulo || 'capitulo') + (original ? ' (original e traducao)' : '') + '.txt';
+    var SZ = plugin('SalvarZip'), rota = '/api/app/txt?rel=' + enc(c.rel) + (original ? '&original=1' : '');
+    if (SZ) {
+      var conf = cfg();
+      return SZ.salvar({ url: conf.base + rota, headers: Object.assign({ Authorization: 'Bearer ' + conf.chave }, cabPriv()), pasta: obraNome, tipo: 'txt', privada: ePrivada(obraNome), nome: nome, id: 'txt:' + c.rel });
+    }
+    var blob = await baixarBlob(rota, null, null);                         // fora do app (navegador): download comum
+    var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = nome; document.body.append(a); a.click(); a.remove();
+    setTimeout(function () { URL.revokeObjectURL(a.href); }, 10000);
+  }
+  async function pedirTxt(obraNome, c, original) {
+    try { await salvarTxt(obraNome, c, original); aviso('TXT salvo' + (ePrivada(obraNome) ? ' (privado, dentro do app)' : ' em Download/Baixador/TXT') + '. Veja em Ajustes › Arquivos salvos.'); }
+    catch (e) { var m = mensagemErro(e); aviso(/404/.test(String(e && e.message || e)) ? 'Tradução ainda não concluída: sem TXT.' : m); }
+  }
+
+  /* Tela "Arquivos salvos": o que o app gravou em Download/Baixador (e, com a área privada aberta, a pasta privada do app). */
+  async function telaArquivos(eu) {
+    var tela = $('tela'), SZ = plugin('SalvarZip'); marcarAba('ajustes'); tela.replaceChildren(el('h1', '', 'Arquivos salvos'));
+    var voltar = el('a', 'btn', 'Voltar'); voltar.href = '#/ajustes';
+    if (!SZ) { tela.append(el('p', 'nota', 'Disponível só no app do Android.'), voltar); return; }
+    var info = el('p', 'nota', 'Pasta pública: Download/Baixador/ZIPs e Download/Baixador/TXT (aparece no app Arquivos). Obras privadas ficam dentro do app.');
+    var abrirP = el('button', 'btn', 'Abrir app Arquivos'); abrirP.type = 'button';
+    abrirP.addEventListener('click', function () { SZ.abrirPasta().catch(function (e) { aviso(mensagemErro(e)); }); });
+    var ul = el('ul', 'lista'); tela.append(info, abrirP, ul, voltar);
+    try { await SZ.prepararPasta(); } catch (e) { info.textContent += ' (Aviso: ' + mensagemErro(e) + ')'; }
+    var itens = [];
+    try { itens = (await SZ.listar({ privada: false })).arquivos || []; if (areaAberta()) itens = itens.concat((await SZ.listar({ privada: true })).arquivos || []); }
+    catch (e) { ul.append(vazio('Não consegui listar', mensagemErro(e))); return; }
+    if (!vivo(eu)) return;
+    if (!itens.length) { ul.append(vazio('Nenhum arquivo salvo ainda', 'Salve um ZIP ou TXT de um capítulo traduzido e ele aparece aqui.')); return; }
+    itens.sort(function (a, b) { return b.data - a.data; });
+    itens.forEach(function (f) {
+      var li = el('li', 'item'), t = el('div'), ref = { uri: f.uri, caminho: f.caminho, nome: f.nome };
+      t.append(el('strong', '', f.nome), el('span', 'nota', f.obra + ' · ' + f.tipo.toUpperCase() + ' · ' + Math.max(1, Math.round(f.bytes / 1024)) + ' KB' + (f.privada ? ' · privado' : '')));
+      var ac = el('div', 'acoes');
+      function bt(rot, fn) { var b = el('button', 'btn', rot); b.type = 'button'; b.addEventListener('click', function () { fn(ref).then(function () { if (rot === 'Copiar') aviso('Texto copiado.'); }, function (e) { aviso(mensagemErro(e)); }); }); ac.append(b); }
+      bt('Abrir', function (r) { return SZ.abrir(r); });
+      if (f.tipo === 'txt') bt('Copiar', function (r) { return SZ.copiarTexto(r); });
+      bt('Compartilhar', function (r) { return SZ.compartilhar(r); });
+      li.append(t, ac); ul.append(li);
+    });
   }
 
   /* ---------------- telas: obras baixadas (offline) ---------------- */
@@ -1094,6 +1145,8 @@
     var par = el('a', 'btn' + (c ? '' : ' principal'), c ? 'Parear de novo' : 'Conectar'); par.href = '#/conectar'; linha.append(par);
     bConexao.append(res, linha);
 
+    var bArq = el('section', 'bloco'); bArq.append(el('h2', '', 'Arquivos salvos'), el('p', 'nota', 'ZIPs e TXTs salvos em Download/Baixador. Obras privadas ficam dentro do app.'));
+    var vArq = el('a', 'btn', 'Ver arquivos salvos'); vArq.href = '#/arquivos'; bArq.append(vArq);
     var bArm = el('section', 'bloco'); bArm.append(el('h2', '', 'Armazenamento'));
     var uso = el('p', 'nota', 'Calculando…'); bArm.append(uso);
     try { var e = navigator.storage && navigator.storage.estimate ? await navigator.storage.estimate() : null; uso.textContent = e ? 'Em uso pelo app: ' + mb(e.usage) + '.' : 'O sistema não informa o uso.'; } catch (_) { uso.textContent = 'O sistema não informa o uso.'; }
@@ -1132,7 +1185,145 @@
     var SZi = plugin('SalvarZip');
     if (SZi && SZi.infoApp) { var linhaApp = el('p', 'nota', ''); bSobre.append(linhaApp); SZi.infoApp().then(function (i) { linhaApp.textContent = 'Pacote ' + i.pacote + ' · versionCode ' + i.versionCode + ' · chave de assinatura ' + (i.assinatura || 'desconhecida') + '.'; }, function () {}); }
     bSobre.append(el('p', 'nota', 'Fora de casa: deixe o Tailscale ligado no celular e o notebook ligado, conectado e sem suspender.'));
-    if (vivo(eu)) tela.append(bConexao, blocoAtualizacao(), bPriv, bArm, bComp, bDados, bSobre);
+    if (vivo(eu)) tela.append(bConexao, blocoAtualizacao(), bPriv, bArq, bArm, bComp, bDados, bSobre);
+  }
+
+  /* ---------------- tarefas: comandos para o notebook ----------------
+     O celular só PEDE; o notebook confere se está livre, executa, informa o andamento e cancela de verdade. Pedido sem notebook (desligado/sem rede) fica
+     na fila deste celular e vai sozinho quando ele voltar; o id do pedido impede que o mesmo comando rode duas vezes. */
+  var CMD = window.Comandos, CH_CMD = 'cmd-fila';
+  function filaLocal() { try { var l = JSON.parse(localStorage.getItem(CH_CMD) || '[]'); return Array.isArray(l) ? l : []; } catch (_) { return []; } }
+  function salvarFilaLocal(l) { try { localStorage.setItem(CH_CMD, JSON.stringify(l)); } catch (_) {} }
+  function indisponivel(e) { return !!e && (TRANSITORIOS[e.codigo] || e.codigo === 'DNS'); }
+  async function postCmd(caminho, corpo) {
+    var r = await fetchAuth(caminho, { metodo: 'POST', corpo: JSON.stringify(corpo), tentativas: 1, limite: 15000, tudo: true }), j = null;
+    try { j = await r.json(); } catch (_) {}
+    return { status: r.status, j: j || {} };
+  }
+  async function estadoComandos() { var r = await fetchAuth('/api/app/comandos', { limite: 10000, tentativas: 1 }); return r.json(); }
+
+  var enviandoFila = false;
+  async function enviarFilaLocal() {
+    if (enviandoFila || !cfg() || navigator.onLine === false) return;
+    var l = filaLocal(); if (!l.length) return;
+    enviandoFila = true;
+    try {
+      var remoto = (await estadoComandos()).comandos || [];
+      l = CMD.podar(l, remoto);
+      var env = CMD.paraEnviar(l, remoto, areaAberta());
+      for (var i = 0; i < env.length; i++) {
+        var c = env[i], r = await postCmd('/api/app/comandos', { id: c.id, tipo: c.tipo, params: c.params, quando: 'fila' });
+        if (r.status === 200 || (r.status === 409 && r.j.comando)) c.enviado = true;               // o notebook tem o pedido (mesmo id = mesmo comando)
+        else if (r.status === 404) c.erro = 'A obra não foi achada no notebook (ou é privada e a área privada está fechada).';
+        else if (r.status === 400 || r.status === 422 || r.status === 409) c.erro = r.j.erro || 'O notebook recusou o pedido.';
+        else break;                                                                                  // 429/503: tenta de novo mais tarde
+      }
+      salvarFilaLocal(l);
+    } catch (_) { /* sem notebook agora: o pedido continua guardado */ } finally { enviandoFila = false; }
+  }
+  setInterval(function () { if (filaLocal().length) enviarFilaLocal(); }, 20000);
+  window.addEventListener('online', enviarFilaLocal);
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) enviarFilaLocal(); });
+
+  function guardarLocal(c) { var l = filaLocal(); l.push(c); salvarFilaLocal(l); }
+
+  /* Pede uma tarefa: tenta agora; ocupado → oferece a fila do notebook; notebook fora do ar → oferece guardar neste celular. */
+  async function pedirTarefa(tipo, params, privada) {
+    var c = CMD.criar(tipo, params, privada), r;
+    try { r = await postCmd('/api/app/comandos', { id: c.id, tipo: c.tipo, params: c.params, quando: 'agora' }); }
+    catch (e) {
+      if (!indisponivel(e)) { await Dialogo.avisar(mensagemErro(e), { titulo: 'Tarefa' }); return false; }
+      if (await Dialogo.confirmar('O notebook não respondeu (desligado, dormindo ou sem rede). O pedido fica guardado neste celular e vai sozinho quando ele voltar.', { titulo: 'Guardar na fila do celular?', ok: 'Guardar' })) { guardarLocal(c); aviso('Pedido guardado. Veja em Tarefas.'); location.hash = '#/tarefas'; return true; }
+      return false;
+    }
+    if (r.status === 200) { aviso(r.j.duplicado ? 'Esse pedido já estava no notebook.' : 'Pedido enviado ao notebook.'); location.hash = '#/tarefas'; return true; }
+    if (r.status === 409 && r.j.ocupacao) {
+      var q = await Dialogo.confirmar(CMD.ocupacaoTexto(r.j.ocupacao) + '\nColocar o pedido na fila do notebook? Ele começa quando o notebook ficar livre.', { titulo: 'Notebook ocupado', ok: 'Colocar na fila' });
+      if (!q) return false;
+      var f = await postCmd('/api/app/comandos', { id: c.id, tipo: c.tipo, params: c.params, quando: 'fila' });
+      if (f.status === 200) { aviso('Pedido na fila do notebook.'); location.hash = '#/tarefas'; return true; }
+      await Dialogo.avisar(f.j.erro || 'O notebook recusou o pedido.', { titulo: 'Tarefa' }); return false;
+    }
+    if (r.status === 409) { aviso('Essa tarefa já está na fila ou em andamento.'); location.hash = '#/tarefas'; return true; }
+    await Dialogo.avisar(r.status === 404 ? 'Obra não encontrada no notebook. Se ela for privada, abra a área privada neste celular primeiro.' : (r.j.erro || 'O notebook recusou o pedido.'), { titulo: 'Tarefa' });
+    return false;
+  }
+
+  async function cancelarTarefa(t) {
+    if (t.local) { salvarFilaLocal(filaLocal().filter(function (c) { return c.id !== t.id; })); return true; }
+    if (t.estado === 'executando' && !(await Dialogo.confirmar('O notebook para o que está fazendo. O que já foi salvo na biblioteca continua lá.', { titulo: 'Cancelar esta tarefa?', ok: 'Cancelar tarefa', cancelar: 'Voltar' }))) return false;
+    try {
+      var r = await postCmd('/api/app/comandos/cancelar', { id: t.id });
+      if (r.status !== 200) { aviso(r.j.erro || 'Não foi possível cancelar.'); return false; }
+      aviso(t.estado === 'pendente' ? 'Pedido cancelado.' : 'Cancelando…'); return true;
+    } catch (e) { aviso(indisponivel(e) ? 'O notebook não respondeu; tente de novo.' : mensagemErro(e)); return false; }
+  }
+
+  function folhaAdicionarObra() {
+    var fundo = el('div', 'folha-fundo'), f = el('div', 'folha'); f.setAttribute('role', 'dialog'); f.setAttribute('aria-modal', 'true');
+    var fechar = function () { fundo.remove(); }; fundo.addEventListener('click', function (ev) { if (ev.target === fundo) fechar(); });
+    function campo(rotulo, tipo, dica) { var l = el('label', 'campo-rot', rotulo), i = el('input', 'campo-linha'); i.type = tipo; i.placeholder = dica || ''; i.autocomplete = 'off'; l.append(i); f.append(l); return i; }
+    f.append(el('h2', '', 'Adicionar obra'));
+    f.append(el('p', 'nota', 'O notebook abre o endereço no navegador dele e baixa a partir daquele capítulo, seguindo os próximos.'));
+    var nome = campo('Nome da obra', 'text', 'Como aparece na biblioteca'), link = campo('Endereço do primeiro capítulo', 'url', 'https://…'), qtd = campo('Quantos capítulos (0 = até o último)', 'number', '0');
+    qtd.value = '0'; qtd.min = '0'; qtd.max = '300';
+    var msg = el('p', 'msg'), acoes = el('div', 'acoes');
+    var go = btnLote('Enviar ao notebook', 'principal grande', async function () {
+      var n = Number(qtd.value);
+      if (!nome.value.trim() || !link.value.trim()) { msg.textContent = 'Informe o nome e o endereço.'; return; }
+      if (!Number.isInteger(n) || n < 0 || n > 300) { msg.textContent = 'Quantidade: de 0 a 300.'; return; }
+      go.disabled = true; var ok = await pedirTarefa('adicionar_obra', { url: link.value.trim(), obra: nome.value.trim(), limite: n }, ePrivada(nome.value.trim()));
+      if (ok) fechar(); else go.disabled = false;
+    }), nao = btnLote('Cancelar', 'grande', fechar);
+    acoes.append(go, nao); f.append(msg, acoes); fundo.append(f); document.body.append(fundo); nome.focus();
+  }
+
+  async function telaTarefas(eu) {
+    var tela = $('tela'); marcarAba('tarefas');
+    if (!cfg()) { location.hash = '#/conectar'; return; }
+    tela.replaceChildren(el('h1', '', 'Tarefas do notebook'));
+    var banner = el('p', 'msg'), oc = el('div', 'tarefa-oc'), lista = el('ul', 'lista'), acoes = el('div', 'linha-tarefas');
+    banner.hidden = true;
+    acoes.append(btnLote('Buscar capítulos novos', '', function () { pedirTarefa('buscar_novos', {}, false); }), btnLote('Adicionar obra', '', folhaAdicionarObra));
+    tela.append(banner, oc, acoes, el('h2', '', 'Pedidos'), lista);
+    var ultimo = null;
+    function desenhar(j) {
+      oc.replaceChildren();
+      if (j) {
+        oc.append(el('p', j.ocupacao.livre ? 'nota' : 'tarefa-ocupado', CMD.ocupacaoTexto(j.ocupacao)));
+        j.ocupacao.tarefas.forEach(function (t) {
+          if (t.progresso == null) { if (t.etapa) oc.append(el('p', 'nota', t.etapa)); return; }
+          var p = el('progress'); p.max = 1; p.value = t.progresso; p.setAttribute('aria-label', CMD.tarefaTexto(t)); oc.append(p, el('p', 'nota', (t.etapa ? t.etapa + ' · ' : '') + Math.round(t.progresso * 100) + '%' + (t.na_fila ? ' · +' + t.na_fila + ' na fila' : '')));
+        });
+      }
+      lista.replaceChildren();
+      var itens = CMD.visao(filaLocal(), j ? j.comandos : [], areaAberta());
+      if (!itens.length) lista.append(vazio('Nenhum pedido', 'Peça uma busca, uma obra nova ou uma tradução; o andamento aparece aqui.'));
+      itens.forEach(function (t) {
+        var li = el('li', 'item tarefa ' + t.estado), corpo = el('div', 'corpo');
+        corpo.append(el('span', 'titulo', t.rotulo), el('span', 'nota', t.nome + (t.progresso && t.progresso.capitulo ? ' · ' + t.progresso.capitulo : '') + (t.mensagem ? ' — ' + t.mensagem : '')));
+        li.append(corpo);
+        if (t.ativo && t.estado !== 'cancelando') {
+          var b = el('button', 'acao perigo'); b.type = 'button'; b.setAttribute('aria-label', 'Cancelar ' + t.rotulo); b.textContent = '✕';
+          b.addEventListener('click', async function () { if (await cancelarTarefa(t)) ciclo(true); });
+          li.append(b);
+        }
+        lista.append(li);
+      });
+    }
+    var rodando = false;
+    async function ciclo(unico) {
+      if (!vivo(eu) || rodando) return; rodando = true;
+      var j = null;
+      try { j = await estadoComandos(); banner.hidden = true; ultimo = j; }
+      catch (e) { banner.textContent = indisponivel(e) ? 'Notebook indisponível (desligado ou sem rede). Pedidos novos ficam guardados neste celular e seguem sozinhos quando ele voltar.' : mensagemErro(e); banner.hidden = false; }
+      if (j) await enviarFilaLocal();
+      rodando = false;
+      if (!vivo(eu)) return;
+      desenhar(j || ultimo);
+      if (!unico) setTimeout(ciclo, 2500);
+    }
+    desenhar(null); ciclo();
   }
 
   /* ---------------- rotas ---------------- */
@@ -1142,9 +1333,11 @@
     try {
       if (p[1] === 'conectar') telaConectar();
       else if (p[1] === 'online' && resto) await telaOnlineObra(eu, resto);
+      else if (p[1] === 'tarefas') await telaTarefas(eu);
       else if (p[1] === 'baixadas') await telaBaixadas(eu);
       else if (p[1] === 'obra' && resto) await telaObra(eu, resto);
       else if (p[1] === 'ler' && resto) { location.replace('leitor.html?c=' + enc(resto)); return; }   // rota antiga: o leitor agora é a página leitor.html
+      else if (p[1] === 'arquivos') await telaArquivos(eu);
       else if (p[1] === 'ajustes') await telaAjustes(eu);
       else if (!cfg()) { var n = (await todos('caps')).length; location.hash = n ? '#/baixadas' : '#/conectar'; }
       else if (navigator.onLine === false) { location.hash = '#/baixadas'; }
@@ -1180,7 +1373,7 @@
   function recuperar() {
     var e = $('estado'), agora = Date.now();
     if (!cfg() || !e || !/ruim/.test(e.className) || agora - ultimaRecuperacao < 5000) return;
-    if (/^#\/(conectar|ajustes|ler|obra|baixadas)/.test(location.hash || '')) return;
+    if (/^#\/(conectar|ajustes|ler|obra|baixadas|tarefas|arquivos)/.test(location.hash || '')) return;
     ultimaRecuperacao = agora; rotear();
   }
   window.addEventListener('online', recuperar);

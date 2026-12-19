@@ -31,6 +31,7 @@ from baixador.biblioteca import acervo as biblioteca
 from baixador.traducao import config, edicoes, executor, idioma, legado, web_ia
 from baixador.navegador import navegadores
 from baixador.servidor.atualizacao_geral import AtualizacaoGeral
+from baixador.servidor.comandos import GerenteComandos
 from baixador.biblioteca import armazenamento, privado, capa as capa_obra, busca, estrutura, exportar, historico, lidos, lixeira, obra as dados_obra, organizacao, verificacao
 from baixador.servidor.base import (
     CSS, ESTATICOS_LEITOR, ESTATICOS_VERIFICACAO, JS, ServidorSilencioso, ler_capa, ler_web, pagina_leitor, web_em_cache,
@@ -1260,6 +1261,11 @@ def criar_servidor(
     if raiz is None:                                      # só a biblioteca de verdade guarda a fila (testes e bibliotecas de teste não)
         servidor.traducao.usar_arquivo_fila(DADOS / "fila.json", servidor.raiz)  # type: ignore[attr-defined]
     servidor.celular = celular if celular is not None else ControleCelular(servidor.raiz)  # type: ignore[attr-defined]
+    servidor.comandos = GerenteComandos(  # type: ignore[attr-defined]
+        servidor.raiz, servidor.manual, servidor.traducao, servidor.atualizacao_geral, lambda d: iniciar_automatico(servidor, d),
+        DADOS / "comandos.json" if raiz is None else None)   # pedidos do celular (fila de comandos); só a biblioteca de verdade os guarda em disco
+    if hasattr(servidor.celular, "definir_comandos"):  # type: ignore[attr-defined]
+        servidor.celular.definir_comandos(servidor.comandos)  # type: ignore[attr-defined]
     servidor.leitores = {ID_BIBLIOTECA: servidor.raiz}  # type: ignore[attr-defined]
     servidor.token = token  # type: ignore[attr-defined]
     servidor.hosts = {f"127.0.0.1:{numero}", f"localhost:{numero}"}  # type: ignore[attr-defined]
