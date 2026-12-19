@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#10151c" media="(prefers-color-scheme: dark)">
-<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0a0c14">
+<meta name="color-scheme" content="dark">
 <meta name="referrer" content="no-referrer">
 <title>Baixador Leitor</title>
 <link rel="stylesheet" href="app.css">
@@ -12,17 +12,17 @@
 </head>
 <body>
 <header class="topo" id="topo">
-  <a class="marca" href="#/"><span class="marca-sinal">B</span><span id="titulo">Baixador</span></a>
-  <span class="estado" id="estado" role="status"></span>
-  <span class="sync-hist" id="sync-hist" role="status"></span>
+  <a class="marca" href="#/" aria-label="Baixador, início"><span class="marca-sinal" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 4v10M7.5 10l4.5 4.5 4.5-4.5M5 19h14"/></svg></span><span id="titulo">Baixador</span></a>
+  <div class="topo-info"><span class="estado" id="estado" role="status"></span><span class="sync-hist" id="sync-hist" role="status"></span></div>
 </header>
+<div id="puxar" class="puxar" aria-hidden="true" hidden><svg class="ic seta" viewBox="0 0 24 24"><path d="M12 5v13M6.5 13l5.5 5.5 5.5-5.5"/></svg><span class="giro"></span></div>
 <main id="tela"></main>
 <div id="barra-lote" class="barra-lote" role="region" aria-label="Downloads" hidden></div>
 <nav class="abas" id="abas" aria-label="Seções">
-  <a href="#/" data-aba="online"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M2 20h20"/></svg>Notebook</a>
-  <a href="#/baixadas" data-aba="baixadas"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M7 11l5 5 5-5M4 20h16"/></svg>Baixadas</a>
-  <a href="#/tarefas" data-aba="tarefas"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11"/><path d="M3.5 6l1 1 2-2M3.5 12l1 1 2-2M3.5 18l1 1 2-2"/></svg>Tarefas</a>
-  <a href="#/ajustes" data-aba="ajustes"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19 12a7 7 0 0 0-.1-1.2l2-1.5-2-3.4-2.3.9a7 7 0 0 0-2-1.2L14 3h-4l-.6 2.6a7 7 0 0 0-2 1.2l-2.3-.9-2 3.4 2 1.5A7 7 0 0 0 5 12c0 .4 0 .8.1 1.2l-2 1.5 2 3.4 2.3-.9a7 7 0 0 0 2 1.2L10 21h4l.6-2.6a7 7 0 0 0 2-1.2l2.3.9 2-3.4-2-1.5c.1-.4.1-.8.1-1.2z"/></svg>Ajustes</a>
+  <a href="#/" data-aba="online"><span class="ind"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M2 20h20"/></svg></span>Notebook</a>
+  <a href="#/baixadas" data-aba="baixadas"><span class="ind"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M7 11l5 5 5-5M4 20h16"/></svg></span>Baixadas</a>
+  <a href="#/tarefas" data-aba="tarefas"><span class="ind"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11"/><path d="M3.5 6l1 1 2-2M3.5 12l1 1 2-2M3.5 18l1 1 2-2"/></svg></span>Tarefas</a>
+  <a href="#/ajustes" data-aba="ajustes"><span class="ind"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19 12a7 7 0 0 0-.1-1.2l2-1.5-2-3.4-2.3.9a7 7 0 0 0-2-1.2L14 3h-4l-.6 2.6a7 7 0 0 0-2 1.2l-2.3-.9-2 3.4 2 1.5A7 7 0 0 0 5 12c0 .4 0 .8.1 1.2l-2 1.5 2 3.4 2.3-.9a7 7 0 0 0 2 1.2L10 21h4l.6-2.6a7 7 0 0 0 2-1.2l2.3.9 2-3.4-2-1.5c.1-.4.1-.8.1-1.2z"/></svg></span>Ajustes</a>
 </nav>
 <div id="toast" class="toast" hidden role="status"></div>
 <input id="arquivos" type="file" accept=".zip,application/zip" multiple hidden>

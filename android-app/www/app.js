@@ -310,8 +310,8 @@
       return String(a.rotulo).localeCompare(String(b.rotulo), 'pt', { numeric: true });
     });
   }
-  function vazio(titulo, texto) { var v = el('div', 'vazio'); v.append(el('strong', '', titulo), el('span', '', texto)); return v; }
-  function sair() { soltarUrls(); document.body.classList.remove('conectar'); }
+  function vazio(titulo, texto) { var v = el('div', 'vazio'), ic = el('span', 'vazio-ic'); ic.innerHTML = svgIc('livro'); v.append(ic, el('strong', '', titulo), el('span', '', texto)); return v; }
+  function sair() { soltarUrls(); document.body.classList.remove('conectar'); if (desligarPuxar) desligarPuxar(); atualizadorAtual = null; }
   function marcarAba(nome) {
     document.querySelectorAll('#abas a').forEach(function (a) { if (a.dataset.aba === nome) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
   }
@@ -321,13 +321,52 @@
 
   /* ---------------- ajudantes de tela ---------------- */
   function corObra(nome) { var h = 0; for (var i = 0; i < nome.length; i++) h = (h * 31 + nome.charCodeAt(i)) >>> 0; return 'var(--l' + (h % 6) + ')'; }
-  var ICONES = {
-    baixar: '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12M7 11l5 5 5-5M4 20h16"/></svg>',
-    ok: '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
-    lixo: '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>',
-    voltar: '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>',
+  var TRACOS = {
+    baixar: '<path d="M12 3v12M7 11l5 5 5-5M4 20h16"/>',
+    ok: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+    lixo: '<path d="M5 7h14M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>',
+    voltar: '<path d="M15 6l-6 6 6 6"/>',
+    livro: '<path d="M4 5.5C6.5 4.5 9.5 4.5 12 6c2.5-1.5 5.5-1.5 8-.5V19c-2.5-1-5.5-1-8 .5-2.5-1.5-5.5-1.5-8-.5z"/><path d="M12 6v13.5"/>',
+    cadeado: '<rect x="5" y="11" width="14" height="9" rx="2.5"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
+    aberto: '<rect x="5" y="11" width="14" height="9" rx="2.5"/><path d="M8 11V8a4 4 0 0 1 7.5-1.6"/>',
+    selecionar: '<rect x="4" y="4" width="16" height="16" rx="4.5"/><path d="M8.5 12.2l2.4 2.4 4.6-5"/>',
+    buscar: '<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/>',
+    traduzir: '<path d="M3 5h11M8.5 3v2M5 5c1 4 4 7 8 8M12 5c-1 4-4 7-8 8"/><path d="M13 21l4-10 4 10M14.5 17.5h5"/>',
+    chevron: '<path d="M9 6l6 6-6 6"/>',
+    pasta: '<path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H10l2 2.5h6.5A2.5 2.5 0 0 1 21 10v7.5a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5z"/>',
+    dados: '<ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/>',
+    imagem: '<rect x="3.5" y="4.5" width="17" height="15" rx="3"/><circle cx="9" cy="10" r="1.6"/><path d="M4 17l5-4.5 4 3.5 3-2.5 4 3.5"/>',
+    atualizar: '<path d="M20 12a8 8 0 1 1-2.7-6M20 4v5h-5"/>',
+    wifi: '<path d="M4 9.5a12 12 0 0 1 16 0M7 13a7.5 7.5 0 0 1 10 0M10 16.5a3 3 0 0 1 4 0"/><circle cx="12" cy="19.6" r=".6"/>',
+    info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>',
+    adicionar: '<path d="M12 5v14M5 12h14"/>',
+    arquivo: '<path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/>',
+    fechar: '<path d="M6 6l12 12M18 6L6 18"/>',
   };
-  function icone(nome) { var s = el('span'); s.style.display = 'inline-flex'; s.innerHTML = ICONES[nome]; return s.firstChild; }
+  function svgIc(nome) { return '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">' + (TRACOS[nome] || '') + '</svg>'; }
+  function icone(nome) { var s = el('span'); s.style.display = 'inline-flex'; s.innerHTML = svgIc(nome); return s.firstChild; }
+  function bolha(nome) { var b = el('span', 'ic-bolha'); b.innerHTML = svgIc(nome); return b; }
+  function rot(b, nome, texto) { b.replaceChildren(); if (nome) b.append(icone(nome)); b.append(document.createTextNode(texto)); }   // botão com ícone + texto (o nome acessível continua sendo o texto)
+  function cabTela(titulo, sub) { var d = el('div', 'cab-tela'); d.append(el('h1', '', titulo)); if (sub) d.append(el('p', 'nota', sub)); return d; }
+  function stat(n, rotulo) { var s = el('span', 'stat'); s.append(el('b', '', String(n)), el('span', '', rotulo)); return s; }
+  function tile(ic, texto, fn) { var b = el('button', 'tile'); b.type = 'button'; b.append(bolha(ic), document.createTextNode(texto)); b.addEventListener('click', fn); return b; }
+  function blocoTit(ic, texto) { var h = el('h2'); h.append(bolha(ic), document.createTextNode(texto)); return h; }
+  function pct(a, b) { return b > 0 ? Math.max(0, Math.min(100, Math.round(a / b * 100))) : 0; }
+  /* cartão de obra (grade do Notebook e das Baixadas): capa com o nome por cima, estatística embaixo e barra de progresso da tradução. */
+  function cartaoObra(href, nome, blob, sub, proporcao, badge) {
+    var a = el('a', 'capa'); a.href = href; a.style.setProperty('--cor', corObra(nome));
+    var q = el('div', 'capa-quadro'), img = capaObra(nome, blob); var nm = el('span', 'capa-nome'); nm.append(el('span', 'capa-nome-t', nome)); q.append(img, nm);
+    if (badge) { var b = el('span', 'capa-badge'); b.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>'; b.append(document.createTextNode(badge)); q.append(b); }
+    var m = el('div', 'capa-meta'), barra = el('span', 'mini-barra'), i = el('i'); i.style.width = Math.round(proporcao * 100) + '%'; barra.append(i);
+    m.append(el('span', 'capa-sub', sub), barra); a.append(q, m);
+    return { a: a, img: img };
+  }
+  function esqueletoGrade() {
+    var d = el('div'); d.setAttribute('aria-busy', 'true'); d.append(el('p', 'nota', 'Conectando ao notebook…'));
+    var g = el('div', 'capas'); g.style.marginTop = '14px';
+    for (var i = 0; i < 6; i++) { var a = el('div', 'capa sk'), m = el('div', 'capa-meta'); m.append(el('i'), el('i')); a.append(el('div', 'capa-img'), m); g.append(a); }
+    d.append(g); return d;
+  }
   function chip(texto, tipo) { return el('span', 'chip' + (tipo ? ' ' + tipo : ''), texto); }
   function capaObra(nome, blob) {
     var d = el('div', 'capa-img'); d.style.setProperty('--cor', corObra(nome));
@@ -354,8 +393,11 @@
   /* ---------------- tela: conectar ---------------- */
   function telaConectar() {
     var tela = $('tela'); document.body.classList.add('conectar'); marcarAba(''); tela.replaceChildren();
-    tela.append(el('h1', '', 'Conectar ao notebook'));
-    tela.append(el('p', 'nota', 'No notebook, abra a aba “Leitura pelo celular” do programa: lá aparece o QR do app. O Tailscale precisa estar ligado nos dois aparelhos.'));
+    var bv = el('div', 'boas-vindas'), lg = el('span', 'logo'); lg.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v10M7.5 10l4.5 4.5 4.5-4.5M5 19h14"/></svg>';
+    var ps = el('ol', 'passos');
+    ['No notebook, abra a aba “Leitura pelo celular” do programa: lá aparece o QR do app.', 'Escaneie o QR aqui embaixo (ou cole o código).', 'O Tailscale precisa estar ligado nos dois aparelhos.'].forEach(function (t) { ps.append(el('li', '', t)); });
+    bv.append(lg, el('h1', '', 'Conectar ao notebook'), el('p', '', 'Leia no celular as obras que o notebook baixou e traduziu.'), ps);
+    tela.append(bv);
     var acoes = el('div', 'acoes-col');
     var scan = el('button', 'btn principal grande', 'Escanear QR do notebook'); scan.type = 'button';
     var campo = el('textarea', 'campo-texto'); campo.placeholder = 'Ou cole aqui o código (https://….ts.net/?k=…)'; campo.rows = 3; campo.spellcheck = false; campo.autocapitalize = 'off'; campo.setAttribute('aria-label', 'Código de pareamento');
@@ -397,7 +439,7 @@
   function nomesPrivados() { return lerLista('privado-nomes'); }
   function ePrivada(nome) { return nomesPrivados().indexOf(nome) >= 0; }
   function oculta(nome) { return ePrivada(nome) && !areaAberta(); }
-  function limparPrivado() { guardar('privado-token', ''); guardar('privado-ate', '0'); guardar('privado-local-ate', '0'); cacheOnline = null; try { sessionStorage.removeItem('baixador-online'); } catch (_) {} }
+  function limparPrivado() { guardar('privado-token', ''); guardar('privado-ate', '0'); guardar('privado-local-ate', '0'); cacheOnline = null; limparCapas(); try { sessionStorage.removeItem('baixador-online'); } catch (_) {} }
   function b64(buf) { var s = ''; new Uint8Array(buf).forEach(function (x) { s += String.fromCharCode(x); }); return btoa(s); }
   async function hashSenha(senha, sal) {
     var C = window.crypto && window.crypto.subtle; if (!C) return null;
@@ -444,23 +486,89 @@
     return true;
   }
   function btnPrivada(nome, depois) {
-    var b = el('button', 'btn', ePrivada(nome) ? 'Tornar pública' : 'Tornar privada'); b.type = 'button';
+    var b = el('button', 'btn'); b.type = 'button'; rot(b, ePrivada(nome) ? 'aberto' : 'cadeado', ePrivada(nome) ? 'Tornar pública' : 'Tornar privada');
     b.addEventListener('click', async function () {
       try { var estava = ePrivada(nome); if (await alternarPrivada(nome)) { aviso(estava ? 'Obra pública.' : 'Obra privada.'); depois(!estava); } } catch (e) { Dialogo.avisar(mensagemErro(e), { titulo: 'Área privada' }); }
     });
     return b;
   }
-  var cacheOnline = null;
+  var cacheOnline = null, cacheOnlineT = 0, carregandoOnline = null;
+  var FRESCO_MS = 45000;                                   // até 45 s depois da última carga a lista é considerada atual: não pergunta de novo ao notebook
   async function carregarOnline() {
-    var r = await fetchAuth('/api/biblioteca'); cacheOnline = await r.json();
-    if (tokenPriv()) {                                      // herda as privadas do notebook, uma vez (desmarcar aqui não é desfeito)
-      var vistos = lerLista('privado-vistos'), nomes = nomesPrivados();
-      cacheOnline.obras.forEach(function (o) { if (o.privada && vistos.indexOf(o.nome) < 0) { vistos.push(o.nome); if (nomes.indexOf(o.nome) < 0) nomes.push(o.nome); } });
-      guardar('privado-vistos', JSON.stringify(vistos)); guardar('privado-nomes', JSON.stringify(nomes));
+    if (carregandoOnline) return carregandoOnline;         // nunca duas cargas ao mesmo tempo
+    carregandoOnline = (async function () {
+      try {
+        var r = await fetchAuth('/api/biblioteca'); cacheOnline = await r.json();
+        if (tokenPriv()) {                                      // herda as privadas do notebook, uma vez (desmarcar aqui não é desfeito)
+          var vistos = lerLista('privado-vistos'), nomes = nomesPrivados();
+          cacheOnline.obras.forEach(function (o) { if (o.privada && vistos.indexOf(o.nome) < 0) { vistos.push(o.nome); if (nomes.indexOf(o.nome) < 0) nomes.push(o.nome); } });
+          guardar('privado-vistos', JSON.stringify(vistos)); guardar('privado-nomes', JSON.stringify(nomes));
+        }
+        cacheOnline.obras = cacheOnline.obras.filter(function (o) { return !oculta(o.nome); });
+        cacheOnlineT = Date.now();
+        try { sessionStorage.setItem('baixador-online', JSON.stringify(cacheOnline)); sessionStorage.setItem('baixador-online-t', String(cacheOnlineT)); } catch (_) {}
+        return cacheOnline;
+      } finally { carregandoOnline = null; }
+    })();
+    return carregandoOnline;
+  }
+  /* Capas já baixadas ficam em memória (URL do blob): voltar de uma obra ou trocar de aba não busca tudo de novo. */
+  var capasCache = new Map();
+  function limparCapas() { capasCache.forEach(function (u) { URL.revokeObjectURL(u); }); capasCache.clear(); }
+  function carregarCapa(o, aplicar, eu) {
+    if (!(o.pasta && o.capa)) return;
+    var k = o.pasta + '|' + (o.capa_v || 0), u = capasCache.get(k);
+    if (u) { aplicar(u); return; }
+    fetchAuth('/api/capa?p=' + enc(o.pasta) + '&v=' + (o.capa_v || 0), { binario: true, tentativas: 1 }).then(function (r) { return r.blob(); }).then(function (b) {
+      var nova = URL.createObjectURL(b); capasCache.set(k, nova);
+      if (capasCache.size > 60) { var velha = capasCache.keys().next().value; capasCache.delete(velha); }          // sem revogar: a imagem ainda pode estar na tela; o navegador solta ao fechar a página
+      if (vivo(eu)) aplicar(nova);
+    }).catch(function () {});
+  }
+  /* Quando atualizar sozinho: ao entrar na tela, ao voltar ao app e ao reconectar — só se a última carga passou de FRESCO_MS. Nunca em laço. */
+  var atualizadorAtual = null;
+  function reavaliarOnline() { if (atualizadorAtual && !document.hidden && !carregandoOnline && Date.now() - cacheOnlineT >= FRESCO_MS) atualizadorAtual(); }
+  document.addEventListener('visibilitychange', reavaliarOnline);
+  window.addEventListener('online', reavaliarOnline);
+
+  /* ---- puxar para atualizar: arrastar para baixo no topo da tela do Notebook */
+  var desligarPuxar = null;
+  function ativarPuxar(eu, aoAtualizar) {
+    if (desligarPuxar) desligarPuxar();
+    var ind = $('puxar'), y0 = null, dy = 0, puxando = false, ocupado = false, LIM = 56, MAX = 92;
+    function noTopo() { return (window.pageYOffset || document.documentElement.scrollTop || 0) <= 0; }
+    function livre(e) { return !ocupado && e.touches.length === 1 && noTopo() && !document.querySelector('.folha-fundo, dialog[open]'); }
+    function mostrar(d) { puxando = true; ind.hidden = false; ind.classList.remove('solto', 'girando'); ind.style.setProperty('--puxar', d + 'px'); ind.style.setProperty('--puxar-op', String(Math.min(1, d / 30))); ind.style.setProperty('--puxar-giro', String(d >= LIM ? 1 : d / LIM * 0.5)); }
+    function esconder() { ind.classList.add('solto'); ind.classList.remove('girando'); ind.style.setProperty('--puxar', '0px'); ind.style.setProperty('--puxar-op', '0'); setTimeout(function () { if (!puxando && !ocupado) ind.hidden = true; }, 280); }
+    function ini(e) { y0 = livre(e) ? e.touches[0].clientY : null; dy = 0; puxando = false; }
+    function mov(e) {
+      if (y0 === null) return;
+      if (!noTopo()) { y0 = null; if (puxando) { puxando = false; esconder(); } return; }
+      var d = e.touches[0].clientY - y0;
+      if (d <= 0) { if (puxando) { puxando = false; esconder(); } return; }
+      dy = Math.min(MAX, d * 0.55);
+      if (dy < 6) return;                                                // arrasto curto: o toque segue normal
+      if (e.cancelable) e.preventDefault();
+      mostrar(dy);
     }
-    cacheOnline.obras = cacheOnline.obras.filter(function (o) { return !oculta(o.nome); });
-    try { sessionStorage.setItem('baixador-online', JSON.stringify(cacheOnline)); } catch (_) {}
-    return cacheOnline;
+    async function fim() {
+      if (y0 === null) return;
+      var disparar = puxando && dy >= LIM; y0 = null;
+      if (!disparar) { if (puxando) { puxando = false; esconder(); } return; }
+      puxando = false; ocupado = true; ind.hidden = false; ind.classList.add('solto', 'girando'); ind.style.setProperty('--puxar', '56px'); ind.style.setProperty('--puxar-op', '1');
+      var t0 = Date.now(), msg = '';
+      try { await aoAtualizar(); } catch (e) { msg = mensagemErro(e); }
+      var resto = 700 - (Date.now() - t0); if (resto > 0) await dormir(resto);
+      ocupado = false; esconder(); if (vivo(eu)) aviso(msg || 'Atualizado.');
+    }
+    document.addEventListener('touchstart', ini, { passive: true });
+    document.addEventListener('touchmove', mov, { passive: false });
+    document.addEventListener('touchend', fim, { passive: true });
+    document.addEventListener('touchcancel', fim, { passive: true });
+    desligarPuxar = function () {
+      document.removeEventListener('touchstart', ini); document.removeEventListener('touchmove', mov); document.removeEventListener('touchend', fim); document.removeEventListener('touchcancel', fim);
+      y0 = null; puxando = false; ocupado = false; ind.hidden = true; ind.classList.remove('girando', 'solto'); desligarPuxar = null;
+    };
   }
   /* A sessão privada vive no notebook (30 min, e some se o programa reinicia): confere lá, não só pela hora guardada no celular. Sem isso o notebook
      esconde as obras privadas da lista e o lote as deixa de fora (ou as descarta) sem avisar. null = notebook inalcançável. */
@@ -471,7 +579,7 @@
       return { configurado: !!j.configurado, aberto: !!j.aberto };
     } catch (_) { return null; }
   }
-  try { cacheOnline = JSON.parse(sessionStorage.getItem('baixador-online') || 'null'); } catch (_) { cacheOnline = null; }   // voltar do leitor não refaz a espera
+  try { cacheOnline = JSON.parse(sessionStorage.getItem('baixador-online') || 'null'); cacheOnlineT = Number(sessionStorage.getItem('baixador-online-t') || 0); } catch (_) { cacheOnline = null; }   // voltar do leitor não refaz a espera
 
   function erroOnline(tela, e) {
     tela.replaceChildren();
@@ -673,7 +781,7 @@
   /* O lote vive fora da tela: cada tela só se inscreve para mostrar o andamento. */
   function montarLote(eu, host, aoMudar) {
     function f() { if (!vivo(eu)) { ouvintesLote.delete(f); return; } desenharLote(host); if (aoMudar) aoMudar(); }
-    ouvintesLote.add(f); desenharLote(host);
+    ouvintesLote.add(f); desenharLote(host); return f;
   }
   async function folhaLote(escopo) {
     liberarLoteCancelado();
@@ -702,39 +810,61 @@
   async function telaOnline(eu) {
     var tela = $('tela'); marcarAba('online');
     if (!cfg()) { location.hash = '#/conectar'; return; }
-    tela.replaceChildren(el('p', 'nota', 'Conectando ao notebook…'));
-    var dados; try { dados = await carregarOnline(); } catch (e) { if (vivo(eu)) erroOnline(tela, e); return; }
-    if (!vivo(eu)) return;
-    await sincronizar(true); if (!vivo(eu)) return;
+    /* Política de atualização: mostra na hora o que já se sabe e só pergunta ao notebook se a última carga passou de FRESCO_MS (ou se a pessoa puxou a tela). */
+    var dados = cacheOnline, desatualizada = !dados || Date.now() - cacheOnlineT >= FRESCO_MS;
+    if (!dados) {
+      tela.replaceChildren(esqueletoGrade());
+      try { dados = await carregarOnline(); desatualizada = false; } catch (e) { if (vivo(eu)) erroOnline(tela, e); return; }
+      if (!vivo(eu)) return;
+    }
+    sincronizar(false);                                       // o histórico já se sincroniza sozinho (ao abrir, ao voltar ao app e a cada 20 s); aqui só respeita o intervalo mínimo
     var locais = await todos('caps'); if (!vivo(eu)) return;
-    tela.replaceChildren();
-    avisoAtualizacao(eu, tela);
-    if (!dados.obras.length) { tela.append(vazio('O notebook ainda não tem obras', 'Baixe capítulos no programa e volte aqui.')); return; }
-    tela.append(el('h1', '', 'Obras no notebook'));
-    var hostLote = el('div'), bTodas = btnLote('Baixar todas as traduções', 'grande', function () { folhaLote(null); }); bTodas.style.marginTop = '12px'; bTodas.style.display = 'block';
-    tela.append(bTodas, hostLote); montarLote(eu, hostLote);
-    var grade = el('div', 'capas'); grade.style.marginTop = '14px';
-    dados.obras.forEach(function (o) {
-      var meus = locais.filter(function (c) { return c.obra === o.nome; }).length;
-      var feitos = o.capitulos.filter(function (c) { return TR.estado(c) === 'concluido'; }).length;
-      var a = el('a', 'capa'); a.href = '#/online/' + enc(o.nome);
-      var img = capaObra(o.nome);
-      a.append(img, el('span', 'capa-nome', o.nome), el('span', 'capa-sub', o.capitulos.length + ' cap. · ' + feitos + ' traduzido' + (feitos === 1 ? '' : 's') + (meus ? ' · ' + meus + ' no celular' : '')));
-      grade.append(a);
-      if (o.pasta && o.capa) {                                // capa, carregada depois (não trava a lista)
-        fetchAuth('/api/capa?p=' + enc(o.pasta) + '&v=' + (o.capa_v || 0), { binario: true, tentativas: 1 }).then(function (r) { return r.blob(); }).then(function (b) {
-          if (!vivo(eu)) return; var i = el('img'); i.alt = ''; i.src = url(b); img.replaceChildren(i);
-        }).catch(function () {});
-      }
-    });
-    tela.append(grade);
+    var marca = '', fLote = null;
+    var assinatura = function (d) { return JSON.stringify(d.obras); };
+    function pintar(d) {
+      marca = assinatura(d);
+      var y = window.pageYOffset;
+      if (fLote) ouvintesLote.delete(fLote);
+      tela.replaceChildren();
+      avisoAtualizacao(eu, tela);
+      if (!d.obras.length) { tela.append(vazio('O notebook ainda não tem obras', 'Baixe capítulos no programa e volte aqui.')); return; }
+      var totalCaps = d.obras.reduce(function (n, o) { return n + o.capitulos.length; }, 0);
+      tela.append(cabTela('Obras no notebook', pl(d.obras.length, 'obra', 'obras') + ' · ' + pl(totalCaps, 'capítulo', 'capítulos')));
+      var hostLote = el('div'), bTodas = el('button', 'acao-hero'); bTodas.type = 'button'; bTodas.setAttribute('aria-label', 'Baixar todas as traduções');
+      var ib = bolha('baixar'), tx = el('span', 'tx'), seta = icone('chevron'); seta.classList.add('seta-d');
+      tx.append(el('span', 't', 'Baixar todas as traduções'), el('span', 's', 'Deixe as obras traduzidas prontas para ler sem internet'));
+      bTodas.append(ib, tx, seta); bTodas.addEventListener('click', function () { folhaLote(null); });
+      tela.append(bTodas, hostLote); fLote = montarLote(eu, hostLote);
+      var grade = el('div', 'capas');
+      d.obras.forEach(function (o) {
+        var meus = locais.filter(function (c) { return c.obra === o.nome; }).length;
+        var feitos = o.capitulos.filter(function (c) { return TR.estado(c) === 'concluido'; }).length;
+        var c = cartaoObra('#/online/' + enc(o.nome), o.nome, null, o.capitulos.length + ' cap. · ' + feitos + ' traduzido' + (feitos === 1 ? '' : 's'), o.capitulos.length ? feitos / o.capitulos.length : 0, meus ? meus + ' no celular' : '');
+        grade.append(c.a);
+        carregarCapa(o, function (u) { var i = el('img'); i.alt = ''; i.src = u; c.img.replaceChildren(i); }, eu);     // da memória na hora; senão busca depois (não trava a lista)
+      });
+      tela.append(grade);
+      if (y > 0) window.scrollTo(0, y);
+    }
+    async function atualizar() {
+      var d = await carregarOnline(); locais = await todos('caps');
+      if (!vivo(eu)) return;
+      if (assinatura(d) !== marca) pintar(d);                 // sem mudança: nada é redesenhado (nada pisca)
+    }
+    atualizadorAtual = function () { return atualizar().catch(function () {}); };
+    ativarPuxar(eu, atualizar);
+    pintar(dados);
+    if (desatualizada) atualizadorAtual();
   }
 
   async function telaOnlineObra(eu, nome) {
     var tela = $('tela'); marcarAba('online');
     if (!cfg()) { location.hash = '#/conectar'; return; }
-    var dados = cacheOnline;
-    if (!dados) { tela.replaceChildren(el('p', 'nota', 'Conectando ao notebook…')); try { dados = await carregarOnline(); } catch (e) { if (vivo(eu)) erroOnline(tela, e); return; } }
+    var dados = cacheOnline, desatualizada = !dados || Date.now() - cacheOnlineT >= FRESCO_MS;
+    if (!dados) {
+      tela.replaceChildren(esqueletoGrade());
+      try { dados = await carregarOnline(); desatualizada = false; } catch (e) { if (vivo(eu)) erroOnline(tela, e); return; }
+    }
     if (!vivo(eu)) return;
     var obra = dados.obras.find(function (o) { return o.nome === nome; });
     if (!obra) { aviso('Obra não encontrada no notebook.'); location.hash = '#/'; return; }
@@ -742,26 +872,35 @@
     if (!vivo(eu)) return;
     var antigos = obra.capitulos;                              // do mais antigo ao mais novo (ordem dos downloads)
     var caps = antigos.slice().reverse();                      // na tela: mais novo primeiro
-    var sel = new Set(), filtro = 'todos', modoSel = false, linhas = {};
+    var sel = new Set(), filtro = 'todos', modoSel = false, linhas = {}, marca = JSON.stringify(obra);
     tela.replaceChildren();
 
-    var cab = el('div', 'obra-cab'), info = el('div'), resumo = el('p', 'nota');
-    var capa = capaObra(nome); info.append(el('h1', '', nome), resumo); cab.append(capa, info);
+    /* cabeçalho da obra: capa, nome e números */
+    var cab = el('div', 'obra-cab'), info = el('div', 'obra-info'), stats = el('div', 'stats');
+    cab.style.setProperty('--cor', corObra(nome));
+    var capa = capaObra(nome); info.append(el('h1', '', nome), stats); cab.append(capa, info);
     tela.append(voltarPara('#/', 'Obras'), cab);
-    var acObra = el('div', 'linha-tarefas');         // pedidos ao notebook: ele confere se está livre, executa e informa em Tarefas
-    acObra.append(btnLote('Buscar capítulos novos', '', function () { pedirTarefa('buscar_novos', { obra: nome }, ePrivada(nome)); }), btnLote('Traduzir pendentes', '', function () { pedirTarefa('traduzir', { obra: nome }, ePrivada(nome)); }));
+    function aplicarCapa(u) { var i = el('img'); i.alt = ''; i.src = u; capa.replaceChildren(i); cab.style.setProperty('--capa-fundo', 'url("' + u + '")'); }
+    carregarCapa(obra, aplicarCapa, eu);
+    /* pedidos ao notebook: ele confere se está livre, executa e informa em Tarefas */
+    var acObra = el('div', 'linha-tarefas');
+    acObra.append(tile('buscar', 'Buscar capítulos novos', function () { pedirTarefa('buscar_novos', { obra: nome }, ePrivada(nome)); }), tile('traduzir', 'Traduzir pendentes', function () { pedirTarefa('traduzir', { obra: nome }, ePrivada(nome)); }));
     tela.append(acObra);
-    if (obra.pasta && obra.capa) fetchAuth('/api/capa?p=' + enc(obra.pasta) + '&v=' + (obra.capa_v || 0), { binario: true, tentativas: 1 }).then(function (r) { return r.blob(); }).then(function (b) {
-      if (!vivo(eu)) return; var i = el('img'); i.alt = ''; i.src = url(b); capa.replaceChildren(i);
-    }).catch(function () {});
 
     function contagens() { var p = TR.plano(antigos, locais, 'offline'); return { p: p, feitos: antigos.filter(function (c) { return TR.estado(c) === 'concluido'; }).length, noCel: antigos.filter(function (c) { return locais[c.rel]; }).length }; }
-    var nTrad = contagens().feitos;
-    var seg = segmentos([{ id: 'todos', texto: 'Todos ' + caps.length }, { id: 'trad', texto: 'Traduzidos ' + nTrad }, { id: 'novos', texto: 'Não baixados' }], filtro, function (f) { filtro = f; desenhar(); });
-    var ferr = el('div', 'ferramentas'), contador = el('span', 'nota');
-    var bSel = el('button', 'btn', 'Selecionar'); bSel.type = 'button';
-    var bVis = el('button', 'btn', 'Marcar visíveis'); bVis.type = 'button'; bVis.hidden = true;
-    var gSel = el('div', 'topo-acoes'); gSel.append(bVis, bSel); ferr.append(contador, gSel, btnPrivada(nome, function (priv) { if (priv && !areaAberta()) location.hash = '#/online'; else rotear(); }));
+    var seg = null;
+    function montarSeg() {
+      var novo = segmentos([{ id: 'todos', texto: 'Todos ' + caps.length }, { id: 'trad', texto: 'Traduzidos ' + contagens().feitos }, { id: 'novos', texto: 'Não baixados' }], filtro, function (f) { filtro = f; desenhar(); });
+      if (seg) seg.replaceWith(novo); seg = novo;
+    }
+    montarSeg();
+    /* ferramentas: contador à esquerda e, logo abaixo, Selecionar e Tornar privada lado a lado (mesmo tamanho, mesma linha) */
+    var ferr = el('div', 'ferramentas'), linhaF = el('div', 'ferr-linha'), contador = el('span', 'nota'), botoes = el('div', 'ferr-botoes');
+    var bSel = el('button', 'btn'); bSel.type = 'button';
+    var bVis = el('button', 'btn texto', 'Marcar visíveis'); bVis.type = 'button'; bVis.hidden = true;
+    linhaF.append(contador, bVis);
+    botoes.append(bSel, btnPrivada(nome, function (priv) { if (priv && !areaAberta()) location.hash = '#/online'; else rotear(); }));
+    ferr.append(linhaF, botoes);
     var ul = el('ul', 'lista'); ul.style.setProperty('--cor', corObra(nome));
 
     function naFila(rel) { return !!lote && lote.itens.some(function (i) { return i.rel === rel && i.modo !== 'zip' && i.st === 'pendente'; }); }
@@ -789,9 +928,11 @@
           b.disabled = jaTem || naFila(c.rel); b.dataset.rel = c.rel;
           b.addEventListener('click', function () { rodar([c], 'offline'); });
           li.append(b);
-          var bt = el('button', 'acao', 'TXT'); bt.type = 'button'; bt.title = 'Salvar as falas traduzidas em TXT'; bt.setAttribute('aria-label', 'Salvar TXT: ' + (c.rotulo || c.rel));
-          bt.addEventListener('click', function () { bt.disabled = true; pedirTxt(nome, c, false).then(function () { bt.disabled = false; }); });
-          li.append(bt);
+          if (!loc) {                                          // TXT só nos capítulos que ainda NÃO estão baixados no celular
+            var bt = el('button', 'acao txt', 'TXT'); bt.type = 'button'; bt.title = 'Salvar as falas traduzidas em TXT'; bt.setAttribute('aria-label', 'Salvar TXT: ' + (c.rotulo || c.rel));
+            bt.addEventListener('click', function () { bt.disabled = true; pedirTxt(nome, c, false).then(function () { bt.disabled = false; }); });
+            li.append(bt);
+          }
         }
         ul.append(li);
       });
@@ -807,14 +948,14 @@
     var ultimoTxt = '';
     function atualizar() {
       var k = contagens(), n = sel.size;
-      resumo.textContent = antigos.length + ' capítulos · ' + k.feitos + ' traduzido' + (k.feitos === 1 ? '' : 's') + ' · ' + k.noCel + ' no celular';
+      stats.replaceChildren(stat(antigos.length, antigos.length === 1 ? 'capítulo' : 'capítulos'), stat(k.feitos, k.feitos === 1 ? 'traduzido' : 'traduzidos'), stat(k.noCel, 'no celular'));
       contador.textContent = modoSel ? n + ' de ' + caps.length + ' selecionado' + (n === 1 ? '' : 's') : caps.filter(visivel).length + ' capítulo' + (caps.filter(visivel).length === 1 ? '' : 's');
-      bSel.textContent = modoSel ? 'Concluir' : 'Selecionar'; bVis.hidden = !modoSel;
+      rot(bSel, modoSel ? 'ok' : 'selecionar', modoSel ? 'Concluir' : 'Selecionar'); bSel.classList.toggle('ativo', modoSel); bVis.hidden = !modoSel;
       bTrad.hidden = modoSel; bOff.hidden = bZip.hidden = !modoSel;
       var q = k.p.baixar.length;
-      bTrad.textContent = q ? 'Baixar traduzidos (' + q + ')' : k.feitos ? 'Traduzidos já estão no celular' : 'Nenhum capítulo traduzido';
+      rot(bTrad, q ? 'baixar' : '', q ? 'Baixar traduzidos (' + q + ')' : k.feitos ? 'Traduzidos já estão no celular' : 'Nenhum capítulo traduzido');
       bTrad.disabled = !q;
-      bOff.textContent = 'Ler offline' + (n ? ' (' + n + ')' : ''); bZip.textContent = 'Salvar ZIP' + (n ? ' (' + n + ')' : '');
+      rot(bOff, 'livro', 'Ler offline' + (n ? ' (' + n + ')' : '')); rot(bZip, 'arquivo', 'Salvar ZIP' + (n ? ' (' + n + ')' : ''));
       bOff.disabled = bZip.disabled = !n;
       txt.textContent = ultimoTxt || (modoSel ? 'Marque os capítulos e escolha como baixar.' : '');
       txt.hidden = !txt.textContent;
@@ -858,6 +999,25 @@
       if (!lote) return; var ch = LOTE.resumo(lote).ok + '/' + lote.itens.length + lote.estado + lote.itens.filter(function (i) { return i.st === 'pendente'; }).length; if (ch === ultimaChave) return; ultimaChave = ch;
       var lv = await locaisValidos(); if (!vivo(eu)) return; locais = lv; desenhar();
     });
+
+    /* Atualização desta obra (puxar a tela, voltar ao app, reabrir): redesenha no lugar, mantendo a seleção e o filtro. */
+    async function atualizarObra() {
+      var d = await carregarOnline(), lv = await locaisValidos();
+      if (!vivo(eu)) return;
+      locais = lv;
+      var o = d.obras.find(function (x) { return x.nome === nome; });
+      if (!o) { aviso('Esta obra não está mais no notebook.'); location.hash = '#/'; return; }
+      var m = JSON.stringify(o);
+      if (m !== marca) {
+        marca = m; obra = o; antigos = o.capitulos; caps = antigos.slice().reverse();
+        var existem = new Set(antigos.map(function (c) { return c.rel; })); Array.from(sel).forEach(function (r) { if (!existem.has(r)) sel.delete(r); });
+        carregarCapa(o, aplicarCapa, eu); montarSeg();
+      }
+      desenhar();
+    }
+    atualizadorAtual = function () { return atualizarObra().catch(function () {}); };
+    ativarPuxar(eu, atualizarObra);
+    if (desatualizada) atualizadorAtual();
   }
 
   /* Um ZIP por capítulo, em Download/Baixador/ZIPs/<obra>/ (obra privada: dentro do app, nunca em Downloads) (nativo: direto no armazenamento, sem passar pela memória). */
@@ -898,11 +1058,11 @@
 
   /* Tela "Arquivos salvos": o que o app gravou em Download/Baixador (e, com a área privada aberta, a pasta privada do app). */
   async function telaArquivos(eu) {
-    var tela = $('tela'), SZ = plugin('SalvarZip'); marcarAba('ajustes'); tela.replaceChildren(el('h1', '', 'Arquivos salvos'));
+    var tela = $('tela'), SZ = plugin('SalvarZip'); marcarAba('ajustes'); tela.replaceChildren(cabTela('Arquivos salvos', 'ZIPs e TXTs gravados neste celular'));
     var voltar = el('a', 'btn', 'Voltar'); voltar.href = '#/ajustes';
     if (!SZ) { tela.append(el('p', 'nota', 'Disponível só no app do Android.'), voltar); return; }
     var info = el('p', 'nota', 'Pasta pública: Download/Baixador/ZIPs e Download/Baixador/TXT (aparece no app Arquivos). Obras privadas ficam dentro do app.');
-    var abrirP = el('button', 'btn', 'Abrir app Arquivos'); abrirP.type = 'button';
+    var abrirP = el('button', 'btn suave', 'Abrir app Arquivos'); abrirP.style.margin = '12px 0 16px'; abrirP.type = 'button';
     abrirP.addEventListener('click', function () { SZ.abrirPasta().catch(function (e) { aviso(mensagemErro(e)); }); });
     var ul = el('ul', 'lista'); tela.append(info, abrirP, ul, voltar);
     try { await SZ.prepararPasta(); } catch (e) { info.textContent += ' (Aviso: ' + mensagemErro(e) + ')'; }
@@ -913,14 +1073,14 @@
     if (!itens.length) { ul.append(vazio('Nenhum arquivo salvo ainda', 'Salve um ZIP ou TXT de um capítulo traduzido e ele aparece aqui.')); return; }
     itens.sort(function (a, b) { return b.data - a.data; });
     itens.forEach(function (f) {
-      var li = el('li', 'item'), t = el('div'), ref = { uri: f.uri, caminho: f.caminho, nome: f.nome };
+      var li = el('li', 'item arq'), t = el('div', 'arq-corpo'), ref = { uri: f.uri, caminho: f.caminho, nome: f.nome };
       t.append(el('strong', '', f.nome), el('span', 'nota', f.obra + ' · ' + f.tipo.toUpperCase() + ' · ' + Math.max(1, Math.round(f.bytes / 1024)) + ' KB' + (f.privada ? ' · privado' : '')));
       var ac = el('div', 'acoes');
       function bt(rot, fn) { var b = el('button', 'btn', rot); b.type = 'button'; b.addEventListener('click', function () { fn(ref).then(function () { if (rot === 'Copiar') aviso('Texto copiado.'); }, function (e) { aviso(mensagemErro(e)); }); }); ac.append(b); }
       bt('Abrir', function (r) { return SZ.abrir(r); });
       if (f.tipo === 'txt') bt('Copiar', function (r) { return SZ.copiarTexto(r); });
       bt('Compartilhar', function (r) { return SZ.compartilhar(r); });
-      li.append(t, ac); ul.append(li);
+      li.append(el('span', 'arq-ic', f.tipo.toUpperCase()), t, ac); ul.append(li);
     });
   }
 
@@ -963,13 +1123,13 @@
       return;
     }
     obras.sort(function (a, b) { return a.nome.localeCompare(b.nome, 'pt', { sensitivity: 'base' }); });
-    tela.append(el('h1', '', 'Baixadas no celular'), el('p', 'nota', 'Leitura sem internet.'));
-    var grade = el('div', 'capas'); grade.style.marginTop = '14px';
+    var nTrTotal = caps.filter(function (c) { return c.traduzido; }).length, st = el('div', 'stats'); st.style.marginBottom = '18px';
+    st.append(stat(obras.length, obras.length === 1 ? 'obra' : 'obras'), stat(caps.length, caps.length === 1 ? 'capítulo' : 'capítulos'), stat(nTrTotal, nTrTotal === 1 ? 'traduzido' : 'traduzidos'));
+    tela.append(cabTela('Baixadas no celular', 'Leitura sem internet.'), st);
+    var grade = el('div', 'capas');
     obras.forEach(function (o) {
       var meus = caps.filter(function (c) { return c.obra === o.nome; }), tr = meus.filter(function (c) { return c.traduzido; }).length;
-      var a = el('a', 'capa'); a.href = '#/obra/' + enc(o.nome);
-      a.append(capaObra(o.nome, o.capa), el('span', 'capa-nome', o.nome), el('span', 'capa-sub', meus.length + ' cap. · ' + tr + ' traduzido' + (tr === 1 ? '' : 's') + ' · ' + meus.reduce(function (s, c) { return s + c.paginas; }, 0) + ' pág.'));
-      grade.append(a);
+      grade.append(cartaoObra('#/obra/' + enc(o.nome), o.nome, o.capa, meus.length + ' cap. · ' + tr + ' traduzido' + (tr === 1 ? '' : 's') + ' · ' + meus.reduce(function (s, c) { return s + c.paginas; }, 0) + ' pág.', meus.length ? tr / meus.length : 0, '').a);
     });
     tela.append(grade);
   }
@@ -985,9 +1145,13 @@
       for (var i = 0; i < caps.length; i++) await apagarCapitulo(caps[i].id);
       await limparObrasVazias(); aviso('Obra excluída do celular.'); location.hash = '#/baixadas';
     });
-    var cab = el('div', 'obra-cab'), info = el('div'), nTr = caps.filter(function (c) { return c.traduzido; }).length;
+    var cab = el('div', 'obra-cab'), info = el('div', 'obra-info'), nTr = caps.filter(function (c) { return c.traduzido; }).length;
     var obraSalva = (await todos('obras')).find(function (o) { return o.nome === nome; });
-    info.append(el('h1', '', nome), el('p', 'nota', caps.length + ' capítulos · ' + nTr + ' traduzido' + (nTr === 1 ? '' : 's') + ' no celular')); cab.append(capaObra(nome, obraSalva && obraSalva.capa), info);
+    var capaEl = capaObra(nome, obraSalva && obraSalva.capa), imgCapa = capaEl.querySelector('img'), st = el('div', 'stats');
+    cab.style.setProperty('--cor', corObra(nome)); if (imgCapa) cab.style.setProperty('--capa-fundo', 'url("' + imgCapa.src + '")');
+    st.append(stat(caps.length, caps.length === 1 ? 'capítulo' : 'capítulos'), stat(nTr, nTr === 1 ? 'traduzido' : 'traduzidos'), stat('no celular', ''));
+    st.lastChild.replaceChildren(el('b', '', '✓'), el('span', '', 'offline'));
+    info.append(el('h1', '', nome), st); cab.append(capaEl, info);
     var filtro = 'todos', sel = null, ul = el('ul', 'lista'), barra = el('div', 'ferramentas'); ul.style.setProperty('--cor', corObra(nome));
     var seg = segmentos([{ id: 'todos', texto: 'Todos ' + caps.length }, { id: 'trad', texto: 'Traduzidos ' + nTr }], filtro, function (f) { filtro = f; desenhar(); });
     function desenhar() {
@@ -997,9 +1161,9 @@
       desenharBarra(vis);
       vis.forEach(function (c) {
         if (sel) {                                              // modo seleção: marcar capítulos para excluir juntos
-          var li0 = el('li', 'item'), lb = el('label', 'cap'), cx = el('input'); cx.type = 'checkbox'; cx.checked = sel.has(c.id); cx.style.cssText = 'width:22px;height:22px;flex:none;margin-right:12px';
+          var li0 = el('li', 'item'), lb = el('label', 'cap sel'), cx = el('input'); cx.type = 'checkbox'; cx.checked = sel.has(c.id); 
           cx.addEventListener('change', function () { if (cx.checked) sel.add(c.id); else sel.delete(c.id); desenharBarra(vis); });
-          lb.style.cssText = 'display:flex;align-items:center'; var tx = el('span', 'cap-t', c.rotulo || c.id); lb.append(cx, tx); li0.append(lb); ul.append(li0); return;
+          var tx = el('span', 'cap-t', c.rotulo || c.id); lb.append(cx, tx); li0.append(lb); ul.append(li0); return;
         }
         var li = el('li', 'item'); var a = el('a', 'cap'); a.href = 'leitor.html?c=' + enc(c.id);
         var pos = lembrar('pos:' + c.id), s = el('span', 'cap-s');
@@ -1016,7 +1180,7 @@
     }
     function desenharBarra(vis) {
       barra.replaceChildren();
-      if (!sel) { var b0 = el('button', 'btn', 'Selecionar capítulos'); b0.type = 'button'; b0.addEventListener('click', function () { sel = new Set(); desenhar(); }); barra.append(b0); return; }
+      if (!sel) { var b0 = el('button', 'btn'); b0.type = 'button'; rot(b0, 'selecionar', 'Selecionar capítulos'); b0.addEventListener('click', function () { sel = new Set(); desenhar(); }); barra.append(b0); return; }
       var n = sel.size, todos = vis.length > 0 && vis.every(function (c) { return sel.has(c.id); });
       var bt = el('button', 'btn', todos ? 'Limpar' : 'Selecionar todos'); bt.type = 'button'; bt.addEventListener('click', function () { if (todos) vis.forEach(function (c) { sel.delete(c.id); }); else vis.forEach(function (c) { sel.add(c.id); }); desenhar(); });
       var bx = el('button', 'btn perigo', n ? 'Excluir ' + n : 'Excluir'); bx.type = 'button'; bx.disabled = !n;
@@ -1028,10 +1192,10 @@
         await limparObrasVazias(); aviso(ids.length + (ids.length === 1 ? ' capítulo excluído.' : ' capítulos excluídos.')); rotear();
       });
       var bc = el('button', 'btn', 'Cancelar'); bc.type = 'button'; bc.addEventListener('click', function () { sel = null; desenhar(); });
-      barra.append(el('span', 'nota', n + ' selecionado' + (n === 1 ? '' : 's')), bt, bx, bc);
+      var ln = el('div', 'ferr-linha'), tres = el('div', 'ferr-botoes tres'); ln.append(el('span', 'nota', n + ' selecionado' + (n === 1 ? '' : 's'))); tres.append(bt, bx, bc); barra.append(ln, tres);
     }
     desenhar();
-    tela.append(voltarPara('#/baixadas', 'Baixadas'), cab, seg, barra, ul, el('div', 'linha')); tela.lastChild.style.marginTop = '16px'; tela.lastChild.append(btnPrivada(nome, function (priv) { if (priv && !areaAberta()) location.hash = '#/baixadas'; else rotear(); }), excluir);
+    tela.append(voltarPara('#/baixadas', 'Baixadas'), cab, seg, barra, ul, el('div', 'rodape-obra')); tela.lastChild.append(btnPrivada(nome, function (priv) { if (priv && !areaAberta()) location.hash = '#/baixadas'; else rotear(); }), excluir);
   }
 
   /* ---------------- atualização do app (o notebook busca o APK novo no GitHub e entrega; o Android pede a confirmação) ---------------- */
@@ -1091,7 +1255,7 @@
     finally { atualizando.ativo = false; if (atualizando.pintar) atualizando.pintar(); if (!emAjustes()) aviso(atualizando.msg); }   // fora de Ajustes: avisa o resultado
   }
   function blocoAtualizacao() {
-    var b = el('section', 'bloco'); b.append(el('h2', '', 'Atualização do app'));
+    var b = el('section', 'bloco'); b.append(blocoTit('atualizar', 'Atualização do app'));
     var inst = versaoInstalada();
     b.append(el('p', 'nota', 'Versão instalada: ' + (inst === null ? 'de desenvolvimento' : window.APP_VERSAO) + '. Para ter uma versão nova: compile no GitHub (Actions → Compilar APK) e depois toque aqui. O app consulta o GitHub direto (só precisa de internet); o notebook só é usado se o GitHub não responder.'));
     var res = el('p', 'msg'); res.setAttribute('role', 'status');
@@ -1125,9 +1289,9 @@
   /* ---------------- tela: ajustes ---------------- */
   function mb(n) { return n >= 1e9 ? (n / 1e9).toFixed(1) + ' GB' : Math.round(n / 1e6) + ' MB'; }
   async function telaAjustes(eu) {
-    var tela = $('tela'); marcarAba('ajustes'); tela.replaceChildren(el('h1', '', 'Ajustes'));
+    var tela = $('tela'); marcarAba('ajustes'); tela.replaceChildren(cabTela('Ajustes', 'Conexão, privacidade e armazenamento'));
     var c = cfg();
-    var bConexao = el('section', 'bloco'); bConexao.append(el('h2', '', 'Notebook'));
+    var bConexao = el('section', 'bloco'); bConexao.append(blocoTit('wifi', 'Notebook'));
     bConexao.append(el('p', 'nota', c ? 'Conectado a ' + nomeHost(c.base) : 'Não conectado.'));
     var res = el('p', 'msg'); res.setAttribute('role', 'status');
     var linha = el('div', 'linha');
@@ -1145,17 +1309,17 @@
     var par = el('a', 'btn' + (c ? '' : ' principal'), c ? 'Parear de novo' : 'Conectar'); par.href = '#/conectar'; linha.append(par);
     bConexao.append(res, linha);
 
-    var bArq = el('section', 'bloco'); bArq.append(el('h2', '', 'Arquivos salvos'), el('p', 'nota', 'ZIPs e TXTs salvos em Download/Baixador. Obras privadas ficam dentro do app.'));
+    var bArq = el('section', 'bloco'); bArq.append(blocoTit('pasta', 'Arquivos salvos'), el('p', 'nota', 'ZIPs e TXTs salvos em Download/Baixador. Obras privadas ficam dentro do app.'));
     var vArq = el('a', 'btn', 'Ver arquivos salvos'); vArq.href = '#/arquivos'; bArq.append(vArq);
-    var bArm = el('section', 'bloco'); bArm.append(el('h2', '', 'Armazenamento'));
+    var bArm = el('section', 'bloco'); bArm.append(blocoTit('dados', 'Armazenamento'));
     var uso = el('p', 'nota', 'Calculando…'); bArm.append(uso);
     try { var e = navigator.storage && navigator.storage.estimate ? await navigator.storage.estimate() : null; uso.textContent = e ? 'Em uso pelo app: ' + mb(e.usage) + '.' : 'O sistema não informa o uso.'; } catch (_) { uso.textContent = 'O sistema não informa o uso.'; }
 
-    var bComp = el('section', 'bloco'); bComp.append(el('h2', '', 'Qualidade dos downloads'));
+    var bComp = el('section', 'bloco'); bComp.append(blocoTit('imagem', 'Qualidade dos downloads'));
     var cb = el('input'); cb.type = 'checkbox'; cb.checked = lembrar('compacto') === '1'; cb.addEventListener('change', function () { guardar('compacto', cb.checked ? '1' : '0'); });
     var rot = el('label', 'linha'); rot.append(cb, document.createTextNode(' Imagens compactadas (menores, qualidade um pouco menor)'));
     bComp.append(rot, el('p', 'nota', 'Vale para os próximos downloads. As imagens do notebook nunca são alteradas; desligado, vem o original.'));
-    var bDados = el('section', 'bloco'); bDados.append(el('h2', '', 'Obras baixadas'));
+    var bDados = el('section', 'bloco'); bDados.append(blocoTit('livro', 'Obras baixadas'));
     var l2 = el('div', 'linha');
     var imp = el('button', 'btn', 'Importar ZIP do celular'); imp.type = 'button'; imp.title = 'Para ZIPs salvos em Download/Baixador (ou enviados por outro meio)';
     imp.addEventListener('click', function () { $('arquivos').click(); });
@@ -1167,7 +1331,7 @@
     });
     l2.append(imp, apagar); bDados.append(el('p', 'nota', 'Os ZIPs salvos em Download/Baixador não são apagados por aqui.'), l2);
 
-    var bPriv = el('section', 'bloco'); bPriv.append(el('h2', '', 'Área privada'));
+    var bPriv = el('section', 'bloco'); bPriv.append(blocoTit('cadeado', 'Área privada'));
     var stPriv = el('p', 'nota'), btPriv = el('button', 'btn', 'Abrir área privada'); btPriv.type = 'button';
     function pintarPriv() {
       var a = areaAberta(); btPriv.textContent = a ? 'Fechar área privada' : 'Abrir área privada';
@@ -1180,7 +1344,7 @@
       } catch (e) { Dialogo.avisar(mensagemErro(e), { titulo: 'Área privada' }); }
     });
     pintarPriv(); bPriv.append(stPriv, btPriv);
-    var bSobre = el('section', 'bloco'); bSobre.append(el('h2', '', 'Sobre'));
+    var bSobre = el('section', 'bloco'); bSobre.append(blocoTit('info', 'Sobre'));
     bSobre.append(el('p', 'nota', 'Versão ' + (window.APP_VERSAO === '__VERSAO__' ? 'de desenvolvimento' : window.APP_VERSAO) + '.'));
     var SZi = plugin('SalvarZip');
     if (SZi && SZi.infoApp) { var linhaApp = el('p', 'nota', ''); bSobre.append(linhaApp); SZi.infoApp().then(function (i) { linhaApp.textContent = 'Pacote ' + i.pacote + ' · versionCode ' + i.versionCode + ' · chave de assinatura ' + (i.assinatura || 'desconhecida') + '.'; }, function () {}); }
@@ -1281,10 +1445,10 @@
   async function telaTarefas(eu) {
     var tela = $('tela'); marcarAba('tarefas');
     if (!cfg()) { location.hash = '#/conectar'; return; }
-    tela.replaceChildren(el('h1', '', 'Tarefas do notebook'));
+    tela.replaceChildren(cabTela('Tarefas do notebook', 'Pedidos enviados e andamento'));
     var banner = el('p', 'msg'), oc = el('div', 'tarefa-oc'), lista = el('ul', 'lista'), acoes = el('div', 'linha-tarefas');
     banner.hidden = true;
-    acoes.append(btnLote('Buscar capítulos novos', '', function () { pedirTarefa('buscar_novos', {}, false); }), btnLote('Adicionar obra', '', folhaAdicionarObra));
+    acoes.append(tile('buscar', 'Buscar capítulos novos', function () { pedirTarefa('buscar_novos', {}, false); }), tile('adicionar', 'Adicionar obra', folhaAdicionarObra));
     tela.append(banner, oc, acoes, el('h2', '', 'Pedidos'), lista);
     var ultimo = null;
     function desenhar(j) {
@@ -1304,7 +1468,7 @@
         corpo.append(el('span', 'titulo', t.rotulo), el('span', 'nota', t.nome + (t.progresso && t.progresso.capitulo ? ' · ' + t.progresso.capitulo : '') + (t.mensagem ? ' — ' + t.mensagem : '')));
         li.append(corpo);
         if (t.ativo && t.estado !== 'cancelando') {
-          var b = el('button', 'acao perigo'); b.type = 'button'; b.setAttribute('aria-label', 'Cancelar ' + t.rotulo); b.textContent = '✕';
+          var b = el('button', 'acao perigo'); b.type = 'button'; b.setAttribute('aria-label', 'Cancelar ' + t.rotulo); b.append(icone('fechar'));
           b.addEventListener('click', async function () { if (await cancelarTarefa(t)) ciclo(true); });
           li.append(b);
         }
@@ -1374,7 +1538,7 @@
     var e = $('estado'), agora = Date.now();
     if (!cfg() || !e || !/ruim/.test(e.className) || agora - ultimaRecuperacao < 5000) return;
     if (/^#\/(conectar|ajustes|ler|obra|baixadas|tarefas|arquivos)/.test(location.hash || '')) return;
-    ultimaRecuperacao = agora; rotear();
+    ultimaRecuperacao = agora; cacheOnlineT = 0; rotear();
   }
   window.addEventListener('online', recuperar);
   document.addEventListener('visibilitychange', function () { if (!document.hidden) recuperar(); });

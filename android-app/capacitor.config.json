@@ -2,7 +2,7 @@
   "appId": "com.baixador.leitor",
   "appName": "Baixador Leitor",
   "webDir": "www",
-  "backgroundColor": "#10151c",
+  "backgroundColor": "#0a0c14",
   "server": { "androidScheme": "https" },
   "android": { "allowMixedContent": false }
 }
