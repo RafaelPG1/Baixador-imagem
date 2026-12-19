@@ -5,6 +5,13 @@
    Entra ANTES do leitor.js. Nenhuma chave de API aqui: só a chave de pareamento guardada pelo app. */
 (function () {
   'use strict';
+  /* Tela travada: o navegador não pode diminuir/ampliar a página (era isso que mostrava imagens a mais e desalinhava) nem deslizá-la de lado.
+     O zoom de dois dedos é do próprio leitor (leitor.js): só amplia e volta ao padrão. Fica aqui porque leitor.html/css/js são cópias da web. */
+  (function travarTela() {
+    var v = 'width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=1, user-scalable=no', m = document.querySelector('meta[name="viewport"]');
+    if (m) m.setAttribute('content', v); else { m = document.createElement('meta'); m.name = 'viewport'; m.content = v; document.head.appendChild(m); }
+    var st = document.createElement('style'); st.textContent = 'html,body{overflow-x:hidden;overscroll-behavior-x:none;touch-action:pan-y}'; document.head.appendChild(st);
+  })();
   var nativoFetch = window.fetch.bind(window);
   var CHAVE_CFG = 'baixador-conexao', PREF = '/__ler/';
   var enc = encodeURIComponent;

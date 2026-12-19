@@ -319,3 +319,16 @@ body dialog.dlg .dlg-acoes button.dlg-ok.dlg-perigo { background: var(--erro); c
 .ferr-botoes.tres .btn { padding: 0 6px; font-size: .8rem; }
 
 .fixa-baixo .linha .btn { padding: 0 10px; font-size: .86rem; white-space: nowrap; }
+
+/* cabeçalho da lista de pedidos (título + Limpar) */
+.sec-cab { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 22px 2px 12px; }
+.sec-cab h2 { margin: 0; font-size: .78rem; font-weight: 800; letter-spacing: .09em; text-transform: uppercase; color: var(--suave); }
+.sec-cab .btn { min-height: 36px; padding: 0 14px; font-size: .8rem; }
+.sec-cab .btn svg.ic { width: 16px; height: 16px; }
+
+/* lido */
+.chip.lido { background: rgb(111 143 255 / .16); color: #a9bcff; }
+.sel-corpo { display: grid; gap: 6px; min-width: 0; }
+.ferr-botoes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.ferr-botoes.tres { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.ferr-botoes .btn { min-width: 0; padding: 0 10px; font-size: .84rem; white-space: normal; line-height: 1.15; text-align: center; }

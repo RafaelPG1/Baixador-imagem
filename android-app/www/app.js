@@ -357,8 +357,7 @@
     var a = el('a', 'capa'); a.href = href; a.style.setProperty('--cor', corObra(nome));
     var q = el('div', 'capa-quadro'), img = capaObra(nome, blob); var nm = el('span', 'capa-nome'); nm.append(el('span', 'capa-nome-t', nome)); q.append(img, nm);
     if (badge) { var b = el('span', 'capa-badge'); b.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>'; b.append(document.createTextNode(badge)); q.append(b); }
-    var m = el('div', 'capa-meta'), barra = el('span', 'mini-barra'), i = el('i'); i.style.width = Math.round(proporcao * 100) + '%'; barra.append(i);
-    m.append(el('span', 'capa-sub', sub), barra); a.append(q, m);
+    var m = el('div', 'capa-meta'); m.append(el('span', 'capa-sub', sub)); a.append(q, m);
     return { a: a, img: img };
   }
   function esqueletoGrade() {
@@ -366,6 +365,11 @@
     var g = el('div', 'capas'); g.style.marginTop = '14px';
     for (var i = 0; i < 6; i++) { var a = el('div', 'capa sk'), m = el('div', 'capa-meta'); m.append(el('i'), el('i')); a.append(el('div', 'capa-img'), m); g.append(a); }
     d.append(g); return d;
+  }
+  /* Lido: o leitor marca 'lido:<id>' ao chegar ao fim (e o histórico sincroniza); também vale ter parado na última página. */
+  function lidoLocal(id, paginas) {
+    if (lembrar('lido:' + id) === '1') return true;
+    var p = lembrar('pos:' + id); return p !== null && p !== '' && paginas > 0 && Number(p) >= paginas - 1;
   }
   function chip(texto, tipo) { return el('span', 'chip' + (tipo ? ' ' + tipo : ''), texto); }
   function capaObra(nome, blob) {
@@ -921,6 +925,7 @@
         var s = el('span', 'cap-s');
         s.append(el('span', '', c.imagens + ' pág.'), e === 'concluido' ? chip('Traduzido', 'ok') : e === 'incompleto' ? chip('Tradução parcial · ' + c.incompleta + (c.incompleta === 1 ? ' fala' : ' falas') + ' sem traduzir', 'aviso') : chip('Só original'));
         if (loc) s.append(loc.traduzido || !c.traduzido ? chip('No celular', 'info') : chip('Tradução nova', 'aviso'));
+        if (modoSel && lidoLocal(c.rel, c.imagens)) s.append(chip('Lido', 'lido'));
         a.append(el('span', 'cap-t', c.rotulo || c.rel), s); li.append(a);
         if (!modoSel && e === 'concluido') {                   // download individual do capítulo traduzido
           var jaTem = TR.localServe(loc), b = el('button', 'acao'); b.type = 'button';
@@ -928,11 +933,6 @@
           b.disabled = jaTem || naFila(c.rel); b.dataset.rel = c.rel;
           b.addEventListener('click', function () { rodar([c], 'offline'); });
           li.append(b);
-          if (!loc) {                                          // TXT só nos capítulos que ainda NÃO estão baixados no celular
-            var bt = el('button', 'acao txt', 'TXT'); bt.type = 'button'; bt.title = 'Salvar as falas traduzidas em TXT'; bt.setAttribute('aria-label', 'Salvar TXT: ' + (c.rotulo || c.rel));
-            bt.addEventListener('click', function () { bt.disabled = true; pedirTxt(nome, c, false).then(function () { bt.disabled = false; }); });
-            li.append(bt);
-          }
         }
         ul.append(li);
       });
@@ -1163,12 +1163,14 @@
         if (sel) {                                              // modo seleção: marcar capítulos para excluir juntos
           var li0 = el('li', 'item'), lb = el('label', 'cap sel'), cx = el('input'); cx.type = 'checkbox'; cx.checked = sel.has(c.id); 
           cx.addEventListener('change', function () { if (cx.checked) sel.add(c.id); else sel.delete(c.id); desenharBarra(vis); });
-          var tx = el('span', 'cap-t', c.rotulo || c.id); lb.append(cx, tx); li0.append(lb); ul.append(li0); return;
+          var tx = el('span', 'cap-t', c.rotulo || c.id), corpoSel = el('span', 'sel-corpo'); corpoSel.append(tx);
+          if (lidoLocal(c.id, c.paginas)) { var sl = el('span', 'cap-s'); sl.append(chip('Lido', 'lido')); corpoSel.append(sl); }
+          lb.append(cx, corpoSel); li0.append(lb); ul.append(li0); return;
         }
         var li = el('li', 'item'); var a = el('a', 'cap'); a.href = 'leitor.html?c=' + enc(c.id);
         var pos = lembrar('pos:' + c.id), s = el('span', 'cap-s');
         s.append(el('span', '', c.paginas + ' pág.'), !c.traduzido ? chip('Só original') : c.traducaoCompleta === false ? chip('Tradução parcial', 'aviso') : chip('Traduzido', 'ok'));
-        if (pos) s.append(el('span', '', 'parou na pág. ' + (Number(pos) + 1)));
+        if (lidoLocal(c.id, c.paginas)) s.append(chip('Lido', 'lido')); else if (pos) s.append(el('span', '', 'parou na pág. ' + (Number(pos) + 1)));
         a.append(el('span', 'cap-t', c.rotulo || c.id), s);
         var x = el('button', 'acao perigo'); x.type = 'button'; x.append(icone('lixo')); x.setAttribute('aria-label', 'Excluir ' + (c.rotulo || c.id)); x.title = 'Excluir este capítulo do celular';
         x.addEventListener('click', async function () {
@@ -1180,7 +1182,18 @@
     }
     function desenharBarra(vis) {
       barra.replaceChildren();
-      if (!sel) { var b0 = el('button', 'btn'); b0.type = 'button'; rot(b0, 'selecionar', 'Selecionar capítulos'); b0.addEventListener('click', function () { sel = new Set(); desenhar(); }); barra.append(b0); return; }
+      if (!sel) {
+        var b0 = el('button', 'btn'); b0.type = 'button'; rot(b0, 'selecionar', 'Selecionar capítulos'); b0.addEventListener('click', function () { sel = new Set(); desenhar(); });
+        var lidos = caps.filter(function (c) { return lidoLocal(c.id, c.paginas); }), bL = el('button', 'btn perigo'); bL.type = 'button';
+        rot(bL, 'lixo', 'Excluir lidos' + (lidos.length ? ' (' + lidos.length + ')' : '')); bL.disabled = !lidos.length;
+        bL.addEventListener('click', async function () {
+          var nomes = lidos.map(function (c) { return c.rotulo || c.id; }), resumo = nomes.length > 8 ? nomes.slice(0, 8).join(', ') + ' … e mais ' + (nomes.length - 8) : nomes.join(', ');
+          if (!(await Dialogo.confirmar(resumo + '\nSó as cópias baixadas são apagadas; os capítulos não lidos e o notebook não são afetados.', { titulo: 'Excluir ' + lidos.length + (lidos.length === 1 ? ' capítulo lido' : ' capítulos lidos') + ' do celular?', ok: 'Excluir', perigo: true }))) return;
+          for (var i = 0; i < lidos.length; i++) await apagarCapitulo(lidos[i].id);
+          await limparObrasVazias(); aviso(lidos.length + (lidos.length === 1 ? ' capítulo lido excluído.' : ' capítulos lidos excluídos.')); rotear();
+        });
+        var par = el('div', 'ferr-botoes'); par.append(b0, bL); barra.append(par); return;
+      }
       var n = sel.size, todos = vis.length > 0 && vis.every(function (c) { return sel.has(c.id); });
       var bt = el('button', 'btn', todos ? 'Limpar' : 'Selecionar todos'); bt.type = 'button'; bt.addEventListener('click', function () { if (todos) vis.forEach(function (c) { sel.delete(c.id); }); else vis.forEach(function (c) { sel.add(c.id); }); desenhar(); });
       var bx = el('button', 'btn perigo', n ? 'Excluir ' + n : 'Excluir'); bx.type = 'button'; bx.disabled = !n;
@@ -1449,8 +1462,20 @@
     var banner = el('p', 'msg'), oc = el('div', 'tarefa-oc'), lista = el('ul', 'lista'), acoes = el('div', 'linha-tarefas');
     banner.hidden = true;
     acoes.append(tile('buscar', 'Buscar capítulos novos', function () { pedirTarefa('buscar_novos', {}, false); }), tile('adicionar', 'Adicionar obra', folhaAdicionarObra));
-    tela.append(banner, oc, acoes, el('h2', '', 'Pedidos'), lista);
-    var ultimo = null;
+    var secCab = el('div', 'sec-cab'), bLimpar = el('button', 'btn suave'); bLimpar.type = 'button'; rot(bLimpar, 'lixo', 'Limpar'); bLimpar.hidden = true;
+    secCab.append(el('h2', '', 'Pedidos'), bLimpar);
+    tela.append(banner, oc, acoes, secCab, lista);
+    var ultimo = null, semNotebook = false, IDADE_MAX = 60 * 60 * 1000;
+    /* Só esconde da lista deste celular; nada é apagado no notebook. Já terminada some se: o notebook está inacessível (offline/desconectado), passou 1 hora, ou foi limpa no botão. */
+    function limpas() { return lerLista('tarefas-limpas'); }
+    function escondida(t, off, jaLimpas) {
+      if (t.ativo) return false;
+      if (jaLimpas.indexOf(t.id) >= 0) return true;
+      if (t.local) return false;                              // pedido que não chegou ao notebook continua visível até ser limpo
+      if (off) return true;
+      var c = t.criado ? (t.criado > 1e11 ? t.criado : t.criado * 1000) : 0;
+      return !!c && Date.now() - c > IDADE_MAX;
+    }
     function desenhar(j) {
       oc.replaceChildren();
       if (j) {
@@ -1461,7 +1486,9 @@
         });
       }
       lista.replaceChildren();
-      var itens = CMD.visao(filaLocal(), j ? j.comandos : [], areaAberta());
+      var off = semNotebook || navigator.onLine === false, jl = limpas();
+      var itens = CMD.visao(filaLocal(), j ? j.comandos : [], areaAberta()).filter(function (t) { return !escondida(t, off, jl); });
+      bLimpar.hidden = !itens.some(function (t) { return !t.ativo; });
       if (!itens.length) lista.append(vazio('Nenhum pedido', 'Peça uma busca, uma obra nova ou uma tradução; o andamento aparece aqui.'));
       itens.forEach(function (t) {
         var li = el('li', 'item tarefa ' + t.estado), corpo = el('div', 'corpo');
@@ -1475,12 +1502,17 @@
         lista.append(li);
       });
     }
+    bLimpar.addEventListener('click', function () {
+      var jl = limpas(), atuais = CMD.visao(filaLocal(), ultimo ? ultimo.comandos : [], areaAberta()).filter(function (t) { return !t.ativo; }).map(function (t) { return t.id; });
+      guardar('tarefas-limpas', JSON.stringify(jl.concat(atuais).slice(-300)));
+      desenhar(ultimo); aviso('Lista limpa.');
+    });
     var rodando = false;
     async function ciclo(unico) {
       if (!vivo(eu) || rodando) return; rodando = true;
       var j = null;
-      try { j = await estadoComandos(); banner.hidden = true; ultimo = j; }
-      catch (e) { banner.textContent = indisponivel(e) ? 'Notebook indisponível (desligado ou sem rede). Pedidos novos ficam guardados neste celular e seguem sozinhos quando ele voltar.' : mensagemErro(e); banner.hidden = false; }
+      try { j = await estadoComandos(); banner.hidden = true; ultimo = j; semNotebook = false; }
+      catch (e) { semNotebook = true; banner.textContent = indisponivel(e) ? 'Notebook indisponível (desligado ou sem rede). Pedidos novos ficam guardados neste celular e seguem sozinhos quando ele voltar.' : mensagemErro(e); banner.hidden = false; }
       if (j) await enviarFilaLocal();
       rodando = false;
       if (!vivo(eu)) return;
