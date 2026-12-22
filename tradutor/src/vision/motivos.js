@@ -23,6 +23,7 @@ export const MOTIVOS = {
   'recorte-invalido': 'o recorte do balão para apagar ficou inválido',
   'apagado-maior-que-o-texto': 'apagar a região levaria mais que o texto (podia borrar o desenho)',
   'apagado-maior-que-o-balao': 'apagar a região levaria mais que o interior do balão (podia borrar o desenho)',
+  'encosta-no-contorno': 'o texto encosta no contorno do balão e não dá para apagar sem mutilar o traço',
   'caixa-fora-do-balao': 'a caixa do texto não está inteira dentro do balão',
 };
 

@@ -7,7 +7,7 @@ import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import sharp from 'sharp';
-import { incorporarTextosDoModelo } from '../src/vision/texto-modelo.js';
+import { caixaPertenceAoPoligono, ganhoMaterial, incorporarTextosDoModelo } from '../src/vision/texto-modelo.js';
 import { detectText } from '../src/vision/textstage.js';
 import { ocrChapter } from '../src/vision/ocr.js';
 
@@ -34,14 +34,62 @@ test('extensão que sai do balão, ou cresce mais de 8× o texto atual, é recus
   assert.deepEqual(grande.texts[0].bbox, [150, 120, 100, 30]); assert.equal(grande.descartes[0].motivo, 'extensao-do-modelo-grande-demais');
 });
 
-test('bloco do modelo dentro do balão sem nenhum texto ali vira texto novo do balão (balloon_text, ou narration em narração); fora do balão é recusado', () => {
+test('bloco do modelo dentro do balão sem nenhum texto ali vira texto novo do balão (balloon_text, ou narration em narração); fora do balão NÃO some: vira model_text (lido e traduzido, sem balão)', () => {
   const p = pagina([bal(1, 100, 100, 400, 200, 'balloon', []), bal(2, 100, 400, 400, 100, 'narration', [])], []);
   const r = incorporarTextosDoModelo(p, [tb(150, 140, 200, 60), tb(150, 420, 200, 50), tb(450, 250, 100, 60)]);
-  assert.deepEqual(r.texts.map((t) => [t.id, t.kind, t.balloonId, t.detector]), [[1, 'balloon_text', 1, 'modelo'], [2, 'narration', 2, 'modelo']]);
-  assert.deepEqual(r.balloons.map((b) => b.textIds), [[1], [2]]);
+  assert.deepEqual(r.texts.map((t) => [t.id, t.kind, t.balloonId ?? null, t.detector]), [[1, 'balloon_text', 1, 'modelo'], [2, 'narration', 2, 'modelo'], [3, 'model_text', null, 'modelo']]);
+  assert.deepEqual(r.balloons.map((b) => b.textIds), [[1], [2]], 'o model_text não é do balão: a limpeza nunca o apaga');
   assert.deepEqual(p.balloons[0].textIds, [], 'a página original não foi alterada');
-  assert.equal(r.stats.adicionados, 2); assert.equal(r.stats.recusados, 1);
-  assert.equal(r.descartes[0].motivo, 'texto-do-modelo-sai-do-balao');
+  assert.equal(r.stats.adicionados, 2); assert.equal(r.stats.recuperados, 1); assert.equal(r.stats.novos, 1); assert.equal(r.stats.recusados, 0);
+  assert.equal(r.descartes[0].motivo, 'texto-do-modelo-sai-do-balao'); assert.equal(r.descartes[0].recuperado, 'model_text');
+});
+
+// ---- Contenção tolerante (Implementação 1): o polígono clássico torto não pode esconder fala que o modelo achou ----------------------------------
+const elipse = (cx, cy, rx, ry, n = 40) => Array.from({ length: n }, (_, i) => [cx + rx * Math.cos((2 * Math.PI * i) / n), cy + ry * Math.sin((2 * Math.PI * i) / n)]);
+test('balão oval: os 4 cantos do bloco (4 linhas centradas) caem fora do polígono mas o texto está dentro → a extensão é aceita por amostragem', () => {
+  const oval = { id: 1, kind: 'balloon', bbox: [100, 100, 400, 200], polygon: elipse(300, 200, 200, 100), textIds: [1] };
+  const bloco = [160, 135, 280, 130]; // cantos a ~(0,0,…): (160,135) está fora da elipse; o conteúdo cabe
+  assert.equal(caixaPertenceAoPoligono(oval.polygon, bloco), true);
+  const p = pagina([oval], [txt(1, [200, 165, 200, 30])]);
+  const r = incorporarTextosDoModelo(p, [tb(...bloco)]);
+  assert.deepEqual(r.texts[0].bbox, [160, 135, 280, 130]); assert.equal(r.stats.estendidos, 1); assert.equal(r.stats.recusados, 0);
+});
+test('bloco que de fato sai do balão continua recusado pela amostragem (metade fora)', () => {
+  assert.equal(caixaPertenceAoPoligono(poly(100, 100, 400, 200), [150, 120, 300, 200]), false);
+  assert.equal(caixaPertenceAoPoligono(poly(100, 100, 400, 200), [100, 100, 400, 200]), true, 'a caixa igual ao polígono (cantos na borda) pertence');
+  assert.equal(caixaPertenceAoPoligono(poly(100, 100, 400, 200), [101, 99, 398, 202]), true, 'a 2 px do contorno: tolerância');
+});
+test('polígono clássico torto (faixa fina) com balão do modelo (bubble) por cima: a segunda prova aceita a extensão, sem bubble recusa e registra', () => {
+  const faixa = { id: 1, kind: 'balloon', bbox: [100, 100, 400, 200], polygon: [[290, 100], [310, 100], [310, 300], [290, 300]], textIds: [1] };
+  const bloco = tb(150, 120, 300, 130);
+  const p = pagina([faixa], [txt(1, [200, 160, 200, 40])]);
+  const sem = incorporarTextosDoModelo(p, [bloco]);
+  assert.deepEqual(sem.texts[0].bbox, [200, 160, 200, 40]); assert.equal(sem.stats.recusados, 1); assert.equal(sem.descartes[0].motivo, 'extensao-do-modelo-sai-do-balao');
+  const com = incorporarTextosDoModelo(p, [{ classe: 'bubble', score: 0.9, bbox: [90, 90, 420, 220] }, bloco]);
+  assert.deepEqual(com.texts[0].bbox, [150, 120, 300, 130]); assert.equal(com.stats.estendidos, 1); assert.equal(com.stats.recusados, 0);
+  const longe = incorporarTextosDoModelo(p, [{ classe: 'bubble', score: 0.9, bbox: [600, 600, 100, 100] }, bloco]);
+  assert.equal(longe.stats.recusados, 1, 'bubble que não é o balão clássico não vale como prova');
+});
+test('bloco do modelo que só tem a folga em volta do texto (sem linha nova) não desloca o recorte do OCR, mesmo com os cantos fora do polígono; é registrado como "sem ganho"', () => {
+  const ovalApertado = { id: 1, kind: 'balloon', bbox: [100, 130, 400, 140], polygon: elipse(300, 200, 200, 70), textIds: [1] };
+  const p = pagina([ovalApertado], [txt(1, [170, 150, 260, 100])]);
+  const r = incorporarTextosDoModelo(p, [tb(158, 138, 284, 124)]); // 12 px de folga por lado: cantos fora da elipse
+  assert.deepEqual(r.texts[0].bbox, [170, 150, 260, 100]); assert.equal(r.stats.estendidos, 0); assert.equal(r.stats.recusados, 0);
+  assert.equal(r.descartes[0].motivo, 'extensao-do-modelo-sem-ganho');
+  assert.equal(ganhoMaterial([170, 150, 260, 100], [170, 120, 260, 130]), true, 'uma linha a mais em cima (30 px) é ganho');
+  assert.equal(ganhoMaterial([170, 150, 260, 100], [158, 138, 284, 124]), false);
+  assert.equal(ganhoMaterial([170, 150, 260, 100], [170, 150, 260, 120], 0.5), true, 'o limite escala com a largura da página');
+});
+test('o centro do bloco cai fora do polígono torto mas um texto do balão o cobre: o dono é o balão desse texto (não "já coberto" em silêncio)', () => {
+  const faixa = { id: 1, kind: 'balloon', bbox: [100, 100, 400, 200], polygon: [[100, 100], [140, 100], [140, 300], [100, 300]], textIds: [1] };
+  const p = pagina([faixa], [txt(1, [280, 190, 140, 60])]);
+  const r = incorporarTextosDoModelo(p, [{ classe: 'bubble', score: 0.9, bbox: [90, 90, 420, 220] }, tb(250, 150, 220, 130)]);
+  assert.deepEqual(r.texts[0].bbox, [250, 150, 220, 130]); assert.equal(r.stats.estendidos, 1);
+});
+test('sem duplicar: duas detecções do mesmo bloco fora do balão geram UM model_text; texto já achado ali não gera outro', () => {
+  const p = pagina([bal(1, 100, 100, 100, 50, 'balloon', [])], []);
+  const r = incorporarTextosDoModelo(p, [tb(600, 600, 100, 40), tb(605, 602, 100, 40)]);
+  assert.equal(r.texts.filter((t) => t.kind === 'model_text').length, 1);
 });
 
 test('texto que o recorte atual já cobre inteiro não muda nada (nem conta como extensão)', () => {

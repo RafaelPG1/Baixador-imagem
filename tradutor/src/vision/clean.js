@@ -13,10 +13,11 @@ import { MARGEM } from './regiao.js';
 import { MOTIVOS_DE_LEITURA } from './leitura-suspeita.js';
 import { planejarSobreposicao } from './sobreposicao.js';
 import { SEM_EXIBICAO, mensagemDaExibicao, mensagemDaLimpeza } from './motivos.js';
-import { TETO_APAGADO, autorizarLimpeza, autorizarMetadeSeguinte, caixaNoBalao, exigirAutorizacao, modoDeAutorizacao } from './autorizacao.js';
+import { TETO_APAGADO, autorizarLimpeza, autorizarLimpezaTextoModelo, autorizarMetadeSeguinte, caixaNoBalao, exigirAutorizacao, modoDeAutorizacao } from './autorizacao.js';
 import { createDetectorDeBaloes } from './baloes-modelo.js';
 import { baloesSemPoligono, validarBaloes } from './validar-baloes.js';
 
+const LIMITE_TOCANDO_CONTORNO = 100; // px de máscara colados no contorno protegido; medido em 12 capítulos reais: 95% das limpezas tocam <40; mutiladas ou com letra pela metade tocam >=140
 const LIMITE_APAGADO = 0.5; // fração do miolo do balão; acima disso a limpeza é recusada (não calibrado com páginas reais)
 const median = (a) => { const s = Float64Array.from(a).sort(); return s.length ? s[s.length >> 1] : 0; };
 const lumaOf = (c) => (299 * c[0] + 587 * c[1] + 114 * c[2]) / 1000;
@@ -176,6 +177,36 @@ export function cleanUnit({ rgb, W, H, polygon, polygons = [polygon], bbox, patc
   const protegido = new Uint8Array(rw * rh);
   if (!corCont) { for (const i of idxFaixa) protegido[i] = 1; }
   else if (Math.abs(lumaOf(corCont) - med) > 40) { for (const i of idxFaixa) if (Math.max(...rgbR(i).map((v, c) => Math.abs(v - corCont[c]))) < 45) protegido[i] = 1; }
+  // Polígono que entra no balão (o do modelo costuma ficar alguns px por dentro) deixa o traço do contorno FORA dele: sem isto o contorno ficava
+  // sem proteção e a limpeza o roía (fio cinza com falhas). Fora do polígono, até MARGEM px e fora da caixa do texto, o que tem cor de contorno
+  // (a cor da faixa, ou a dos pixels escuros do anel de fora) também é protegido; nada que o OCR leu fica ali.
+  {
+    const foraTexto = (i) => { const x = i % rw, y = Math.floor(i / rw); return x < tx0 || x >= tx1 || y < ty0 || y >= ty1; };
+    const dil = dilate(filled, rw, rh, MARGEM), ring = [];
+    for (let i = 0; i < dil.length; i++) if (dil[i] && !filled[i] && foraTexto(i)) ring.push(i);
+    if (ring.length >= 12) {
+      let cor = corCont && Math.abs(lumaOf(corCont) - med) > 40 ? corCont : null;
+      if (!cor) {
+        const ord = ring.slice().sort((a, b) => Math.abs(luma[b] - med) - Math.abs(luma[a] - med)).slice(0, Math.max(6, Math.floor(ring.length * 0.35)));
+        const c = [0, 1, 2].map((k) => median(ord.map((i) => rgbR(i)[k])));
+        if (Math.abs(lumaOf(c) - med) > 40) cor = c;
+      }
+      if (cor) {
+        const cora = (i) => Math.max(...rgbR(i).map((v, k) => Math.abs(v - cor[k]))) < 45;
+        const fila = [];
+        for (const i of ring) if (cora(i)) { protegido[i] = 1; fila.push(i); }
+        // o contorno segue por dentro da caixa do texto (onde a letra que passou do polígono também seria "traço"): só o que liga ao contorno de fora
+        while (fila.length) {
+          const i = fila.pop(), x = i % rw, y = Math.floor(i / rw);
+          for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+            const nx = x + dx, ny = y + dy, j = ny * rw + nx;
+            if (nx < 0 || ny < 0 || nx >= rw || ny >= rh || protegido[j] || filled[j] || !dil[j] || !cora(j)) continue;
+            protegido[j] = 1; fila.push(j);
+          }
+        }
+      }
+    }
+  }
   // texto que passou do polígono: tinta fora do balão, junto da caixa lida, também é do texto
   const seed = Uint8Array.from(ink);
   const regiaoOk = dilate(filled, rw, rh, MARGEM);
@@ -194,6 +225,9 @@ export function cleanUnit({ rgb, W, H, polygon, polygons = [polygon], bbox, patc
   // Região permitida = dentro do balão + MARGEM px do contorno. Fora dela nada é apagado, mesmo que pareça traço de letra (arte).
   const permitido = Uint8Array.from(dilate(filled, rw, rh, MARGEM));
   if (edgeRect) for (let y = edgeRect[1]; y < edgeRect[3]; y++) for (let x = edgeRect[0]; x < edgeRect[2]; x++) permitido[y * rw + x] = 1;
+  // O antialias do contorno (cinza entre o traço e o fundo) não tem a cor do contorno nem é protegido, e era pintado: o contorno do balão virava um fio
+  // cinza com falhas (visível em quase todo balão oval limpo). Pixel colado (2 px) no contorno protegido fica como está.
+  const colado = dilate(protegido, rw, rh, 2);
   {
     const sp = [...seed.keys()].filter((i) => seed[i] && interior[i]);
     const corT = sp.length ? [0, 1, 2].map((c) => median(sp.map((i) => rgbR(i)[c]))) : null;
@@ -201,17 +235,47 @@ export function cleanUnit({ rgb, W, H, polygon, polygons = [polygon], bbox, patc
     for (let i = 0; i < anel.length; i++) {
       if (!anel[i]) continue;
       if (edgeRect && (i % rw) >= edgeRect[0] && (i % rw) < edgeRect[2] && Math.floor(i / rw) >= edgeRect[1] && Math.floor(i / rw) < edgeRect[3]) continue;
-      permitido[i] = corT && dc(i, corT) < 110 && (!corCont || dc(i, corCont) >= 45) ? 1 : 0;
+      permitido[i] = corT && dc(i, corT) < 110 && (!corCont || dc(i, corCont) >= 45) && !colado[i] ? 1 : 0;
     }
   }
   const reg = new Uint8Array(rw * rh * 3);
   for (let y = 0; y < rh; y++) reg.set(rgb.subarray(((ry + y) * W + rx) * 3, ((ry + y) * W + rx + rw) * 3), y * rw * 3);
   const ap = apagar({ reg, rw, rh, seed, zone, permitido, protegido, fonteRuim: anel, lado: filled });
+  // A limpeza nunca passa de 10 px da caixa lida (semente = caixa ±5, mais o halo de ≤5): além disso o que a máscara alcançou foi contorno, cauda ou arte ligados ao texto.
+  for (let y = 0; y < rh; y++) for (let x = 0; x < rw; x++) {
+    const X = rx + x, Y = ry + y;
+    if (ap.mask[y * rw + x] && (X < bbox[0] - 10 || X >= bbox[0] + bbox[2] + 10 || Y < bbox[1] - 10 || Y >= bbox[1] + bbox[3] + 10)) ap.mask[y * rw + x] = 0;
+  }
+  // Mancha da máscara que não encosta na caixa lida (±3 px) não é texto: é contorno/arte que a zona de limpeza alcançou (ex.: quina do contorno junto da cauda). Não pinta.
+  {
+    const bx0 = bbox[0] - rx - 3, by0 = bbox[1] - ry - 3, bx1 = bbox[0] + bbox[2] - rx + 3, by1 = bbox[1] + bbox[3] - ry + 3, vis = new Uint8Array(rw * rh);
+    for (let s0 = 0; s0 < vis.length; s0++) {
+      if (!ap.mask[s0] || vis[s0]) continue;
+      const comp = [s0], pilha = [s0]; vis[s0] = 1; let toca = false;
+      while (pilha.length) {
+        const i = pilha.pop(), x = i % rw, y = (i - x) / rw;
+        if (x >= bx0 && x < bx1 && y >= by0 && y < by1) toca = true;
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+          const nx = x + dx, ny = y + dy, j = ny * rw + nx;
+          if (nx < 0 || ny < 0 || nx >= rw || ny >= rh || vis[j] || !ap.mask[j]) continue;
+          vis[j] = 1; comp.push(j); pilha.push(j);
+        }
+      }
+      if (!toca) for (const i of comp) ap.mask[i] = 0;
+    }
+  }
   // Letra que atravessa o contorno: o vão que ela abriu no contorno (fecho morfológico) é refeito só com as cores do contorno.
   const fecho = erode(dilate(protegido, rw, rh, 4), rw, rh, 4), vao = new Uint8Array(rw * rh);
   let nVao = 0;
   for (let i = 0; i < vao.length; i++) if (fecho[i] && !protegido[i] && ap.mask[i]) { vao[i] = 1; nVao++; }
   const contorno = nVao ? inpaint(reg, rw, rh, Uint8Array.from(protegido, (v) => (v ? 0 : 1))) : null;
+  // A máscara encostada no contorno protegido (letra que o atravessa, ponta de espinho que entrou na caixa do texto) não se separa com segurança do traço do
+  // contorno pela cor: apagar mutila o contorno ou deixa letra pela metade. Dúvida: o original fica e a tradução vai por cima.
+  {
+    const perto = dilate(protegido, rw, rh, 1); let nTocando = 0;
+    for (let i = 0; i < perto.length; i++) if (ap.mask[i] && perto[i]) nTocando++;
+    if (nTocando >= LIMITE_TOCANDO_CONTORNO) return { empty: true, duvida: true, motivo: 'encosta-no-contorno' };
+  }
   // Dúvida (fora de balão cortado na borda, cujo miolo é pequeno): se o apagado passa de metade do miolo do balão, não é só texto (arte, fundo todo "traço"): nada é pintado e o original fica.
   let nInterior = 0, nApagado = 0;
   for (let i = 0; i < interior.length; i++) { if (interior[i]) nInterior++; if (ap.mask[i]) nApagado++; }
@@ -418,6 +482,17 @@ export async function cleanChapter({ results3, ocrFile, translationFile, outDir,
         stats.cleaned++; stats.forced++;
         out.units.push({ id: t.id, mode: 'texto', flag, join: null, reason, limpeza: { feita: true, forcada: true, categoria: reason, mensagem: 'O original foi apagado só dentro da caixa do texto lido (limpeza forçada) e a tradução escrita no lugar.' }, exibicao: { visivel: true, forma: 'limpa-e-reescrita', mensagem: mensagemDaExibicao('limpa-e-reescrita') }, autorizacao: resumoAut(), box: c.box, bg: c.bg, ink: c.ink, stroke: c.stroke, fontMax: c.fontMax, lines: c.lines, upper: upperRatio(t.source) >= 0.8 });
       };
+      if (o?.kind === 'model_text' && o.balloonId == null) { // texto do modelo: limpeza só no fundo liso, dentro da caixa lida (ver autorizarLimpezaTextoModelo)
+        const A = await load(page);
+        aut = A ? autorizarLimpezaTextoModelo({ unidade: o, traducao: t, modo, lang, W: A.W, H: A.H }) : { ok: false };
+        if (!aut.ok) { if (aut.motivo && aut.motivo !== 'fora-de-balao') await recusar('duvida', aut.motivo, aut.detalhe); else await recusar('fora-de-balao', undefined, aut.detalhe); continue; }
+        const patch = patches.get(page.file) ?? patches.set(page.file, new Uint8Array(A.W * A.H * 4)).get(page.file);
+        const c = cleanForce({ rgb: A.rgb, W: A.W, H: A.H, bbox: o.bbox, patch, lineHint: String(o.text ?? '').split('\n').filter(Boolean).length || 1, autorizacao: aut, soPlano: true });
+        if (c.empty) { await recusar('fora-de-balao', undefined, `limpeza do texto do modelo recusada: ${c.reason}`); continue; }
+        stats.cleaned++; stats.forced++;
+        out.units.push({ id: t.id, mode: 'texto', flag, join: null, reason: 'texto-do-modelo', limpeza: { feita: true, forcada: true, categoria: 'texto-do-modelo', mensagem: 'O original foi apagado só dentro da caixa do texto lido, sobre fundo liso dentro do balão do modelo, e a tradução escrita no lugar.' }, exibicao: { visivel: true, forma: 'limpa-e-reescrita', mensagem: mensagemDaExibicao('limpa-e-reescrita') }, autorizacao: resumoAut(), box: c.box, bg: c.bg, ink: c.ink, stroke: c.stroke, fontMax: c.fontMax, lines: c.lines, upper: upperRatio(t.source) >= 0.8 });
+        continue;
+      }
       if (!o || !['balloon', 'narration'].includes(o.kind) || o.balloonId == null) { await recusar('fora-de-balao'); continue; } // sem balão clássico: o modelo e as falas separadas também caem aqui
       const balloon = page.balloons.find((b) => b.id === o.balloonId);
       const A = await load(page);

@@ -22,6 +22,7 @@ const scale = (page, k) => {
   }
   for (const t of page.texts) t.bbox = t.bbox.map(s);
   for (const d of page.descartes?.baloes ?? []) { d.bbox = d.bbox.map(s); if (d.area) d.area = Math.round(d.area / (k * k)); }
+  for (const d of page.descartes?.largos ?? []) { d.bbox = d.bbox.map(s); d.poligono = d.poligono.map(([x, y]) => [s(x), s(y)]); d.area = Math.round(d.area / (k * k)); }
   return page;
 };
 

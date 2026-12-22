@@ -91,7 +91,9 @@ test('cleanUnit: espinhos do contorno dentro do polígono não entram na caixa d
   // espinhos pretos de 30 px saindo do contorno para dentro, na altura do texto
   for (let y = 100; y < 200; y += 4) { rect(rgb, 52, y, 30, 2, [0, 0, 0]); rect(rgb, 318, y, 30, 2, [0, 0, 0]); }
   const c = cleanUnit({ rgb, W, H, polygon: poly, bbox: [60, 100, 280, 100], patch: new Uint8Array(W * H * 4) , autorizacao: reciboParaTeste() });
-  assert.ok(c.box[0] >= 80 && c.box[0] + c.box[2] <= 320, `caixa ${c.box} invade os espinhos`);
+  // com a caixa do texto encostada nos espinhos a máscara toca o contorno: a limpeza é recusada (dúvida); se for feita, a caixa não invade os espinhos
+  if (c.empty) assert.equal(c.motivo, 'encosta-no-contorno');
+  else assert.ok(c.box[0] >= 80 && c.box[0] + c.box[2] <= 320, `caixa ${c.box} invade os espinhos`);
 });
 
 test('balloonPairs: balão colado na base de A e no topo de B vira par; larguras diferentes não', async () => {
@@ -131,11 +133,47 @@ test('lowerHalf: acha a metade de baixo de um balão fechado e recusa fundo aber
 test('cleanUnit: texto encostado na borda da imagem fora do polígono do balão também é apagado', () => {
   const { rgb } = scene({ balloon: [255, 255, 255], text: [0, 0, 0] });
   const poly = ellipse(200, 20, 150, 60).filter(([, y]) => y >= 14); // polígono "comeu" o topo, onde o texto toca a borda
-  rect(rgb, 100, 0, 200, 60, [255, 255, 255]); // balão branco colado no topo
+  rect(rgb, 40, 0, 320, 84, [255, 255, 255]); // balão branco colado no topo (cobre o polígono inteiro)
   rect(rgb, 130, 0, 140, 12, [0, 0, 0]); // linha de texto na borda superior (y 0..11)
   rect(rgb, 130, 30, 140, 12, [0, 0, 0]);
   const patch = new Uint8Array(W * H * 4);
   const r = cleanUnit({ rgb, W, H, polygon: poly, bbox: [130, 0, 140, 42], patch , autorizacao: reciboParaTeste() });
   assert.ok(!r.empty);
   for (const y of [1, 5, 10, 35]) assert.equal(patch[(y * W + 200) * 4 + 3], 255, `linha y=${y} não apagada`);
+});
+
+test('cleanUnit: polígono por dentro do contorno (o do modelo): o traço do contorno que fica fora dele e perto do texto não é pintado', () => {
+  const { rgb, fill } = scene({ balloon: [255, 255, 255], text: [0, 0, 0] });
+  const poly = ellipse(200, 150, 142, 94); // 4 px por dentro do contorno (o contorno vai de 146 a 150 de raio)
+  const inner = erode(fill, W, H, 4);
+  rect(rgb, 100, 115, 200, 80, [255, 255, 255]); // tira as três linhas da cena
+  rect(rgb, 62, 145, 276, 12, [0, 0, 0]); // linha larga de texto: a zona de limpeza alcança o contorno da esquerda e da direita
+  const contorno = [];
+  for (let i = 0; i < W * H; i++) if (fill[i] && !inner[i]) contorno.push(i);
+  const patch = new Uint8Array(W * H * 4);
+  const r = cleanUnit({ rgb, W, H, polygon: poly, bbox: [62, 145, 276, 12], patch, autorizacao: reciboParaTeste() });
+  assert.ok(!r.empty, JSON.stringify(r));
+  assert.equal(patch[(150 * W + 200) * 4 + 3], 255, 'o texto foi apagado');
+  assert.equal(contorno.filter((i) => patch[i * 4 + 3]).length, 0, 'o contorno foi pintado');
+});
+
+test('cleanUnit: letra que atravessa o contorno do balão: recusa (encosta-no-contorno) e não pinta nada', () => {
+  const { rgb, poly } = scene({ balloon: [255, 255, 255], text: [0, 0, 0] });
+  rect(rgb, 100, 115, 200, 80, [255, 255, 255]); // tira as três linhas da cena
+  rect(rgb, 48, 95, 60, 110, [0, 0, 0]); // bloco de texto que começa em cima do contorno da esquerda
+  const patch = new Uint8Array(W * H * 4);
+  const r = cleanUnit({ rgb, W, H, polygon: poly, bbox: [48, 95, 60, 110], patch, autorizacao: reciboParaTeste() });
+  assert.deepEqual([r.empty, r.motivo], [true, 'encosta-no-contorno']);
+  assert.equal(patch.reduce((a, v) => a + v, 0), 0, 'nada foi pintado');
+});
+
+test('cleanUnit: o antialias cinza do contorno (colado no traço protegido) não é pintado: o contorno não vira fio falhado', () => {
+  const { rgb, poly, bbox, fill } = scene({ balloon: [255, 255, 255], text: [0, 0, 0] });
+  const inner = erode(fill, W, H, 4), dentro = erode(inner, W, H, 1);
+  const fringe = []; // anel de 1 px do miolo junto do contorno, em cinza (antialias)
+  for (let i = 0; i < W * H; i++) if (inner[i] && !dentro[i]) { rgb.set([70, 70, 70], i * 3); fringe.push(i); }
+  const patch = new Uint8Array(W * H * 4);
+  const r = cleanUnit({ rgb, W, H, polygon: poly, bbox, patch, autorizacao: reciboParaTeste() });
+  assert.ok(!r.empty);
+  assert.equal(fringe.filter((i) => patch[i * 4 + 3]).length, 0, 'antialias do contorno foi pintado');
 });

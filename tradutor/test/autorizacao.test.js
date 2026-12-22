@@ -249,3 +249,38 @@ test('cleanChapter com modelo: título legível sobre região clara (falso balã
   const val = JSON.parse(await readFile(path.join(outDir, 'validacao.json'), 'utf8'));
   assert.deepEqual(val.pages[0].baloes.map((b) => [b.id, b.validado]), [[1, false], [2, true]]);
 });
+
+// ---- texto do modelo (sem polígono de balão): a limpeza mais estreita, só sobre fundo liso ----
+import { autorizarLimpezaTextoModelo } from '../src/vision/autorizacao.js';
+
+const modeloOk = (extra = {}) => ({ kind: 'model_text', balloonId: null, bbox: [100, 100, 120, 40], text: 'HELLO THERE FRIEND', status: 'ok', confidence: 90, balaoModelo: { id: 1, score: 0.95, bbox: [60, 60, 200, 120] }, ...extra });
+test('autorizarLimpezaTextoModelo: só com bubble do modelo confirmado contendo a caixa, modo modelo, fora da emenda e sem costura', () => {
+  const ok = (u, extra = {}) => autorizarLimpezaTextoModelo({ unidade: u, traducao: {}, modo: 'modelo', W: 400, H: 300, ...extra });
+  assert.equal(ok(modeloOk()).ok, true);
+  assert.equal(ok(modeloOk({ balaoModelo: { id: 1, score: 0.6, bbox: [60, 60, 200, 120] } })).ok, false, 'bubble fraco');
+  assert.equal(ok(modeloOk({ balaoModelo: undefined })).ok, false, 'sem bubble');
+  assert.equal(ok(modeloOk({ bbox: [200, 100, 120, 40] })).ok, false, 'caixa passa do bubble');
+  assert.equal(ok(modeloOk({ bbox: [100, 0, 120, 40], balaoModelo: { id: 1, score: 0.95, bbox: [60, 0, 200, 120] } })).ok, false, 'colada no topo');
+  assert.equal(ok(modeloOk({ joinedWith: { page: 2 } })).ok, false, 'costurada');
+  assert.equal(ok(modeloOk({ kind: 'balloon', balloonId: 3 })).ok, false);
+  assert.equal(ok(modeloOk(), { modo: 'ocr-apenas' }).ok, false);
+  assert.equal(ok(modeloOk({ text: 'XQZ VBN KLP', confidence: 20, status: 'revisar' })).ok, false, 'texto ilegível');
+});
+
+test('cleanForce soPlano: fundo liso é limpo; degradê e brilho em volta da letra são recusados e nada é pintado', () => {
+  const W = 300, H = 160, box = [90, 60, 120, 40];
+  const cena = (fundo, brilho = false) => {
+    const rgb = new Uint8Array(W * H * 3);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) rgb.set(fundo(x, y), (y * W + x) * 3);
+    for (const [lx, ly] of [[100, 70], [130, 70], [160, 70], [100, 85], [130, 85]]) for (let y = ly; y < ly + 10; y++) for (let x = lx; x < lx + 24; x++) rgb.set([0, 0, 0], (y * W + x) * 3);
+    if (brilho) for (let y = 60; y < 100; y++) for (let x = 90; x < 210; x++) { const i = (y * W + x) * 3; if (rgb[i] === 255) rgb.set([150, 150, 150], i); } // halo em volta das letras
+    return rgb;
+  };
+  const rodar = (rgb) => { const patch = new Uint8Array(W * H * 4); const r = cleanForce({ rgb, W, H, bbox: box, patch, autorizacao: reciboParaTeste(), soPlano: true }); return { r, patch }; };
+  const liso = rodar(cena(() => [255, 255, 255]));
+  assert.ok(!liso.r.empty); assert.equal(liso.r.bg, '#ffffff'); assert.ok(liso.patch.some((v, i) => i % 4 === 3 && v));
+  const degrade = rodar(cena((x) => [Math.min(255, 60 + x * 0.9), 200 + x * 0.1, 220]));
+  assert.equal(degrade.r.reason, 'fundo-nao-liso'); assert.ok(degrade.patch.every((v) => v === 0));
+  const halo = rodar(cena(() => [255, 255, 255], true));
+  assert.equal(halo.r.empty, true); assert.ok(halo.patch.every((v) => v === 0));
+});

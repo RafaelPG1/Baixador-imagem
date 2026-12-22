@@ -167,7 +167,8 @@ const maxF = (a, w, h, k) => filtro(a, w, h, k, Math.max);
 //  - se não achar traço nenhum, cobre o retângulo todo do texto (como o sistema antigo);
 //  - letra escura em fundo claro e o contrário; sobre fundo misto, com contorno para continuar legível.
 // Devolve { bg, ink, stroke, box, lines, fontMax, covered } ou { empty: true, reason } (só se a região for inválida).
-export function cleanForce({ rgb, W, H, bbox, patch, lineHint = 1, autorizacao }) {
+const DEV_ANEL_SOPLANO = 6; // desvio (80% do anel) máximo, em luma e em canal, para limpar texto do modelo; cleanForce comum aceita 18 em luma
+export function cleanForce({ rgb, W, H, bbox, patch, lineHint = 1, autorizacao, soPlano = false }) {
   exigirAutorizacao(autorizacao);
   let [bx, by, bw, bh] = bbox.map((v) => Math.round(v));
   bx = Math.max(0, bx); by = Math.max(0, by); bw = Math.min(bw, W - bx); bh = Math.min(bh, H - by);
@@ -188,13 +189,21 @@ export function cleanForce({ rgb, W, H, bbox, patch, lineHint = 1, autorizacao }
   const ringRgb = colorOf(ref);
   const ringL = lumaOf(...ringRgb);
   const dev = ref.map((i) => Math.abs(luma[i] - ringL)).sort((a, b) => a - b);
+  // diferença máxima de canal para a cor do anel: pega letra colorida sobre fundo de luma parecida (roxo no rosa), que a luma não separa
+  const difRgb = (i) => { const o = px(i % rw, Math.floor(i / rw)); return Math.max(Math.abs(rgb[o] - ringRgb[0]), Math.abs(rgb[o + 1] - ringRgb[1]), Math.abs(rgb[o + 2] - ringRgb[2])); };
   const flat = ring.length >= 30 && dev[Math.floor(dev.length * 0.8)] < 18;
+  // Texto do modelo sem polígono de balão (autorizarLimpezaTextoModelo): só se limpa fundo realmente liso, onde pintar a cor do anel não deixa marca.
+  // Degradê, textura, arte, brilho em volta da letra: a limpeza é recusada e o original fica com a tradução por cima.
+  if (soPlano) {
+    const devRgb = ref.map((i) => difRgb(i)).sort((a, b) => a - b);
+    if (!(flat && dev[Math.floor(dev.length * 0.8)] < DEV_ANEL_SOPLANO && devRgb[Math.floor(devRgb.length * 0.8)] < DEV_ANEL_SOPLANO)) return { empty: true, reason: 'fundo-nao-liso' };
+  }
   const zone = new Uint8Array(rw * rh);
   for (let y = 0; y < rh; y++) for (let x = 0; x < rw; x++) if (inBox(x, y, 2)) zone[y * rw + x] = 1;
   const ink = new Uint8Array(rw * rh);
   let nInk = 0;
   if (flat) {
-    for (let i = 0; i < ink.length; i++) if (zone[i] && Math.abs(luma[i] - ringL) > 45) { ink[i] = 1; nInk++; }
+    for (let i = 0; i < ink.length; i++) if (zone[i] && (soPlano ? difRgb(i) : Math.abs(luma[i] - ringL)) > 45) { ink[i] = 1; nInk++; }
   } else {
     // traço = o que sobressai do fundo LOCAL: black-hat (escuro) e top-hat (claro). O kernel precisa ser um pouco maior que a
     // espessura da letra; como ela não é conhecida, tenta kernels crescentes e fica com o primeiro que acha traço suficiente
@@ -207,9 +216,21 @@ export function cleanForce({ rgb, W, H, bbox, patch, lineHint = 1, autorizacao }
     }
   }
   const letters = nInk >= 12 && nInk <= 0.9 * bw * bh;
+  if (soPlano && !letters) return { empty: true, reason: 'sem-tinta' };
   let mask;
   if (letters) mask = dilate(ink, rw, rh, flat ? 3 : 2).map((v, i) => (v && zone[i] ? 1 : 0));
   else { mask = new Uint8Array(rw * rh); for (let y = 0; y < rh; y++) for (let x = 0; x < rw; x++) if (inBox(x, y, 1)) mask[y * rw + x] = 1; }
+  if (soPlano) {
+    // 1) fora da tinta (+3 px) nada pode destoar do fundo: arte dentro da caixa, letra colorida que a tinta não pegou, brilho. Se destoa, não é só texto.
+    let zona = 0, sobra = 0;
+    for (let i = 0; i < zone.length; i++) { if (!zone[i]) continue; zona++; if (!mask[i] && difRgb(i) > 14) sobra++; }
+    if (sobra > 0.015 * zona) return { empty: true, reason: 'sobra-de-traco' };
+    // 2) halo de compressão (JPEG) colado na letra: diferença pequena do fundo; sem apagar fica um fantasma claro
+    const perto = dilate(ink, rw, rh, 5);
+    for (let i = 0; i < mask.length; i++) if (!mask[i] && perto[i] && zone[i] && difRgb(i) > 8) mask[i] = 1;
+    let pintado = 0; for (let i = 0; i < mask.length; i++) if (mask[i]) pintado++;
+    if (pintado > 0.6 * zona) return { empty: true, reason: 'pintaria-a-caixa-toda' };
+  }
   // fundo de referência: liso = o anel; misto = o que NÃO é traço dentro da região (é o fundo sob as letras, ex.: o branco do balão)
   const underText = flat ? null : idx((x, y) => inBox(x, y, 0) && !mask[y * rw + x]);
   const bgRgb = flat || !underText || underText.length < 30 ? ringRgb : colorOf(underText);

@@ -126,6 +126,27 @@ export function autorizarLimpeza({ unidade, traducao, balao, validacao, modo, la
   return { ok: true, [RECIBO]: true, modo, nivel, evidencias, regiao: { polygon } };
 }
 
+// Texto do modelo (`model_text`: sem polígono de balão clássico). Só o modo "modelo" autoriza, e só com o `bubble` do modelo confirmado com
+// folga contendo a caixa lida. A limpeza resultante é a mais estreita que existe (cleanForce com `soPlano`: só dentro da caixa lida e só sobre
+// fundo liso). Fala costurada entre imagens, colada no topo/pé da imagem (balão cortado) ou fora do bubble não passa.
+export const SCORE_BUBBLE_TEXTO_MODELO = 0.8;
+export function autorizarLimpezaTextoModelo({ unidade, traducao, modo, lang = 'en', W = Infinity, H = Infinity }) {
+  const recusa = (motivo, extra = {}) => ({ ok: false, motivo, modo, ...extra });
+  if (!unidade || unidade.kind !== 'model_text' || unidade.balloonId != null) return recusa('fora-de-balao');
+  if (modo !== 'modelo') return recusa('fora-de-balao');
+  if (unidade.joinedWith) return recusa('fora-de-balao', { detalhe: 'fala costurada entre imagens' });
+  const b = unidade.balaoModelo, bb = unidade.bbox;
+  if (!b?.bbox || !(b.score >= SCORE_BUBBLE_TEXTO_MODELO) || !Array.isArray(bb)) return recusa('fora-de-balao', { detalhe: 'sem bubble do modelo confirmado' });
+  const [x, y, w, h] = bb, [bx, by, bw, bh] = b.bbox;
+  if (!(w > 0 && h > 0) || w * h > FRACAO_MAX_PAGINA * W * H) return recusa('fora-de-balao');
+  if (y <= 3 || y + h >= H - 3) return recusa('fora-de-balao', { detalhe: 'texto na emenda da imagem' });
+  const iw = Math.min(x + w, bx + bw) - Math.max(x, bx), ih = Math.min(y + h, by + bh) - Math.max(y, by);
+  if (iw <= 0 || ih <= 0 || (iw * ih) / (w * h) < 0.95) return recusa('fora-de-balao', { detalhe: 'caixa fora do bubble do modelo' });
+  const texto = textoAutorizado(unidade, { lang, editada: Boolean(traducao?.editada) });
+  if (!texto.ok) return recusa(texto.motivo, texto.detalhe ? { detalhe: texto.detalhe } : {});
+  return { ok: true, [RECIBO]: true, modo, nivel: 'media', evidencias: ['texto-legivel', 'modelo:bubble-do-texto'], regiao: null };
+}
+
 // Metade de baixo de um balão cortado entre duas imagens (cleanJoint). Modo "modelo": se for um balão real da página seguinte, também
 // precisa estar validado; a metade "virtual" (derivada do balão de cima) vale porque o balão de cima já foi autorizado.
 export function autorizarMetadeSeguinte({ balao, virtual = false, validacao, modo }) {

@@ -47,12 +47,14 @@ export function juntarFatias(fatias) {
   mantidos.sort(ordem);
   const balloons = mantidos.map((b, k) => ({ ...b, id: k + 1 }));
   // descartes da detecção: sobe para coordenadas absolutas, tira os que coincidem com um balão mantido (rejeitado num bloco, aceito em outro) e os repetidos
-  const descartes = { baloes: [], abaixoDaAreaMinima: 0, acimaDaAreaMaxima: 0 };
-  const rej = [];
+  const descartes = { baloes: [], largos: [], abaixoDaAreaMinima: 0, acimaDaAreaMaxima: 0 };
+  const rej = [], rejLargos = [];
   fatias.forEach(({ y0, page }) => {
     descartes.abaixoDaAreaMinima += page.descartes?.abaixoDaAreaMinima ?? 0; descartes.acimaDaAreaMaxima += page.descartes?.acimaDaAreaMaxima ?? 0;
     for (const d of page.descartes?.baloes ?? []) rej.push({ ...d, bbox: [d.bbox[0], d.bbox[1] + y0, d.bbox[2], d.bbox[3]] });
+    for (const d of page.descartes?.largos ?? []) rejLargos.push({ ...d, bbox: [d.bbox[0], d.bbox[1] + y0, d.bbox[2], d.bbox[3]], poligono: d.poligono.map(([x, y]) => [x, y + y0]) });
   });
+  for (const d of rejLargos.sort((a, b) => area(b.bbox) - area(a.bbox))) if (descartes.largos.length < 30 && !mantidos.some((k) => mesmo(k.bbox, d.bbox)) && !descartes.largos.some((k) => mesmo(k.bbox, d.bbox))) descartes.largos.push(d);
   for (const d of rej.sort((a, b) => area(b.bbox) - area(a.bbox))) if (descartes.baloes.length < 300 && !mantidos.some((k) => mesmo(k.bbox, d.bbox)) && !descartes.baloes.some((k) => mesmo(k.bbox, d.bbox))) descartes.baloes.push(d);
   const texts = [];
   for (const b of balloons) {

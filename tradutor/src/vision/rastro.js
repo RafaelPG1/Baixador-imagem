@@ -94,6 +94,7 @@ export function montarRastro({ idioma = 'en', motor = null, pipeline = null, res
         deteccaoClassica: { baloes: rejeitados, abaixoDaAreaMinima: rp.descartes?.abaixoDaAreaMinima ?? 0, acimaDaAreaMaxima: rp.descartes?.acimaDaAreaMaxima ?? 0 },
         detectorDeTexto: rp.detection?.descartes ?? [],
         modelo: rp.modelo?.descartes ?? [],
+        baloesLargosResgatados: rp.modelo?.resgatados ?? [],
         textosSoltos: descartesOcr,
       },
       ...(rp.modelo ? { modelo: { id: rp.modelo.id, janelas: rp.modelo.janelas, ms: rp.modelo.ms, deteccoes: rp.modelo.deteccoes } } : {}),

@@ -232,7 +232,7 @@ export function detectPage(cv, grayData, W, H) {
     const pad = 3;
     const balloons = [];
     // Candidatos que o método rejeitou, com o motivo (antes sumiam sem rastro). Só entram os de tamanho plausível; os pequenos demais viram contagem.
-    const descartes = { baloes: [], abaixoDaAreaMinima: 0, acimaDaAreaMaxima: 0 };
+    const descartes = { baloes: [], largos: [], abaixoDaAreaMinima: 0, acimaDaAreaMaxima: 0 };
     const rejeita = (bbox, motivo, extra = {}) => { if (descartes.baloes.length < 300) descartes.baloes.push({ motivo, bbox, ...extra }); };
     for (let i = 0; i < contours.size(); i++) {
       if (hier.intAt(0, i * 4 + 3) >= 0) continue; // buraco, não região branca
@@ -265,6 +265,7 @@ export function detectPage(cv, grayData, W, H) {
       for (const q of parts) cv.bitwise_or(union, q, union);
       for (const part of parts) {
         const partArea = cv.countNonZero(part);
+        const split0 = partArea < area * 0.98; // veio de uma divisão
         if (partArea < P.minBubbleArea * pageArea) { rejeita([r.x, r.y, r.width, r.height], 'parte-menor-que-a-area-minima', { area: partArea }); part.delete(); continue; }
         // tinta (texto) dentro do balão, longe da borda
         const core = new cv.Mat();
@@ -292,6 +293,9 @@ export function detectPage(cv, grayData, W, H) {
         if (!blocks.length || tooBig) {
           const motivo = tooBig ? 'bloco-de-texto-grande-demais' : frac < P.minInk ? 'pouca-tinta' : frac > P.maxInk ? 'tinta-demais' : 'sem-bloco-de-texto';
           rejeita([r.x, r.y, r.width, r.height], motivo, { area: partArea, tinta: Number(frac.toFixed(4)) });
+          // Região larga (balão oval, caixa de chat, narração) rejeitada só pela proporção: sem o modelo aqui não dá para decidir. Fica guardada com o
+          // polígono para a Etapa 8 resgatar se o RT-DETR confirmar balão + texto (resgate-largo.js). Não vira balão por conta própria.
+          if (tooBig && !split0 && poly.length >= 3 && descartes.largos.length < 30) descartes.largos.push({ bbox: [r.x, r.y, r.width, r.height], poligono: poly, retangular: rectangularity >= 0.92 && poly.length <= 8, solidez: Number(solidity.toFixed(3)), area: partArea });
           part.delete(); continue;
         }
         const pc = components(cv, part);

@@ -31,7 +31,7 @@ test('toda recusa que o código emite tem mensagem própria (nenhum código novo
     for (const m of fonte.matchAll(/(?:recusa\(|motivo:\s*|recusar\([^,]+,\s*)'([a-z][a-z0-9-]+)'/g)) codigos.add(m[1]);
     for (const m of fonte.matchAll(/add\('([a-z-]+)',/g)) codigos.add(m[1]); // sinais de leitura-suspeita.js
   }
-  for (const c of ['leitura-suja', 'texto-sem-sentido', 'palavra-incompleta', 'emenda-incerta', 'confianca-baixa', 'texto-ilegivel', 'caixa-fora-do-balao', 'apagado-maior-que-o-texto', 'apagado-maior-que-o-balao']) codigos.add(c);
+  for (const c of ['leitura-suja', 'texto-sem-sentido', 'palavra-incompleta', 'emenda-incerta', 'confianca-baixa', 'texto-ilegivel', 'caixa-fora-do-balao', 'apagado-maior-que-o-texto', 'apagado-maior-que-o-balao', 'encosta-no-contorno']) codigos.add(c);
   const semTexto = [...codigos].filter((c) => !MOTIVOS[c] && !CATEGORIAS[c] && !SEM_EXIBICAO[c] && !['duvida', 'erro', 'fora-de-balao', 'sem-balao', 'emenda', 'sem-tinta'].includes(c));
   assert.deepEqual(semTexto, [], `códigos de recusa sem mensagem em motivos.js: ${semTexto.join(', ')}`);
 });

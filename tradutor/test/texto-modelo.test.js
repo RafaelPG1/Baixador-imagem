@@ -51,10 +51,10 @@ async function paginaSemBalao(dir) {
   await writeFile(path.join(dir, 'etapa3', 'results.json'), JSON.stringify(results));
 }
 
-test('ponta a ponta: texto que o clássico não achou chega ao OCR e à tradução e NÃO é limpo (tooltip, nenhum pixel pintado)', async () => {
+test('ponta a ponta: texto que o clássico não achou, em balão do modelo de confiança média, chega ao OCR e à tradução e NÃO é limpo (tooltip, nenhum pixel pintado)', async () => {
   const dir = await mkdtemp(path.join(tmpdir(), 'tm-'));
   await paginaSemBalao(dir);
-  const falso = { id: 'falso', nome: 'detector falso', sha256: null, async detectar() { return { deteccoes: [{ classe: 'bubble', score: 0.9, bbox: [150, 240, 500, 130] }, tb(190, 265, 420, 90)], janelas: 1, ms: 1 }; }, async close() {} };
+  const falso = { id: 'falso', nome: 'detector falso', sha256: null, async detectar() { return { deteccoes: [{ classe: 'bubble', score: 0.7, bbox: [150, 240, 500, 130] }, tb(190, 265, 420, 90)], janelas: 1, ms: 1 }; }, async close() {} };
   const s8 = await detectText(path.join(dir, 'etapa3', 'results.json'), path.join(dir, 'etapa8'), { detector: null, baloes: falso, log() {} });
   const pg = s8.pages[0];
   assert.deepEqual(pg.texts.map((t) => [t.kind, t.balloonId ?? null]), [['model_text', null]]);
@@ -77,6 +77,22 @@ test('ponta a ponta: texto que o clássico não achou chega ao OCR e à traduç�
   await assert.rejects(stat(path.join(dir, 'etapa6', 'limpeza', '001.png')), 'nada foi pintado');
   const val = JSON.parse(await readFile(path.join(dir, 'etapa6', 'validacao.json'), 'utf8'));
   assert.equal(val.pages[0].deteccoes.length, 2);
+});
+
+test('ponta a ponta: o mesmo texto em balão do modelo com confiança alta, fundo liso, é limpo só dentro da caixa do texto (texto-do-modelo)', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'tm-'));
+  await paginaSemBalao(dir);
+  const falso = { id: 'falso', nome: 'detector falso', sha256: null, async detectar() { return { deteccoes: [{ classe: 'bubble', score: 0.9, bbox: [150, 240, 500, 130] }, tb(190, 265, 420, 90)], janelas: 1, ms: 1 }; }, async close() {} };
+  await detectText(path.join(dir, 'etapa3', 'results.json'), path.join(dir, 'etapa8'), { detector: null, baloes: falso, log() {} });
+  await ocrChapter(path.join(dir, 'etapa8', 'results.json'), path.join(dir, 'etapa4a'), { log() {} });
+  await translateChapter(path.join(dir, 'etapa4a', 'ocr.json'), path.join(dir, 'etapa4b'), { engine: 'local', translateFn: async (t) => ({ translation: t.replace(/\] /g, '] PT: ') }), log() {} });
+  const doc = await cleanChapter({ validador: null, results3: path.join(dir, 'etapa8', 'results.json'), ocrFile: path.join(dir, 'etapa4a', 'ocr.json'), translationFile: path.join(dir, 'etapa4b', 'traducao.json'), outDir: path.join(dir, 'etapa6'), log() {} });
+  const r = doc.pages[0].units[0];
+  assert.deepEqual([r.mode, r.reason, r.limpeza.feita, r.exibicao.forma], ['texto', 'texto-do-modelo', true, 'limpa-e-reescrita']);
+  const { data, info } = await sharp(path.join(dir, 'etapa6', 'limpeza', '001.png')).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  let pintados = 0, fora = 0;
+  for (let y = 0; y < info.height; y++) for (let x = 0; x < info.width; x++) if (data[(y * info.width + x) * 4 + 3] > 0) { pintados++; if (x < 150 || x > 650 || y < 240 || y > 370) fora++; }
+  assert.ok(pintados > 500, 'o texto foi apagado'); assert.equal(fora, 0, 'nenhum pixel pintado fora do balão do modelo');
 });
 
 test('sem detector de balões: a Etapa 8 deixa a página como estava (nada de model_text, sem campo modelo)', async () => {
