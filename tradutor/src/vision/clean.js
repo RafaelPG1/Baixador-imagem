@@ -13,11 +13,17 @@ import { MARGEM } from './regiao.js';
 import { MOTIVOS_DE_LEITURA } from './leitura-suspeita.js';
 import { planejarSobreposicao } from './sobreposicao.js';
 import { SEM_EXIBICAO, mensagemDaExibicao, mensagemDaLimpeza } from './motivos.js';
+import { nomesDaObra } from './leitura-contexto.js';
 import { TETO_APAGADO, autorizarLimpeza, autorizarLimpezaTextoModelo, autorizarMetadeSeguinte, caixaNoBalao, exigirAutorizacao, modoDeAutorizacao } from './autorizacao.js';
 import { createDetectorDeBaloes } from './baloes-modelo.js';
 import { baloesSemPoligono, validarBaloes } from './validar-baloes.js';
 
 const LIMITE_TOCANDO_CONTORNO = 100; // px de máscara colados no contorno protegido; medido em 12 capítulos reais: 95% das limpezas tocam <40; mutiladas ou com letra pela metade tocam >=140
+// Implementação 3: leitura que só passou pelas tolerâncias novas (`autorizacao.rigorosa`) só apaga em condição ideal. Medido nas 88 limpezas que
+// as tolerâncias abriram em 17 capítulos: as boas ficam em ≤0,006 de fundo não liso (p075 p23) e ≤0,031 de tinta que sobraria; apagadas pela metade
+// sobrava 0,28–0,43; balão translúcido ou degradê (mancha visível) tinha 0,013–0,68 de fundo não liso.
+const RESTO_MAX = 0.05;       // fração da tinta da caixa lida que ficaria na imagem
+const NAO_LISO_MAX = 0.01;    // fração do fundo da caixa lida que foge da cor do balão
 const LIMITE_APAGADO = 0.5; // fração do miolo do balão; acima disso a limpeza é recusada (não calibrado com páginas reais)
 const median = (a) => { const s = Float64Array.from(a).sort(); return s.length ? s[s.length >> 1] : 0; };
 const lumaOf = (c) => (299 * c[0] + 587 * c[1] + 114 * c[2]) / 1000;
@@ -279,6 +285,17 @@ export function cleanUnit({ rgb, W, H, polygon, polygons = [polygon], bbox, patc
   // Dúvida (fora de balão cortado na borda, cujo miolo é pequeno): se o apagado passa de metade do miolo do balão, não é só texto (arte, fundo todo "traço"): nada é pintado e o original fica.
   let nInterior = 0, nApagado = 0;
   for (let i = 0; i < interior.length; i++) { if (interior[i]) nInterior++; if (ap.mask[i]) nApagado++; }
+  if (autorizacao.rigorosa) {
+    if (touchesEdge || polygons.flat().some(([, y]) => y <= 3 || y >= H - 4)) return { empty: true, duvida: true, motivo: 'condicao-nao-ideal' }; // fala ou balão cortado na emenda: apagar metade
+    const pintado = dilate(ap.mask, rw, rh, 2);
+    let tinta = 0, resto = 0, fundo = 0, naoLiso = 0;
+    for (let y = Math.max(0, ty0 + 5); y < Math.min(rh, ty1 - 5); y++) for (let x = Math.max(0, tx0 + 5); x < Math.min(rw, tx1 - 5); x++) { // a caixa lida, sem a folga de 5 px
+      const i = y * rw + x;
+      if (darkInk ? luma[i] < med - 70 : luma[i] > med + 70) { tinta++; if (!pintado[i] && !protegido[i]) resto++; }
+      else if (!pintado[i] && !near[i]) { fundo++; if (Math.max(...rgbR(i).map((v, c) => Math.abs(v - bg[c]))) > 10) naoLiso++; }
+    }
+    if (resto > RESTO_MAX * tinta || naoLiso > NAO_LISO_MAX * fundo) return { empty: true, duvida: true, motivo: 'condicao-nao-ideal' };
+  }
   // Teto de área (vale inclusive na borda da imagem): a limpeza nunca pinta mais que TETO_APAGADO vezes a caixa do texto lido. Crescer por traços
   // vizinhos é para pegar letra que o OCR não pegou, não para engolir arte ligada ao texto.
   if (nApagado > TETO_APAGADO * bbox[2] * bbox[3]) return { empty: true, duvida: true, motivo: 'apagado-maior-que-o-texto' };
@@ -371,6 +388,8 @@ export async function cleanChapter({ results3, ocrFile, translationFile, outDir,
   const translation = await readJson(translationFile);
   const base = path.dirname(results3);
   const ocrById = new Map(ocr.pages.flatMap((p) => p.units).map((u) => [u.id, u]));
+  // nomes da obra (repetidos no capítulo ou no glossário): valem como palavra de verdade na autorização da limpeza
+  const nomes = nomesDaObra([...ocrById.values()], await readJson(path.join(path.dirname(ocrFile), 'glossario.json')).catch(() => null));
   const trByFile = new Map();
   for (const u of translation.units) trByFile.set(u.file, [...(trByFile.get(u.file) ?? []), u]);
   await mkdir(path.join(outDir, 'limpeza'), { recursive: true });
@@ -473,6 +492,7 @@ export async function cleanChapter({ results3, ocrFile, translationFile, outDir,
       let aut = null; // recibo de autorizarLimpeza (definido adiante, antes de qualquer limpeza)
       const resumoAut = () => ({ modo: aut.modo, nivel: aut.nivel, evidencias: aut.evidencias });
       const force = async (reason, balloon) => {
+        if (aut?.rigorosa) return recusar('duvida', 'condicao-nao-ideal', undefined, balloon);
         const A = balloon && o?.bbox && await load(page);
         if (!A) return recusar(reason, undefined, undefined, balloon);
         if (!caixaNoBalao(balloon, o.bbox, { W: A.W, H: A.H })) return recusar(reason, 'caixa-fora-do-balao', undefined, balloon); // a caixa inteira tem de estar no balão (+MARGEM px), não só o centro
@@ -484,7 +504,7 @@ export async function cleanChapter({ results3, ocrFile, translationFile, outDir,
       };
       if (o?.kind === 'model_text' && o.balloonId == null) { // texto do modelo: limpeza só no fundo liso, dentro da caixa lida (ver autorizarLimpezaTextoModelo)
         const A = await load(page);
-        aut = A ? autorizarLimpezaTextoModelo({ unidade: o, traducao: t, modo, lang, W: A.W, H: A.H }) : { ok: false };
+        aut = A ? autorizarLimpezaTextoModelo({ nomes, unidade: o, traducao: t, modo, lang, W: A.W, H: A.H }) : { ok: false };
         if (!aut.ok) { if (aut.motivo && aut.motivo !== 'fora-de-balao') await recusar('duvida', aut.motivo, aut.detalhe); else await recusar('fora-de-balao', undefined, aut.detalhe); continue; }
         const patch = patches.get(page.file) ?? patches.set(page.file, new Uint8Array(A.W * A.H * 4)).get(page.file);
         const c = cleanForce({ rgb: A.rgb, W: A.W, H: A.H, bbox: o.bbox, patch, lineHint: String(o.text ?? '').split('\n').filter(Boolean).length || 1, autorizacao: aut, soPlano: true });
@@ -499,10 +519,11 @@ export async function cleanChapter({ results3, ocrFile, translationFile, outDir,
       if (!balloon || !A) { await recusar('sem-balao'); continue; }
       // Portão único (autorizacao.js): balão validado por evidência independente do OCR + texto legível. Sem isso nada é apagado: o original
       // fica e a tradução vai para o tooltip. A limpeza só enxerga `balaoAut`, o polígono já recortado pelo que foi autorizado.
-      aut = autorizarLimpeza({ unidade: o, traducao: t, balao: balloon, validacao: (await validacaoDe(page))?.mapa, modo, lang, textosDaPagina: page.texts ?? [] });
+      aut = autorizarLimpeza({ unidade: o, traducao: t, balao: balloon, validacao: (await validacaoDe(page))?.mapa, modo, lang, textosDaPagina: page.texts ?? [], nomes });
       if (!aut.ok) { await recusar('duvida', aut.motivo, aut.detalhe, balloon); continue; }
       const balaoAut = { ...balloon, polygon: aut.regiao.polygon };
       let c, join = null;
+      if (o.joinedWith && aut.rigorosa) { await recusar('duvida', 'condicao-nao-ideal', undefined, balloon); continue; } // emenda roía o contorno
       if (o.joinedWith) {
         // balão cortado: a outra metade tem de ser o balão da página seguinte, com a mesma largura
         const next = results.pages[pi + 1];

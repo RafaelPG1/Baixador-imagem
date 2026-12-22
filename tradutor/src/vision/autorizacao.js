@@ -17,6 +17,7 @@ import { isWord } from '../ocr/lexicon.js';
 import { fracaoNaEscrita } from '../idioma.js';
 import { MARGEM, distanciaAoContorno, inPolygon } from './regiao.js';
 import { CONFIANCA_MIN_EMENDA, analisarLeitura } from './leitura-suspeita.js';
+import { eGritoOuRisada } from './leitura-contexto.js';
 
 export const CONFIANCA_MIN = 50; // o OCR já chama de "duvidosa" a palavra com confiança < 50 (ocr/manga.js)
 export const CONFIANCA_MIN_CJK = 60; // mesmo valor que ocr.js usa para acreditar numa leitura 'revisar' de japonês/coreano
@@ -25,7 +26,7 @@ export const TETO_APAGADO = 2; // medido: em balões de referência a limpeza pi
 export const FRACAO_MAX_PAGINA = 0.25; // caixa de texto maior que isso da página não é fala
 
 // o: fala lida (ocr.json). { editada }: o usuário editou a tradução. Devolve { ok: true } ou { ok: false, motivo }.
-export function textoAutorizado(o, { lang = 'en', editada = false } = {}) {
+export function textoAutorizado(o, { lang = 'en', editada = false, nomes = new Set(), estrita = false } = {}) {
   if (!o) return { ok: false, motivo: 'sem-leitura' };
   // correção ou edição feita à mão: a pessoa decidiu que é fala
   if (editada || o.edited || o.status === 'editado') return { ok: true };
@@ -38,7 +39,7 @@ export function textoAutorizado(o, { lang = 'en', editada = false } = {}) {
   const costurada = Boolean(o.joinedWith); // fala que atravessa a emenda entre duas imagens: dois recortes colados, risco maior
   const maisRigor = () => {
     if (lang === 'en') {
-      const sinais = analisarLeitura(text, { costurada });
+      const sinais = analisarLeitura(text, { costurada, nomes, estrita });
       if (sinais.length) return { ok: false, motivo: sinais[0].codigo, detalhe: sinais[0].detalhe, sinais: sinais.map((x) => x.codigo) };
     }
     if (costurada && Number.isFinite(o.confidence) && conf < CONFIANCA_MIN_EMENDA) return { ok: false, motivo: 'emenda-incerta', detalhe: `confiança ${Math.round(conf)} abaixo de ${CONFIANCA_MIN_EMENDA} numa fala costurada` };
@@ -51,7 +52,10 @@ export function textoAutorizado(o, { lang = 'en', editada = false } = {}) {
     return conf >= CONFIANCA_MIN_CJK ? { ok: true } : { ok: false, motivo: 'confianca-baixa' };
   }
   const palavras = text.match(/[A-Za-z']{2,}/g) ?? [];
-  const reais = palavras.filter((w) => isWord(w.toLowerCase())).length;
+  const desconhecidas = palavras.filter((w) => !isWord(w.toLowerCase()));
+  // nome da obra ou grito só contam quando TODAS as palavras desconhecidas são assim: com lixo junto ("FRUM IAE ... AERTSEN"), vale a regra de sempre
+  const explicadas = !estrita && desconhecidas.every((w) => nomes.has(w.toLowerCase().replace(/'s$/, '')) || eGritoOuRisada(w));
+  const reais = palavras.length - (explicadas ? 0 : desconhecidas.length);
   if (!palavras.length || (text.match(/[A-Za-z]/g) ?? []).length < 3 || reais < PALAVRAS_REAIS_MIN * palavras.length) return { ok: false, motivo: 'texto-ilegivel' };
   if (conf < CONFIANCA_MIN) return { ok: false, motivo: 'confianca-baixa' };
   return maisRigor();
@@ -98,11 +102,15 @@ const areaPoligono = (poly) => Math.abs(poly.reduce((s, p, i) => { const q = pol
 // textosDaPagina: textos da página (Etapa 8) para o modo "detector-texto". O OCR entra como EVIDÊNCIA (texto legível), nunca decide sozinho:
 // além dele é exigida a evidência de balão do modo. Devolve { ok:false, motivo } ou { ok:true, modo, nivel, evidencias, regiao:{ polygon }, [recibo] }.
 // `regiao.polygon` é o único que a limpeza pode usar: no modo "modelo" já vem recortado pela caixa do modelo (+6 px).
-export function autorizarLimpeza({ unidade, traducao, balao, validacao, modo, lang = 'en', textosDaPagina = [] }) {
+// Implementação 3: a leitura só passou por causa das tolerâncias novas (correção "LI"→U, aspas na ponta, "You", nome da obra, grito)?
+// Se sim, o recibo sai `rigorosa` e a limpeza (clean.js) só apaga em condição ideal.
+const soPelaTolerancia = (u, traducao, lang) => !textoAutorizado(u.correcoes ? { ...u, text: u.ocrText } : u, { lang, editada: Boolean(traducao?.editada), estrita: true }).ok;
+
+export function autorizarLimpeza({ unidade, traducao, balao, validacao, modo, lang = 'en', textosDaPagina = [], nomes }) {
   const recusa = (motivo, extra = {}) => ({ ok: false, motivo, modo, ...extra });
   if (!unidade || !['balloon', 'narration'].includes(unidade.kind) || unidade.balloonId == null) return recusa('fora-de-balao');
   if (!balao?.polygon?.length) return recusa('sem-balao');
-  const texto = textoAutorizado(unidade, { lang, editada: Boolean(traducao?.editada) });
+  const texto = textoAutorizado(unidade, { lang, editada: Boolean(traducao?.editada), nomes });
   if (!texto.ok) return recusa(texto.motivo, texto.detalhe ? { detalhe: texto.detalhe } : {});
   const evidencias = ['texto-legivel'];
   let polygon = balao.polygon, nivel = 'fraca';
@@ -123,18 +131,19 @@ export function autorizarLimpeza({ unidade, traducao, balao, validacao, modo, la
     evidencias.push('detector-de-texto');
     nivel = 'media';
   }
-  return { ok: true, [RECIBO]: true, modo, nivel, evidencias, regiao: { polygon } };
+  return { ok: true, [RECIBO]: true, modo, nivel, evidencias, regiao: { polygon }, rigorosa: soPelaTolerancia(unidade, traducao, lang) };
 }
 
 // Texto do modelo (`model_text`: sem polígono de balão clássico). Só o modo "modelo" autoriza, e só com o `bubble` do modelo confirmado com
 // folga contendo a caixa lida. A limpeza resultante é a mais estreita que existe (cleanForce com `soPlano`: só dentro da caixa lida e só sobre
 // fundo liso). Fala costurada entre imagens, colada no topo/pé da imagem (balão cortado) ou fora do bubble não passa.
 export const SCORE_BUBBLE_TEXTO_MODELO = 0.8;
-export function autorizarLimpezaTextoModelo({ unidade, traducao, modo, lang = 'en', W = Infinity, H = Infinity }) {
+export function autorizarLimpezaTextoModelo({ unidade, traducao, modo, lang = 'en', W = Infinity, H = Infinity, nomes }) {
   const recusa = (motivo, extra = {}) => ({ ok: false, motivo, modo, ...extra });
   if (!unidade || unidade.kind !== 'model_text' || unidade.balloonId != null) return recusa('fora-de-balao');
   if (modo !== 'modelo') return recusa('fora-de-balao');
   if (unidade.joinedWith) return recusa('fora-de-balao', { detalhe: 'fala costurada entre imagens' });
+  if (unidade.livre) return recusa('fora-de-balao', { detalhe: 'texto sem balão, sobre a arte: o original fica' });
   const b = unidade.balaoModelo, bb = unidade.bbox;
   if (!b?.bbox || !(b.score >= SCORE_BUBBLE_TEXTO_MODELO) || !Array.isArray(bb)) return recusa('fora-de-balao', { detalhe: 'sem bubble do modelo confirmado' });
   const [x, y, w, h] = bb, [bx, by, bw, bh] = b.bbox;
@@ -142,7 +151,7 @@ export function autorizarLimpezaTextoModelo({ unidade, traducao, modo, lang = 'e
   if (y <= 3 || y + h >= H - 3) return recusa('fora-de-balao', { detalhe: 'texto na emenda da imagem' });
   const iw = Math.min(x + w, bx + bw) - Math.max(x, bx), ih = Math.min(y + h, by + bh) - Math.max(y, by);
   if (iw <= 0 || ih <= 0 || (iw * ih) / (w * h) < 0.95) return recusa('fora-de-balao', { detalhe: 'caixa fora do bubble do modelo' });
-  const texto = textoAutorizado(unidade, { lang, editada: Boolean(traducao?.editada) });
+  const texto = textoAutorizado(unidade, { lang, editada: Boolean(traducao?.editada), nomes });
   if (!texto.ok) return recusa(texto.motivo, texto.detalhe ? { detalhe: texto.detalhe } : {});
   return { ok: true, [RECIBO]: true, modo, nivel: 'media', evidencias: ['texto-legivel', 'modelo:bubble-do-texto'], regiao: null };
 }

@@ -5,6 +5,7 @@
 import { balaoDoTexto, distanciaAoContorno, inPolygon, menorBalaoQueContem } from './regiao.js';
 
 export const SCORE_TEXTO_MODELO = 0.5; // mais exigente que a validação de balão (0,35): aqui a caixa vira uma região a ser lida
+const SCORE_TEXTO_LIVRE = 0.7;       // texto sem balão (text_free): não há balão como segunda prova, então a caixa exige mais
 const MIN_LADO = 12;                   // caixas menores que isso são pontos soltos, não fala
 const MAX_FRACAO_PAGINA = 0.25;        // caixa de "texto" maior que isso da página não é fala
 const area = (b) => b[2] * b[3];
@@ -12,6 +13,10 @@ const inter = (a, b) => Math.max(0, Math.min(a[0] + a[2], b[0] + b[2]) - Math.ma
 export const uniao = (a, b) => { const x0 = Math.min(a[0], b[0]), y0 = Math.min(a[1], b[1]), x1 = Math.max(a[0] + a[2], b[0] + b[2]), y1 = Math.max(a[1] + a[3], b[1] + b[3]); return [x0, y0, x1 - x0, y1 - y0]; };
 // o texto já está coberto por outro (um contém boa parte do outro)?
 export const cobre = (a, b) => inter(a, b) / Math.min(area(a), area(b) || 1) >= 0.5;
+
+// texto sem balão: o que já está lido cobre a MAIOR PARTE da caixa? Fração da caixa nova, não da menor: letras tomadas por "balões" minúsculos
+// dentro de uma narração não podem escondê-la (Cap 23, p93).
+export const jaLido = (bbox, outros) => outros.reduce((s, o) => s + inter(bbox, o.bbox), 0) >= 0.5 * area(bbox);
 
 // Devolve { texts, stats }. Não altera `page`.
 //  novos: text_bubble fora de qualquer balão e sem texto já achado ali → vira model_text
@@ -65,6 +70,16 @@ export function incorporarTextosDoModelo(page, deteccoes, { scoreMin = SCORE_TEX
     if (coberto.length) { stats.cobertos++; continue; } // coberto por texto cortado na emenda: não duplica
     texts.push({ id: nextId++, kind: 'model_text', certainty: 'média', orientation: 'horizontal', bbox: d.bbox, detector: 'modelo', score: d.score });
     stats.novos++;
+  }
+  // Narração ou fala escrita direto sobre a arte (classe text_free). Só vira candidata: quem decide é a leitura (texto-livre.js, no OCR),
+  // e ela nunca é apagada. Texto solto da Etapa 3 no mesmo lugar não impede: buildUnits fica com ele quando o mantém como legenda.
+  for (const d of deteccoes ?? []) {
+    if (d.classe !== 'text_free' || d.score < SCORE_TEXTO_LIVRE) continue;
+    const [, , w, h] = d.bbox;
+    if (w < 3 * MIN_LADO || h < MIN_LADO || (Number.isFinite(W) && w * h > MAX_FRACAO_PAGINA * W * H)) continue;
+    if (jaLido(d.bbox, texts.filter((t) => t.balloonId != null || t.kind === 'model_text'))) continue;
+    texts.push({ id: nextId++, kind: 'model_text', livre: true, certainty: 'média', orientation: 'horizontal', bbox: d.bbox, detector: 'modelo', score: d.score });
+    stats.livres = (stats.livres ?? 0) + 1;
   }
   return { texts, balloons, stats, descartes };
 }

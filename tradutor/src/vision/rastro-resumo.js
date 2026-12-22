@@ -23,6 +23,7 @@ export function resumirRastro(r, { max = 60 } = {}) {
   L.push(`  4 descartado antes da tradução: ${JSON.stringify(c[4].porMotivo)}`);
   L.push(`  5 sem tradução válida: ${JSON.stringify(c[5].porMotivo)}`);
   L.push(`  6 traduzida mas fora do leitor: ${c[6].ids.length}${c[6].ids.length ? ` (${c[6].ids.slice(0, 10).join(', ')})` : ''}`);
+  if (c[7]) L.push(`  7 duplicada (a mesma fala lida duas vezes; fica a melhor leitura): ${JSON.stringify(c[7].porMotivo)}`);
   if (s.avisos?.length) L.push('', 'Avisos:', ...s.avisos.map((a) => `  - ${curto(a, 200)}`));
   const perdidas = r.paginas.flatMap((p) => p.falas.filter((f) => f.caso).map((f) => ({ pagina: p.numero, ...f })));
   if (perdidas.length) {

@@ -17,6 +17,11 @@ import { balaoDoTexto } from './regiao.js';
 import { classificarSoltos } from './proximos.js';
 import { filtrarPorAncora } from './ancoras.js';
 import { separarPeloModelo } from './balao-do-modelo.js';
+import { acharDuplicatas } from './duplicatas.js';
+import { recusaDeTextoLivre } from './texto-livre.js';
+import { jaLido } from './texto-modelo.js';
+import { corrigirLeitura } from './leitura-contexto.js';
+import { validarBaloes } from './validar-baloes.js';
 import { FRACAO_MINIMA_NA_EMENDA, continuidadeNaEmenda, manterSoTexto, mesmaRegiao, repararAfunilamento, separarFalas } from './emenda-recorte.js';
 
 const PAD = 3; // margem em volta do texto: mais que isso traz contorno do balão e piora a leitura (CER 11% → 6%)
@@ -222,6 +227,7 @@ export function buildUnits(pages, stats = {}, opcoesProximo = {}) {
         kind: separadas.has(key) ? 'free_text' : key.startsWith('b') ? (first.kind === 'narration' ? 'narration' : 'balloon') : first.kind,
         balloonId: separadas.has(key) ? null : first.balloonId ?? null,
         ...(separadas.has(key) ? { separadaDoBalao: separadas.get(key) } : {}),
+        ...(first.livre ? { livre: true } : {}),
         ...(ts.find((t) => t.proximoDoBalao) ? { proximoDoBalao: ts.find((t) => t.proximoDoBalao).proximoDoBalao } : {}), // legenda solta ao lado do balão (proximos.js)
         textIds: ts.map((t) => t.id),
         detOnly: ts.every((t) => t.detector === 'det' && t.kind !== 'balloon_text' && t.kind !== 'narration'), // achado só pelo detector da Etapa 8
@@ -234,6 +240,13 @@ export function buildUnits(pages, stats = {}, opcoesProximo = {}) {
           : link ? { page: pages[link.partner.index].number, textId: link.partner.text.id, bbox: union([link.partner.text.bbox, ...link.partner.irmaos.map((q) => q.bbox)]), ...(link.partner.irmaos.length ? { textIds: [link.partner.text.id, ...link.partner.irmaos.map((q) => q.id)] } : {}) } : null,
         joinIndex: pair ? pair.index : link ? link.partner.index : null,
       });
+    }
+    // texto sem balão: sai se outra unidade já cobre o mesmo lugar; o que fica entra na altura dele, sem mexer na ordem das demais
+    for (const u of units.slice(antes).filter((x) => x.livre)) {
+      units.splice(units.indexOf(u), 1);
+      if (jaLido(u.bbox, units.slice(antes).filter((o) => !o.livre))) continue;
+      const k = units.findIndex((o, n) => n >= antes && o.bbox[1] > u.bbox[1]);
+      units.splice(k < 0 ? units.length : k, 0, u);
     }
     // legendas ligadas ao balão entram na ordem de leitura da página (de cima para baixo, esquerda para direita), não no fim
     if (units.slice(antes).some((u) => u.proximoDoBalao)) units.splice(antes, units.length - antes, ...units.slice(antes).sort((a, b) => a.bbox[1] - b.bbox[1] || a.bbox[0] - b.bbox[0]));
@@ -445,7 +458,7 @@ export async function ocrChapter(resultsFile, outDir, { lang = 'en', reader = la
       const bruto = r.bruto ?? r.raw ?? r.text; // o que o Tesseract leu, antes de qualquer filtro ou resgate
       let motivoVazio = r.motivoVazio;
       let triedPaddle = false;
-      if (u.kind === 'free_text' && r.status !== 'ok') { // texto solto duvidoso: variantes que isolam a cor da letra + Paddle; fica a leitura com mais palavras reais
+      if ((u.kind === 'free_text' || u.livre) && r.status !== 'ok') { // texto solto duvidoso: variantes que isolam a cor da letra + Paddle; fica a leitura com mais palavras reais
         for (const mode of ['dark', 'light']) {
           const alt = await reader.read(await prepare(await isolate(crop, mode)), undefined, { vertical });
           alt.engine = 'Tesseract';
@@ -470,6 +483,7 @@ export async function ocrChapter(resultsFile, outDir, { lang = 'en', reader = la
       const entry = {
         id: u.id, page: u.page, file: u.file, kind: u.kind, balloonId: u.balloonId, textIds: u.textIds, bbox: u.bbox, source: u.detOnly ? 'etapa8' : 'etapa3',
         ...(u.separadaDoBalao != null ? { separadaDoBalao: u.separadaDoBalao } : {}), ...(u.proximoDoBalao ? { proximoDoBalao: u.proximoDoBalao } : {}), ...(u.balaoModelo ? { balaoModelo: u.balaoModelo } : {}), // Etapa 1/3: fala separada de balão que se toca; balão do modelo (só localização)
+        ...(u.livre ? { livre: true } : {}),
         orientation: u.orientation, joinedWith: u.join ? { page: u.join.page, textId: u.join.textId, ...(u.join.balloon ? { balloonId: u.join.balloonId } : {}), ...(u.join.virtual ? { polygon: u.join.polygon, bbox: u.join.bbox } : {}) } : null,
         ...(blocosDoRecorte ? { blocos: blocosDoRecorte } : {}),
         text: r.text, ocrText: r.text, status: r.status, engine: r.engine, confidence: r.confidence, doubtful: r.doubtful ?? [], edited: false,
@@ -477,6 +491,13 @@ export async function ocrChapter(resultsFile, outDir, { lang = 'en', reader = la
         ...(bruto && bruto !== r.text ? { bruto } : {}), ...(r.status === 'vazio' ? { motivoVazio: motivoVazio ?? 'sem-palavra-valida' } : {}),
         ms: Date.now() - t1,
       };
+      if (lang === 'en' && entry.status !== 'vazio') { // troca de letra com evidência (U lido "LI", "T'M"); `ocrText` guarda o original
+        const cor = corrigirLeitura(entry.text);
+        if (cor.correcoes.length) {
+          Object.assign(entry, { text: cor.texto, correcoes: cor.correcoes });
+          for (const b of entry.blocos ?? []) if (b.text) b.text = corrigirLeitura(b.text).texto;
+        }
+      }
       if (fixes[u.id] !== undefined) {
         // a correção é da fala que tinha este id ANTES; se o id agora aponta para outra fala (capítulo refeito com detecção diferente), não vale
         const { ignorados } = filtrarPorAncora({ [u.id]: fixes[u.id] }, new Map([[u.id, { file: u.file, bbox: u.bbox }]]), anteriores);
@@ -484,14 +505,42 @@ export async function ocrChapter(resultsFile, outDir, { lang = 'en', reader = la
         else Object.assign(entry, { text: fixes[u.id], status: 'editado', edited: true });
       }
       if (entry.edited) delete entry.blocos; // texto corrigido à mão: os blocos lidos não correspondem mais a ele
+      if (entry.livre && !entry.edited) { // texto sem balão: só segue o que é leitura de frase; o resto fica registrado, sem o texto
+        const motivo = entry.status === 'vazio' ? 'sem-leitura' : recusaDeTextoLivre(entry.text, entry.confidence);
+        if (motivo) {
+          (gate.foraLista ??= []).push({ pagina: u.page, arquivo: u.file, textoId: u.textIds[0], tipo: 'texto-livre', origem: 'modelo', bbox: u.bbox, motivo: `texto-livre:${motivo}`, confianca: entry.confidence });
+          progresso({ etapa: 'etapa4a', feitas: out.length, total: units.length });
+          continue;
+        }
+      }
       out.push(entry);
       progresso({ etapa: 'etapa4a', feitas: out.length, total: units.length });
     }
   } finally {
     await reader.close();
   }
+  // página de anúncio ou créditos (2+ blocos promocionais): nenhum texto sem balão dela é fala ("REACH OUT!")
+  for (const d of [...out]) {
+    if (!d.livre || d.edited || (gate.foraLista ?? []).filter((q) => q.arquivo === d.file && q.motivo === 'texto-livre:anuncio-ou-creditos').length < 2) continue;
+    out.splice(out.indexOf(d), 1);
+    gate.foraLista.push({ pagina: d.page, arquivo: d.file, textoId: d.textIds[0], tipo: 'texto-livre', origem: 'modelo', bbox: d.bbox, motivo: 'texto-livre:pagina-de-anuncio', confianca: d.confidence });
+  }
+  // a mesma fala lida duas vezes (dois candidatos de balão para o mesmo balão): fica a melhor leitura; a outra segue no rastro, sem tradução
+  let duplicadas = 0;
+  for (const p of pages) {
+    const daPagina = out.filter((o) => o.page === p.number && o.file === p.file);
+    if (daPagina.length < 2) continue;
+    const validados = new Set([...validarBaloes(p.balloons ?? [], p.modelo?.deteccoes ?? [])].filter(([, v]) => v.validado).map(([id]) => id));
+    for (const [id, d] of acharDuplicatas(daPagina, { validados, qualidade: quality })) {
+      const o = daPagina.find((x) => x.id === id);
+      Object.assign(o, { duplicadaDe: d.de, duplicata: { motivo: d.motivo, cobertura: d.cobertura }, bruto: o.text, text: '', ocrText: '', status: 'vazio', doubtful: [], motivoVazio: 'duplicada-de-outra-fala' });
+      delete o.blocos;
+      duplicadas++;
+    }
+  }
+  if (duplicadas) log(`${duplicadas} fala(s) lida(s) duas vezes no mesmo balão: ficou a melhor leitura, a outra não é traduzida (continua no rastro).`);
   const byPage = results.pages.map((p) => ({ number: p.number, file: p.file, units: out.filter((o) => o.page === p.number && o.file === p.file) }));
-  const stats = { units: out.length, ...(gate.fora ? { foraDoBalao: gate.fora } : {}), ...(gate.proximos ? { textosProximosDoBalao: gate.proximos } : {}), ...(gate.legendas ? { legendasProximasDoBalao: gate.legendas } : {}), ms: Date.now() - t0, peakRssMB: Math.round(peak / 1048576), byStatus: out.reduce((m, o) => ({ ...m, [o.status]: (m[o.status] ?? 0) + 1 }), {}) };
+  const stats = { units: out.length, ...(duplicadas ? { duplicadas } : {}), ...(gate.fora ? { foraDoBalao: gate.fora } : {}), ...(gate.proximos ? { textosProximosDoBalao: gate.proximos } : {}), ...(gate.legendas ? { legendasProximasDoBalao: gate.legendas } : {}), ms: Date.now() - t0, peakRssMB: Math.round(peak / 1048576), byStatus: out.reduce((m, o) => ({ ...m, [o.status]: (m[o.status] ?? 0) + 1 }), {}) };
   const doc = { generatedAt: new Date().toISOString(), source: path.relative(outDir, resultsFile).split(path.sep).join('/'), ...(lang !== 'en' ? { idioma: lang } : {}), stats, ...(gate.foraLista?.length ? { descartes: gate.foraLista } : {}), ...(gate.proximosLista?.length ? { proximos: gate.proximosLista } : {}), pages: byPage };
   if (lang !== 'en') doc.stats.semTexto = out.length - out.filter((o) => o.status !== 'vazio' && o.text).length;
   const avisos = avisosDoOcr({ out, lang });

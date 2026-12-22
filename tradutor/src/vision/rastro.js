@@ -12,6 +12,7 @@ export const LIMITE_REGISTRO = 400; // linhas do log guardadas
 
 // Onde cada fala parou. Texto lido que não aparece na tradução = descartado antes dela; status 'vazio' = a leitura não reconheceu texto.
 function destinoDaFala(o, t, noLeitor) {
+  if (o.duplicadaDe) return { destino: 'duplicada', caso: 7, motivo: 'mesma-fala-lida-duas-vezes' }; // o mesmo texto já está na fala `duplicadaDe`
   if (o.status === 'vazio') return { destino: 'perdida-ocr-nao-reconheceu', caso: 3, motivo: o.motivoVazio ?? 'sem-palavra-valida' };
   if (!t) return { destino: 'perdida-nao-entrou-na-traducao', caso: 4, motivo: 'fala-lida-fora-da-traducao' };
   if (t.status === 'erro') return { destino: 'sem-traducao-valida', caso: 5, motivo: t.error ?? 'erro-sem-mensagem' };
@@ -27,7 +28,7 @@ export function montarRastro({ idioma = 'en', motor = null, pipeline = null, res
   const ocrPorArquivo = new Map();
   for (const p of ocr?.pages ?? []) for (const u of p.units ?? []) ocrPorArquivo.set(u.file, [...(ocrPorArquivo.get(u.file) ?? []), u]);
   const noLeitor = leitor ? new Set((leitor.pages ?? []).flatMap((p) => (p.units ?? []).map((u) => u.id))) : null;
-  const casos = { 1: { modeloSemPoligono: 0, candidatosRejeitadosNaDeteccao: {} }, 2: { baloesSemTexto: 0 }, 3: { porMotivo: {} }, 4: { porMotivo: {} }, 5: { porMotivo: {} }, 6: { ids: [] } };
+  const casos = { 1: { modeloSemPoligono: 0, candidatosRejeitadosNaDeteccao: {} }, 2: { baloesSemTexto: 0 }, 3: { porMotivo: {} }, 4: { porMotivo: {} }, 5: { porMotivo: {} }, 6: { ids: [] }, 7: { porMotivo: {} } };
   const resumo = { paginas: 0, baloesCandidatos: 0, baloesValidados: null, textosEtapa3: 0, textosDoDetectorDeTexto: 0, textosDoModelo: 0, falasLidas: 0, ocr: {}, traducao: {}, limpeza: {} };
   // Etapa 4: por que lotes de tradução caíram (código e mensagem de cada falha, fim da resposta do modelo): vem de traducao.json → stats
   if (translation?.stats?.quedas) resumo.quedasDeLote = { ...translation.stats.quedas, lotes: (translation.stats.lotes ?? []).filter((l) => l.quedas?.length).map((l) => ({ n: l.n, falas: l.falas, modo: l.modo, quedas: l.quedas })) };
@@ -74,7 +75,7 @@ export function montarRastro({ idioma = 'en', motor = null, pipeline = null, res
       }
       return {
         id: o.id, tipo: o.kind, origem: o.source, balaoId: o.balloonId ?? null, bbox: o.bbox,
-        ocr: { status: o.status, motor: o.engine, confianca: o.confidence, texto: o.text, ...(o.bruto ? { bruto: o.bruto } : {}), ...(o.motivoVazio ? { motivoVazio: o.motivoVazio } : {}), ...(o.doubtful?.length ? { duvidosas: o.doubtful } : {}), ...(o.edited ? { editado: true } : {}) },
+        ocr: { status: o.status, motor: o.engine, confianca: o.confidence, texto: o.text, ...(o.bruto ? { bruto: o.bruto } : {}), ...(o.motivoVazio ? { motivoVazio: o.motivoVazio } : {}), ...(o.doubtful?.length ? { duvidosas: o.doubtful } : {}), ...(o.edited ? { editado: true } : {}), ...(o.correcoes?.length ? { correcoes: o.correcoes, lido: o.ocrText } : {}), ...(o.duplicadaDe ? { duplicadaDe: o.duplicadaDe, ...(o.duplicata ? { duplicata: o.duplicata } : {}) } : {}) },
         traducao: t ? { status: t.status, ...(t.mode ? { modo: t.mode } : {}), ...(t.error ? { erro: t.error } : {}), ...(t.editada ? { editada: true } : {}), texto: t.translation } : null,
         // `categoria` = onde a decisão parou (r.reason); `motivo` = o código específico da recusa (r.motivo); `detalhe` = o que foi visto. (Antes `motivo` era a
         // categoria e `detalhe` era o código específico: o nome errado levava a ler "duvida" como se fosse a causa.)

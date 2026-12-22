@@ -39,7 +39,7 @@ export async function detectText(results3, outDir, { detector, baloes, log = con
   if (!baloes) log('Detector de balões por modelo não instalado: o OCR só recebe os textos da detecção clássica (node scripts/baixar-modelo-baloes.js).');
   const t0 = Date.now();
   const total = { detected: 0, covered: 0, extended: 0, added: 0, inBalloon: 0, discarded: 0, attached: 0 };
-  const totalModelo = { modeloTextos: 0, novos: 0, promovidos: 0, emBalao: 0, cobertos: 0, descartados: 0, estendidos: 0, adicionados: 0, recusados: 0, recuperados: 0 };
+  const totalModelo = { modeloTextos: 0, novos: 0, promovidos: 0, emBalao: 0, cobertos: 0, descartados: 0, estendidos: 0, adicionados: 0, recusados: 0, recuperados: 0, livres: 0 };
   const pages = [];
   let totalResgatados = 0;
   try {
@@ -61,7 +61,7 @@ export async function detectText(results3, outDir, { detector, baloes, log = con
         const g = resgatarBaloesLargos(page, r.deteccoes); // balões largos que o detector clássico rejeitou por proporção e o modelo confirma
         page = g.page; totalResgatados += g.resgatados.length;
         const m = incorporarTextosDoModelo(page, r.deteccoes);
-        for (const k of Object.keys(totalModelo)) totalModelo[k] += m.stats[k];
+        for (const k of Object.keys(totalModelo)) totalModelo[k] += m.stats[k] ?? 0;
         page = { ...page, texts: m.texts, balloons: m.balloons, modelo: { nome: baloes.nome ?? baloes.id, id: baloes.id, sha256: baloes.sha256 ?? null, janelas: r.janelas, ms: r.ms, deteccoes: r.deteccoes, textos: m.stats, descartes: m.descartes, resgatados: g.resgatados } };
         page = anotarBaloesDoModelo(page); // Etapa 3: a que balão do modelo cada texto pertence (só localização; `balloons` não muda)
       }
@@ -78,7 +78,7 @@ export async function detectText(results3, outDir, { detector, baloes, log = con
   const doc = { ...results, generatedAt: new Date().toISOString(), source: path.relative(outDir, results3).split(path.sep).join('/'), detector: detector?.name ?? null, baloes: baloes ? { id: baloes.id, nome: baloes.nome ?? baloes.id, sha256: baloes.sha256 ?? null } : null, stats: { ...total, ...(baloes ? { modelo: totalModelo } : {}), ms: Date.now() - t0 }, pages };
   await writeFile(path.join(outDir, 'results.json'), JSON.stringify(doc, null, 2));
   if (detector) log(`${total.detected} regiões do detector de texto: ${total.covered} já achadas, ${total.attached} soltos religados a um balão, ${total.extended} completaram texto existente, ${total.added} novas (${total.inBalloon} em balão), ${total.discarded} descartadas — ${((Date.now() - t0) / 1000).toFixed(1)} s`);
-  if (baloes) log(`Detector de balões: ${totalModelo.modeloTextos} textos de balão; ${totalModelo.novos} novos sem balão clássico (vão para OCR e tradução, sem limpeza), ${totalModelo.promovidos} textos soltos promovidos, ${totalModelo.emBalao} dentro de balões clássicos (${totalModelo.estendidos} recortes estendidos, ${totalModelo.adicionados} blocos acrescentados, ${totalModelo.recusados} recusados por saírem do balão ou crescerem demais; ${totalModelo.recuperados} blocos que saíam do polígono seguiram como texto sem balão), ${totalModelo.cobertos} já cobertos, ${totalModelo.descartados} descartados; ${totalResgatados} balões largos resgatados da rejeição por proporção.`);
+  if (baloes) log(`Detector de balões: ${totalModelo.modeloTextos} textos de balão; ${totalModelo.novos} novos sem balão clássico (vão para OCR e tradução, sem limpeza), ${totalModelo.promovidos} textos soltos promovidos, ${totalModelo.emBalao} dentro de balões clássicos (${totalModelo.estendidos} recortes estendidos, ${totalModelo.adicionados} blocos acrescentados, ${totalModelo.recusados} recusados por saírem do balão ou crescerem demais; ${totalModelo.recuperados} blocos que saíam do polígono seguiram como texto sem balão), ${totalModelo.cobertos} já cobertos, ${totalModelo.descartados} descartados; ${totalModelo.livres} candidatos a texto sem balão; ${totalResgatados} balões largos resgatados da rejeição por proporção.`);
   if (baloes && emendas.juntados) log(`${emendas.juntados} texto(s) do modelo cortado(s) na emenda entre páginas foram ligados (o OCR lê as duas metades juntas).`);
   if (!detector && !baloes) log('Etapa 8 sem detectores.');
   return doc;

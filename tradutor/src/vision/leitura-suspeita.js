@@ -15,6 +15,7 @@ export const FREQ_RARA = 20;           // palavra conhecida, mas com menos ocorr
 export const FREQ_CURTA_COMUM = 5000;  // palavra de até 3 letras abaixo disto é "curta e rara" (a lista inclui PIT, NIL, VT, LA)
 export const MOTIVOS_DE_LEITURA = new Set(['leitura-suja', 'texto-sem-sentido', 'palavra-incompleta', 'emenda-incerta', 'texto-ilegivel', 'confianca-baixa']);
 
+const SEM_NOMES = new Set();
 const PRIORIDADE = ['leitura-suja', 'texto-sem-sentido', 'palavra-incompleta', 'emenda-incerta'];
 const nucleo = (tok) => tok.replace(/^[^\p{L}]+|[^\p{L}]+$/gu, ''); // tira pontuação das pontas; o apóstrofo interno (I'M) fica
 
@@ -22,12 +23,14 @@ const nucleo = (tok) => tok.replace(/^[^\p{L}]+|[^\p{L}]+$/gu, ''); // tira pont
 const contracaoImpossivel = (w) => /^.+'m$/i.test(w) && w.toLowerCase() !== "i'm";
 
 // texto: fala lida. { costurada }: a fala atravessa uma emenda entre páginas. Devolve [{ codigo, detalhe }], do mais grave ao menos.
-export function analisarLeitura(texto, { costurada = false } = {}) {
+export function analisarLeitura(texto, { costurada = false, nomes = SEM_NOMES, estrita = false } = {}) {
   const t = String(texto ?? '').replace(/[’‘´`]/g, "'");
   const sinais = [];
   const add = (codigo, detalhe) => { if (!sinais.some((s) => s.codigo === codigo && s.detalhe === detalhe)) sinais.push({ codigo, detalhe }); };
 
-  if ((t.match(/"/g) ?? []).length % 2 === 1) add('leitura-suja', 'aspas sem par');
+  // uma aspa só, no começo ou no fim: a citação continua no balão vizinho (convenção do quadrinho), não é lixo
+  const aspas = (t.match(/"/g) ?? []).length, aparado = t.trim();
+  if (aspas % 2 === 1 && !(!estrita && aspas === 1 && (aparado.startsWith('"') || aparado.endsWith('"')))) add('leitura-suja', 'aspas sem par');
   const simbolo = t.match(/[\\/|~_^<>{}[\]=*#@]/);
   if (simbolo) add('leitura-suja', `símbolo "${simbolo[0]}"`);
 
@@ -39,16 +42,17 @@ export function analisarLeitura(texto, { costurada = false } = {}) {
 
   for (const { w } of dados) {
     if (/\p{L}\d|\d\p{L}/u.test(w)) add('leitura-suja', `letra e dígito misturados em "${w}"`);
-    if (caixaAlta && /\p{Ll}/u.test(w)) add('leitura-suja', `minúscula em texto de caixa alta: "${w}"`);
+    // "You", "Us", "sO": palavra curta e comum com a caixa lida errada; as letras estão certas. Toda minúscula ("al") continua sendo sobra lida como letra.
+    if (caixaAlta && /\p{Ll}/u.test(w) && !(!estrita && /\p{Lu}/u.test(w) && w.length <= 4 && wordFreq(w.toLowerCase()) >= FREQ_CURTA_COMUM)) add('leitura-suja', `minúscula em texto de caixa alta: "${w}"`);
   }
 
-  const curtasRaras = dados.filter((d) => d.w.length >= 2 && d.w.length <= 3 && !d.interj && d.freq < FREQ_CURTA_COMUM);
+  const curtasRaras = dados.filter((d) => d.w.length >= 2 && d.w.length <= 3 && !d.interj && d.freq < FREQ_CURTA_COMUM && !nomes.has(d.lw));
   if (curtasRaras.length >= 2) add('texto-sem-sentido', curtasRaras.map((d) => d.w).join(' '));
 
   dados.forEach((d, i) => {
     if (d.w.length === 1 && /\p{L}/u.test(d.w) && !/^[aAiI]$/.test(d.w)) add('palavra-incompleta', `letra solta "${d.w}"`);
     const borda = i === 0 || i === dados.length - 1;
-    if (borda && d.w.length >= 3 && d.freq === 0 && !d.interj && ehPrefixoDePalavra(d.lw)) add('palavra-incompleta', `"${d.w}" parece começo de palavra cortada`);
+    if (borda && d.w.length >= 3 && d.freq === 0 && !d.interj && !nomes.has(d.lw) && ehPrefixoDePalavra(d.lw)) add('palavra-incompleta', `"${d.w}" parece começo de palavra cortada`);
   });
 
   if (costurada) {
