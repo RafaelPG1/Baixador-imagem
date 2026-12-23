@@ -1332,6 +1332,14 @@ def abrir_interface(abrir_navegador: bool = True) -> int:
             print(f"Aviso (biblioteca): {erro}")
     except Exception as erro:
         print(f"Aviso: não consegui organizar a biblioteca antiga ({erro.__class__.__name__}); nada foi perdido.")
+    try:                                                  # histórico no formato compacto (uma vez só; faz backup em backup_json/ e confere antes e depois)
+        mig = historico.migrar()
+        if mig["erro"]:
+            print(f"Aviso: histórico não migrado: {mig['erro']}")
+        elif mig["migrado"]:
+            print(f"Histórico compactado: {mig['antes']} -> {mig['depois']} bytes (backup em {mig['backup']}).")
+    except Exception as erro:
+        print(f"Aviso: não consegui compactar o histórico ({erro.__class__.__name__}); nada foi alterado.")
     try:                                                  # obras que já estão na biblioteca entram no histórico (só acrescenta)
         historico.sincronizar_biblioteca(PASTA_PADRAO)
     except Exception as erro:

@@ -48,3 +48,4 @@ chave-apk*
 *.jks
 *.apk
 tradutor/modelos/*.onnx
+backup_json

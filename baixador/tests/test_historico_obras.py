@@ -52,13 +52,14 @@ class HistoricoObras(Base):
         self.assertEqual(f["pos"], {"n": "3", "p": 4, "t": 10, "f": 0.5})
         self.assertTrue(f["t_descoberta"] and f["t_lido"] and f["t_atualizado"])
         self.assertEqual(set(f["conhecidos"]), {"3", "49", "50"})
-        self.assertEqual(f["conhecidos"]["50"], "u50")
+        self.assertEqual(f["conhecidos"]["50"], "")                                             # endereço só do último baixado; dos outros fica o número
 
     def test_nunca_rebaixa_nem_apaga(self):
-        historico.registrar_obra("Minha Obra", URL, encontrado=50, baixado=10, conhecidos={"1": "u1"})
-        historico.registrar_obra("Minha Obra", "", encontrado=20, baixado="2", conhecidos={"1": ""})     # menor e vazio
+        historico.registrar_obra("Minha Obra", URL, encontrado=50, baixado=10, conhecidos={"1": "u1", "10": "u10"})
+        historico.registrar_obra("Minha Obra", "", encontrado=20, baixado="2", conhecidos={"1": "", "10": ""})     # menor e vazio
         f = self.ficha()
-        self.assertEqual((f["encontrado"], f["baixado"], f["url"], f["conhecidos"]["1"]), ("50", "10", URL, "u1"))
+        self.assertEqual((f["encontrado"], f["baixado"], f["url"], f["conhecidos"]["10"]), ("50", "10", URL, "u10"))   # o último baixado guarda o endereço
+        self.assertEqual(f["conhecidos"]["1"], "")
 
     def test_leitura_mais_nova_vence_mesmo_voltando_capitulo(self):
         agora = int(time.time() * 1000)
@@ -155,7 +156,7 @@ class Fusao(Base):
         historico.mesclar({"obras": {"x": self.ficha_de(encontrado="30", baixado="12", traduzido="4", conhecidos="2-3", situacao="pausada", t_situacao=5000)}})
         f = self.ficha()
         self.assertEqual((f["encontrado"], f["baixado"], f["traduzido"], f["situacao"]), ("50", "12", "4", "pausada"))
-        self.assertEqual((set(f["conhecidos"]), f["conhecidos"]["1"]), ({"1", "2", "3"}, "u1"))      # união; URL do notebook preservada
+        self.assertEqual((set(f["conhecidos"]), f["conhecidos"]["1"]), ({"1", "2", "3"}, ""))      # união dos números; endereço só do último baixado
         self.assertEqual(len(historico.ler()["obras"]), 1)                                              # mesma obra: sem duplicata
 
     def test_situacao_e_leitura_mais_nova_vencem(self):
@@ -242,7 +243,7 @@ class SincroniaReal(Base):
         self.assertEqual(r["hist"]["obras"]["minhaobra"]["lido"], "4")
         self.celular("posicao", rel=self.rels[0], p=9, n=9, f=1, t=self.agora(5000))                    # celular relê o cap 1, agora mais novo
         self.celular("sync")
-        self.assertEqual((self.ficha()["lido"], historico.ler()["posicoes"][self.rels[0]]["p"]), ("1", 9))
+        self.assertEqual((self.ficha()["lido"], self.rels[0] in historico.ler()["posicoes"]), ("1", False))   # a ficha anota; capítulo terminado não guarda posição
 
     def test_desconexao_nao_perde_nem_corrompe_e_reconecta(self):
         self.celular("posicao", rel=self.rels[1], p=3, n=9, f=0.3, t=self.agora(-100))
