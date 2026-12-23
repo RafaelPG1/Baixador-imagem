@@ -70,7 +70,7 @@ def _gravar(d: Dict[str, Dict[str, Any]]) -> None:
             del d["posicoes"][rel]
     ARQUIVO.parent.mkdir(parents=True, exist_ok=True)
     tmp = ARQUIVO.with_suffix(".tmp")
-    tmp.write_text(json.dumps(d, ensure_ascii=False), encoding="utf-8")
+    tmp.write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
     os.replace(tmp, ARQUIVO)
 
 

@@ -422,7 +422,7 @@ class TarefaTraducao:
                 if m:
                     r["etapa"] = m.group(1)
             pend.append(r)
-        return json.dumps({"versao": 2, "motor": ("google" if self._cfg.get("google") else self._cfg.get("motor")) or self.modo or config.MOTOR_PADRAO, "modelo": self._cfg.get("modelo") or config.MODELO_PADRAO, "itens": pend} if pend else {}, ensure_ascii=False)
+        return json.dumps({"versao": 2, "motor": ("google" if self._cfg.get("google") else self._cfg.get("motor")) or self.modo or config.MOTOR_PADRAO, "modelo": self._cfg.get("modelo") or config.MODELO_PADRAO, "itens": pend} if pend else {}, ensure_ascii=False, indent=1)
 
     def _salvar_fila(self) -> None:
         """Grava o que falta fazer, só quando mudou (andamento de uma fala não grava nada). Falha ao gravar nunca derruba a tradução."""
@@ -682,7 +682,7 @@ class TarefaTraducao:
                     alvo = self._arquivo_fila.with_name("historico_traducao.json")
                     alvo.parent.mkdir(parents=True, exist_ok=True)
                     tmp = alvo.with_suffix(".tmp")
-                    tmp.write_text(json.dumps(self._duracoes), encoding="utf-8")
+                    tmp.write_text(json.dumps(self._duracoes, indent=1), encoding="utf-8")
                     os.replace(tmp, alvo)
                 except OSError:
                     pass

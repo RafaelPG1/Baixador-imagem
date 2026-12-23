@@ -46,7 +46,7 @@ def todos() -> frozenset:
 def _gravar(lidos: Set[str]) -> None:
     ARQUIVO.parent.mkdir(parents=True, exist_ok=True)
     tmp = ARQUIVO.with_suffix(".tmp")
-    tmp.write_text(json.dumps(sorted(lidos), ensure_ascii=False), encoding="utf-8")
+    tmp.write_text(json.dumps(sorted(lidos), ensure_ascii=False, indent=1), encoding="utf-8")
     os.replace(tmp, ARQUIVO)                                     # troca atômica: queda no meio da gravação não perde o histórico
 
 

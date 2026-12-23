@@ -98,7 +98,7 @@ function desenharAtualizacoes(d) {
   $('aba-at-ponto').hidden = !comNovos.length;
   const cabNovos = el('div', 'au-cab'); cabNovos.append(el('h2', null, 'Obras com capítulos novos'));
   $('at-novos').replaceChildren(...(comNovos.length ? [cabNovos, ...comNovos.map(cartaoNovos)] : []));
-  $('at-vazio').hidden = !!comNovos.length || rodando;
+  atualizarVazio();
   $('at-qtd').textContent = `(${d.obras.filter((o) => o.ligada).length} de ${d.obras.length} ligadas)`;
   $('at-obras').replaceChildren(...d.obras.map(linhaObra));
   $('at-hist').replaceChildren(...(d.historico.length ? d.historico.map((h) => {
@@ -112,10 +112,77 @@ function desenharAtualizacoes(d) {
   notificar(d);
 }
 
-/* Andamento e resultado da atualização geral (a fila do servidor). */
+/* Andamento e resultado da atualização geral (a fila do servidor): as obras que ganharam capítulo aparecem pela capa;
+   as que não tinham nada ficam em uma linha só; as com problema, com o motivo e o botão de tentar de novo. */
+let atResAssinatura = '';
+const plural = (n, um, muitos) => `${n} ${n === 1 ? um : muitos}`;
+
+/* "Nenhum capítulo novo" só vale quando NADA foi achado: nem na verificação, nem na última atualização geral (que já baixa o que acha). */
+function atualizarVazio() {
+  if (!atDados) return;
+  const verificando = !!(atDados.andamento && atDados.andamento.rodando);
+  const temGeral = !!(atGeral && (atGeral.rodando || (atGeral.resultados || []).length));
+  $('at-vazio').hidden = verificando || temGeral || atDados.obras.some((o) => o.novos.length);
+}
+
+function textoDoResultado(g, total, comErro, verificadas) {
+  if (g.rodando) return [total ? plural(total, 'capítulo novo baixado', 'capítulos novos baixados') + ' até agora' : 'Procurando capítulos novos…',
+                         `${g.feitas || 0} de ${plural(g.total || 0, 'obra verificada', 'obras verificadas')}.`];
+  if (g.cancelada) return ['Atualização cancelada', total ? `${plural(total, 'capítulo foi baixado', 'capítulos foram baixados')} antes de parar.` : 'Nenhum capítulo foi baixado antes de parar.'];
+  if (total) return [plural(total, 'capítulo novo baixado', 'capítulos novos baixados'), `Na última atualização geral, ${plural(verificadas, 'obra verificada', 'obras verificadas')}.`];
+  if (comErro) return [`Não deu para atualizar ${plural(comErro, 'obra', 'obras')}`, 'Veja o motivo abaixo e tente de novo.'];
+  return ['Tudo em dia', `Nenhum capítulo novo em ${plural(verificadas, 'obra verificada', 'obras verificadas')}.`];
+}
+
+function obraComNovos(r) {
+  const b = el('button', 'au-res-obra'); b.type = 'button'; b.dataset.cor = corDaObra(r.obra);
+  const quadro = el('span', 'au-res-quadro'); quadro.append(miniatura(r.obra), el('span', 'au-res-mais', '+' + r.novos));
+  b.append(quadro, el('span', 'au-res-nome', r.obra));
+  const rotulo = `${r.obra}: ${plural(r.novos, 'capítulo novo', 'capítulos novos')}`;
+  if (obraDaBiblioteca(r.obra)) {
+    b.title = `${r.obra} (abrir na Biblioteca)`; b.setAttribute('aria-label', rotulo + '. Abrir na Biblioteca');
+    b.addEventListener('click', () => { irPara('biblioteca'); abrirObra(r.obra); });
+  } else { b.disabled = true; b.title = r.obra; b.setAttribute('aria-label', rotulo); }
+  return b;
+}
+
+function obraComProblema(r, rodando) {
+  const l = el('div', 'au-res-erro'), t = el('div', 'au-res-erro-t');
+  t.append(el('strong', null, r.obra)); if (r.mensagem) t.append(el('span', 'suave', r.mensagem));
+  const b = botaoPequeno('Tentar de novo', () => iniciarAtualizacao([r.obra])); b.disabled = rodando;
+  l.append(t, b);
+  return l;
+}
+
+function desenharResultado(g) {
+  const caixa = $('at-geral'), res = g.resultados || [], semEndereco = g.sem_endereco || [];
+  // só redesenha quando algo muda (senão as capas piscariam a cada consulta); a Biblioteca carregando depois também conta
+  const assinatura = JSON.stringify([g.rodando, g.cancelada, g.feitas, g.total, res, semEndereco, res.map((r) => { const o = obraDaBiblioteca(r.obra); return o ? o.capa_v || 1 : 0; })]);
+  if (assinatura === atResAssinatura) return;
+  atResAssinatura = assinatura;
+  caixa.hidden = !res.length && !semEndereco.length && !g.rodando;
+  if (caixa.hidden) { caixa.replaceChildren(); return; }
+  const novas = res.filter((r) => r.novos > 0).sort((a, b) => b.novos - a.novos);
+  const erros = res.filter((r) => r.status === 'erro'), canceladas = res.filter((r) => r.status === 'cancelada' && !r.novos);
+  const emDia = res.filter((r) => r.status === 'ok' && !r.novos);
+  const total = novas.reduce((n, r) => n + r.novos, 0);
+  const [titulo, detalhe] = textoDoResultado(g, total, erros.length, res.length);
+  const cab = el('div', 'au-res-cab'); cab.append(el('h3', null, titulo), el('p', 'suave', detalhe));
+  const partes = [cab];
+  if (novas.length) { const grade = el('div', 'au-res-capas'); grade.append(...novas.map(obraComNovos)); partes.push(grade); }
+  if (erros.length) { const lista = el('div', 'au-res-erros'); lista.append(...erros.map((r) => obraComProblema(r, !!g.rodando))); partes.push(lista); }
+  const rodape = [];
+  const linha = (rotulo, nomes) => { const p = el('p'); p.append(el('strong', null, rotulo + ' '), el('span', null, nomes.join(', '))); return p; };
+  if (emDia.length && (novas.length || erros.length || canceladas.length)) rodape.push(linha('Sem capítulo novo:', emDia.map((r) => r.obra)));
+  if (canceladas.length) rodape.push(linha('Interrompidas:', canceladas.map((r) => r.obra)));
+  if (semEndereco.length) rodape.push(linha('Sem endereço do último capítulo (não atualizadas):', semEndereco));
+  if (rodape.length) { const r = el('div', 'au-res-resto suave'); r.append(...rodape); partes.push(r); }
+  caixa.replaceChildren(...partes);
+}
+
 function desenharGeral(g) {
   atGeral = g;
-  const rodando = !!g.rodando, caixa = $('at-geral');
+  const rodando = !!g.rodando;
   if (rodando) {
     $('at-progresso').hidden = false; $('at-prog-barra').style.width = Math.max(4, Math.round(100 * (g.feitas || 0) / Math.max(1, g.total || 1))) + '%';
     $('at-estado').classList.add('rodando'); $('at-estado').textContent = `Atualizando ${Math.min((g.feitas || 0) + 1, g.total)} de ${g.total}${g.obra ? ': ' + g.obra : ''}`;
@@ -123,15 +190,8 @@ function desenharGeral(g) {
   const velho = !!(atDados && atDados.andamento && atDados.andamento.rodando);
   $('at-verificar').disabled = rodando || velho; $('at-cancelar').hidden = !rodando && !velho;
   if (rodando) { $('at-verificar-txt').textContent = 'Atualizando…'; $('at-cancelar').disabled = false; $('at-cancelar').textContent = 'Cancelar atualização'; }
-  const linhas = (g.resultados || []).map((r) => {
-    const l = el('div', 'au-evento ' + (r.status === 'erro' ? 'erro' : r.novos ? 'ok' : ''));
-    const t = el('div', 'au-evento-t'); t.append(el('strong', null, r.obra), el('span', r.novos ? 'chip ok' : r.status === 'erro' ? 'chip erro' : 'suave', r.status === 'cancelada' ? 'cancelada' : r.status === 'erro' ? 'com problema' : r.novos ? `${r.novos} novo(s) baixado(s)` : 'em dia'));
-    l.append(t); if (r.mensagem && (r.status !== 'ok' || !r.novos)) l.append(el('div', 'au-evento-s suave', r.mensagem));
-    return l;
-  });
-  if (g.sem_endereco && g.sem_endereco.length) linhas.push(el('p', 'nota', `Sem endereço do último capítulo (não atualizadas): ${g.sem_endereco.join(', ')}.`));
-  caixa.hidden = !linhas.length;
-  caixa.replaceChildren(...(linhas.length ? [el('h3', null, rodando ? 'Atualização geral em andamento' : g.cancelada ? 'Última atualização geral (cancelada)' : 'Última atualização geral'), ...linhas] : []));
+  desenharResultado(g);
+  atualizarVazio();
 }
 
 async function carregarAtualizacoes() {

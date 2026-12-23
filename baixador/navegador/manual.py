@@ -725,7 +725,7 @@ def _marcar_capa_sem_resultado(obra: str) -> None:
             dados = dict(sorted(dados.items(), key=lambda kv: kv[1])[-300:])
         arquivo.parent.mkdir(parents=True, exist_ok=True)
         temporario = arquivo.with_suffix(".tmp")
-        temporario.write_text(json.dumps(dados), encoding="utf-8")
+        temporario.write_text(json.dumps(dados, indent=1), encoding="utf-8")
         temporario.replace(arquivo)
     except OSError:
         pass

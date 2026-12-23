@@ -89,7 +89,7 @@ class GerenteComandos:
         fim = [c for c in self._cmds if c["estado"] in FINAIS][-MAX_REGISTROS:]
         self._cmds = [c for c in self._cmds if c in ativos or c in fim]
         try:
-            duravel.gravar_texto(Path(self.arquivo), json.dumps({"v": 1, "comandos": self._cmds}, ensure_ascii=False))
+            duravel.gravar_texto(Path(self.arquivo), json.dumps({"v": 1, "comandos": self._cmds}, ensure_ascii=False, indent=1))
         except OSError:
             pass                                                   # sem disco: a fila segue valendo em memória
 

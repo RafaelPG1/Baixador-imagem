@@ -637,14 +637,32 @@ figure.mini .abaixo { display: block; width: 100%; border: 0; border-top: 1px so
 .au-selo.ok::before, .au-selo.erro::before, .au-selo.aviso::before { opacity: 1; }
 
 /* histórico: linha do tempo */
-.au-tempo { position: relative; display: grid; margin-top: 14px; padding-left: 24px; }
-.au-tempo::before { content: ""; position: absolute; left: 6px; top: 12px; bottom: 12px; width: 2px; background: var(--borda); }
-.au-evento { position: relative; display: grid; gap: 2px; padding: 8px 12px; border-radius: 10px; transition: background .12s; }
-.au-evento:hover { background: var(--painel); }
-.au-evento::before { content: ""; position: absolute; left: -23px; top: 15px; width: 10px; height: 10px; border-radius: 50%; background: var(--suave); box-shadow: 0 0 0 3px var(--fundo); }
-.au-evento.ok::before { background: var(--ok); } .au-evento.erro::before { background: var(--erro); }
+.au-tempo { display: grid; margin-top: 8px; }
+.au-evento { display: grid; gap: 2px; padding: 11px 2px; border-bottom: 1px solid var(--borda); }
+.au-evento:last-child { border-bottom: 0; }
 .au-evento-t { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: .92rem; } .au-evento-t .suave { font-size: .85rem; }
 .au-evento-s { font-size: .82rem; }
+/* resultado da atualização geral: total em destaque, capas das obras que ganharam capítulo, o resto resumido */
+.au-res { display: grid; gap: 20px; padding: 22px; border: 1px solid var(--borda); border-radius: 18px; background: var(--painel); }
+.au-res-cab { display: grid; gap: 2px; }
+.au-res-cab h3 { font-size: 1.45rem; letter-spacing: -.015em; }
+.au-res-cab p { font-size: .9rem; }
+.au-res-capas { display: grid; grid-template-columns: repeat(auto-fill, minmax(136px, 1fr)); gap: 18px 16px; }
+.au-res-obra { appearance: none; display: grid; gap: 8px; align-content: start; width: 100%; max-width: 172px; min-width: 0; min-height: 0; padding: 0; border: 0; background: none; box-shadow: none; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+.au-res-obra:hover { background: none; } .au-res-obra:disabled { cursor: default; opacity: 1; }
+.au-res-quadro { position: relative; display: block; transition: transform .18s; }
+.au-res-obra:not(:disabled):hover .au-res-quadro, .au-res-obra:focus-visible .au-res-quadro { transform: translateY(-4px); }
+.au-res-obra:focus-visible { outline: 2px solid var(--foco); outline-offset: 4px; border-radius: 12px; }
+.au-res-quadro .au-capa { width: 100%; border-radius: 12px; box-shadow: inset 0 -4px 0 var(--cor); font-size: 2.4rem; }
+.au-res-quadro .au-capa::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 4px; border-radius: 0 0 12px 12px; background: var(--cor); }
+.au-res-mais { position: absolute; top: 8px; right: 8px; min-width: 34px; padding: 3px 9px; border-radius: 999px; background: var(--ok); color: var(--fundo); font-weight: 800; font-size: .95rem; text-align: center; font-variant-numeric: tabular-nums; box-shadow: 0 2px 10px rgb(0 0 0 / .35); }
+.au-res-nome { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-weight: 600; font-size: .9rem; line-height: 1.3; overflow-wrap: anywhere; }
+.au-res-erros { display: grid; gap: 8px; }
+.au-res-erro { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 10px 14px; border-radius: 12px; background: var(--fundo-erro); }
+.au-res-erro-t { display: grid; min-width: 0; flex: 1 1 240px; } .au-res-erro-t strong { color: var(--erro); } .au-res-erro-t .suave { font-size: .84rem; overflow-wrap: anywhere; }
+.au-res-resto { display: grid; gap: 6px; padding-top: 14px; border-top: 1px solid var(--borda); font-size: .86rem; }
+.au-res-resto strong { color: var(--texto); font-weight: 600; }
+@media (prefers-reduced-motion: reduce) { .au-res-quadro { transition: none; } }
 
 @media (max-width: 720px) { .au-painel { padding: 16px; } .au-grade { grid-template-columns: 1fr; } .au-verificar { width: 100%; } }
 @media (prefers-reduced-motion: reduce) { .au-verificar.rodando .au-ic, .au-item.verificando::after, .au-estado.rodando::before, .au-selo.ativo::before { animation: none; } .au-item:hover, .au-verificar:hover:not(:disabled) { transform: none; } }
