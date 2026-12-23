@@ -148,6 +148,12 @@
     return null;
   }
 
+  // Crescimento: só balão com formato, até 30% acima da letra original e sem passar de 110% da letra típica do capítulo.
+  var CRESCE_MAX = 1.3, CRESCE_ATE_REF = 1.1, OCUPACAO_AO_CRESCER = 0.7;
+  function tetoDaFala(f, fm, referencia) {
+    return temFormato(f) && referencia ? Math.max(fm, Math.min(Math.round(fm * CRESCE_MAX), Math.round(referencia * CRESCE_ATE_REF))) : fm;
+  }
+
   // Encaixa uma fala. opcoes: { fontMax, piso, perfil, limites:[largura, altura da imagem], lineHeight }. Devolve { size, lines, lineHeight, overflow, caixa }.
   function fitBalao(measure, text, caixa, opcoes) {
     var o = opcoes || {};
@@ -159,7 +165,16 @@
     if (!words.length) return { size: piso, lines: [], lineHeight: lineHeight, overflow: false, caixa: caixa };
     var perfil = o.perfil && o.perfil.length >= 2 ? o.perfil : perfilDaCaixa(caixa);
     var size, r;
-    for (size = fontMax; size >= piso; size--) { r = encaixarEm(measure, words, caixa, perfil, size, lineHeight, 0); if (r) return r; }
+    // Sobra espaço: passa da letra original até `teto`, mas só enquanto o bloco deixa folga (o balão não pode ficar entupido).
+    var alturaUtil = medidasDoPerfil(perfil)[1];
+    for (size = Math.floor(o.teto || 0); size > fontMax; size--) {
+      r = encaixarEm(measure, words, caixa, perfil, size, lineHeight, 0);
+      if (r && r.lines.length * size * lineHeight <= alturaUtil * OCUPACAO_AO_CRESCER) return r;
+    }
+    for (size = fontMax; size >= piso; size--) {
+      r = encaixarEm(measure, words, caixa, perfil, size, lineHeight, 0);
+      if (r) return r;
+    }
     // Nem no piso coube: fica no piso e a área útil ganha a menor folga que resolve (pequena ultrapassagem).
     var m = medidasDoPerfil(perfil), ref = Math.max(1, Math.min(m[0], m[1])), folga = 0;
     for (var k = 1; k <= FOLGA_PASSOS; k++) {
@@ -225,7 +240,7 @@
     var o = opcoes || {};
     var res = falas.map(function (f) {
       var fm = fonteDaFala(f, o.referencia);
-      var r = fitBalao(measure, f.texto, f.caixa, { fontMax: fm, perfil: f.perfil, lineHeight: o.lineHeight, limites: limites });
+      var r = fitBalao(measure, f.texto, f.caixa, { fontMax: fm, teto: tetoDaFala(f, fm, o.referencia), perfil: f.perfil, lineHeight: o.lineHeight, limites: limites });
       r.fonteMax = fm; r.piso = pisoDaFonte(fm, limites && limites[0]);
       return r;
     });

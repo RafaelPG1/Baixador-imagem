@@ -11,6 +11,7 @@ import { isWord } from '../ocr/lexicon.js';
 import { fracaoNaEscrita, normalizar } from '../idioma.js';
 import { MARGEM } from './regiao.js';
 import { MOTIVOS_DE_LEITURA } from './leitura-suspeita.js';
+import { cobrirTextoLivre, pintarCobertura, perfilDaCaixa } from './cobertura.js';
 import { planejarSobreposicao } from './sobreposicao.js';
 import { SEM_EXIBICAO, mensagemDaExibicao, mensagemDaLimpeza } from './motivos.js';
 import { nomesDaObra } from './leitura-contexto.js';
@@ -470,9 +471,22 @@ export async function cleanChapter({ results3, ocrFile, translationFile, outDir,
           const plano = A ? planejarSobreposicao({ unidade: o, pagina: page, rgb: A.rgb, W: A.W, H: A.H, recipiente: balloon ? { bbox: balloon.bbox, score: 1 } : null, incluirEfeitos: efeitosNaImagem }) : { ok: false, motivo: 'regiao-invalida' };
           if (plano.ok) {
             if ((plano.suspeita || soltoFrase) && f === 'ok') { f = 'revisar'; stats.flagged++; } // frase solta sobre a arte: confira se é fala
-            stats.sobrepostas++;
-            out.units.push({ ...base, mode: 'texto', flag: f, join: null, sobreposto: true, autorizacao: { modo: 'sobreposicao', nivel: 'nenhum', limpeza: false }, box: plano.box, bg: null, ink: plano.ink, stroke: plano.stroke, fontMax: plano.fontMax, upper: upperRatio(t.source) >= 0.8, perfil: [],
-              exibicao: { visivel: true, forma: 'sobreposta', mensagem: mensagemDaExibicao('sobreposta'), ...(plano.suspeita ? { aviso: `leitura suspeita (${plano.suspeita.motivo}: ${plano.suspeita.detalhe}): a tradução pode estar errada, revise` } : soltoFrase ? { aviso: 'texto fora de balão traduzido por cima: confira se é fala' } : {}) } });
+            // texto sem balão: tira o original da frente (cobertura.js, só no patch; o botão "original" do leitor mostra de volta) e escreve no tamanho da letra
+            const cob = o.livre && o.bbox ? cobrirTextoLivre({ rgb: A.rgb, W: A.W, H: A.H, bbox: o.bbox, texto: o.text }) : { ok: false };
+            let { box, fontMax } = plano, perfil = [], exibicaoLivre = null;
+            if (cob.ok) {
+              pintarCobertura(patches.get(page.file) ?? patches.set(page.file, new Uint8Array(A.W * A.H * 4)).get(page.file), A.W, cob);
+              if (cob.letra) fontMax = Math.round(Math.min(120, Math.max(16, cob.letra * 1.3)));
+              // a tradução fica na área que foi coberta (a do texto original, com pouca folga), não na caixa alargada da sobreposição
+              const [bx, by, bw, bh] = o.bbox, bx0 = Math.max(0, Math.round(bx - 0.08 * bw)), by0 = Math.max(0, Math.round(by - 0.05 * bh));
+              box = [bx0, by0, Math.min(A.W, Math.round(bx + 1.08 * bw)) - bx0, Math.min(A.H, Math.round(by + 1.05 * bh)) - by0];
+              perfil = perfilDaCaixa(box); // com formato, o leitor não limita a letra pelo tamanho das falas de balão
+              if (cob.modo === 'reconstruido') exibicaoLivre = { limpeza: { feita: true, categoria: 'fundo-reconstruido', mensagem: 'As letras originais foram cobertas com o fundo reconstruído (só no patch) e a tradução escrita no lugar.' }, sobreposto: false, forma: 'limpa-e-reescrita' };
+            }
+            if (exibicaoLivre) stats.cleaned++; else stats.sobrepostas++;
+            if (cob.modo === 'placa') base.limpeza = { ...base.limpeza, mensagem: 'O fundo atrás deste texto é complexo demais para reconstruir: as linhas originais foram cobertas por uma placa suave (só no patch; o botão "original" mostra de volta).' };
+            out.units.push({ ...base, ...(exibicaoLivre ? { limpeza: exibicaoLivre.limpeza } : {}), mode: 'texto', flag: f, join: null, sobreposto: !exibicaoLivre, autorizacao: { modo: exibicaoLivre ? 'fundo-reconstruido' : 'sobreposicao', nivel: 'nenhum', limpeza: Boolean(exibicaoLivre) }, box, bg: null, ink: plano.ink, stroke: plano.stroke, fontMax, upper: upperRatio(t.source) >= 0.8, perfil,
+              exibicao: { visivel: true, forma: exibicaoLivre?.forma ?? 'sobreposta', mensagem: mensagemDaExibicao(exibicaoLivre?.forma ?? 'sobreposta'), ...(plano.suspeita ? { aviso: `leitura suspeita (${plano.suspeita.motivo}: ${plano.suspeita.detalhe}): a tradução pode estar errada, revise` } : soltoFrase ? { aviso: 'texto fora de balão traduzido por cima: confira se é fala' } : {}) } });
             return;
           }
           semExibicao = plano.motivo;
