@@ -85,6 +85,30 @@ def definir_config(periodica: Any = None, intervalo_h: Any = None, desligadas: A
         return c
 
 
+def registrar_resultado(nome: str, status: str, mensagem: str = "", novos: int = 0) -> None:
+    """Resultado de uma obra na atualização geral (a que baixa): passa a ser o último resultado dela, para a aba Atualizações mostrar o estado de agora
+    e não o de uma verificação antiga. O resto do registro (lista de capítulos novos etc.) fica como está."""
+    if status not in ("ok", "erro", "cancelada") or _removida(nome):
+        return
+    with _TRAVA:
+        d = ler()
+        d["obras"][nome] = {**d["obras"].get(nome, {}), "nome": nome, "t": int(time.time() * 1000), "status": status,
+                            "erro": "" if status == "ok" else str(mensagem)[:200], "novos_agora": int(novos) if status == "ok" else 0}
+        _gravar(d)
+
+
+def limpar_historico() -> int:
+    """Esvazia só a lista "Histórico de verificações". Configuração, resultado atual de cada obra, capítulos novos e a data da última
+    verificação (que dá o ritmo da periódica) ficam como estão. Devolve quantos registros saíram."""
+    with _TRAVA:
+        d = ler()
+        n = len(d["historico"])
+        if n:
+            d["historico"] = []
+            _gravar(d)
+        return n
+
+
 def _removida(nome: str) -> bool:
     return nome in ler()["config"]["removidas"]
 
@@ -108,6 +132,29 @@ def remover_obra(raiz: Path, nome: str, remover: bool = True) -> bool:
             c["removidas"] = [n for n in c["removidas"] if n != nome]
         _gravar(d)
         return True
+
+
+def parar_de_acompanhar(raiz: Path, nomes: List[str], concluida: bool = False, limpar_historico: bool = False) -> Dict[str, Any]:
+    """Tira VÁRIAS obras do acompanhamento de uma vez (`remover_obra`: deixam de entrar em verificação manual, periódica e atualização geral, e saem da lista).
+    `concluida`: também marca a obra como "concluída" na ficha do histórico (se ela existir). `limpar_historico`: tira o nome delas da lista "Histórico de
+    verificações". Nunca apaga capítulos, a ficha da obra, o progresso de leitura nem o que impede baixar de novo. Devolve {"removidas": [...], "ja_fora": [...]}."""
+    removidas: List[str] = []
+    ja_fora: List[str] = []
+    for nome in dict.fromkeys(str(n)[:120] for n in nomes if isinstance(n, str) and n):
+        (removidas if remover_obra(raiz, nome) else ja_fora).append(nome)
+        if concluida:
+            try:
+                historico.definir_situacao(nome, "concluida")
+            except (OSError, ValueError):
+                pass                                          # a ficha é um extra: nunca impede de parar de acompanhar
+    if limpar_historico and (removidas or ja_fora):
+        fora = set(removidas) | set(ja_fora)
+        with _TRAVA:
+            d = ler()
+            for h in d["historico"]:
+                h["obras"] = [o for o in h.get("obras", []) if o.get("nome") not in fora]
+            _gravar(d)
+    return {"removidas": removidas, "ja_fora": ja_fora}
 
 
 def dispensar(nome: str, numeros: Any = None) -> bool:
@@ -422,7 +469,8 @@ def painel(raiz: Path) -> Dict[str, Any]:
                       "fora_total": max(0, r.get("fora_total", 0) - len([c for c in r.get("fora", []) if c["numero"] in tem])),
                       "total_site": r.get("total_site", 0), "ultimo_site": r.get("ultimo_site"), "primeira": r.get("primeira", False)})
     saida.sort(key=lambda x: (-len(x["novos"]), x["nome"].lower()))
-    return {"config": d["config"], "ultima": d["ultima"], "andamento": dict(_andamento), "obras": saida, "historico": d["historico"], "removidas": list(d["config"]["removidas"])}
+    ultima = max([d["ultima"]] + [r.get("t", 0) for r in d["obras"].values() if isinstance(r, dict)])     # a mais recente: verificação OU atualização geral
+    return {"config": d["config"], "ultima": ultima, "andamento": dict(_andamento), "obras": saida, "historico": d["historico"], "removidas": list(d["config"]["removidas"])}
 
 
 _periodico: Dict[str, Any] = {"thread": None, "raiz": None}

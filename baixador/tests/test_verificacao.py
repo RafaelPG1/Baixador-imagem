@@ -386,10 +386,53 @@ class Rotas(Base):
         self.assertEqual(self.chamar("/api/verificacao/remover", {"obra": "Obra A"})[0], 200)
         self.assertEqual(self.chamar("/api/verificacao/remover", {"obra": "Obra A"})[0], 404)       # já removida
         self.assertEqual(self.chamar("/api/verificacao/remover", {"obra": "Obra A", "remover": False})[0], 200)
+        self.assertEqual(self.chamar("/api/verificacao/limpar-historico", {}, token="errado")[0], 403)
+        self.assertEqual(self.chamar("/api/verificacao/limpar-historico", {}), (200, {"ok": True, "removidos": 0}))
         self.assertEqual(self.chamar("/api/verificacao/cancelar", {})[0], 200)
         self.assertEqual(self.chamar("/api/verificacao/cancelar", {}, token="errado")[0], 403)
         self.assertEqual(self.chamar("/api/piloto")[0], 404)                                      # piloto removido
 
+
+
+class LimparHistorico(Base):
+    def test_limpa_so_o_historico(self):
+        url = self.obra()
+        self.site.paginas[url] = pagina("site.com", 4)
+        self.rodar()
+        verificacao.definir_config(True, 12, ["Obra A"])
+        antes = verificacao.ler()
+        self.assertTrue(antes["historico"])
+        self.assertEqual(verificacao.limpar_historico(), len(antes["historico"]))
+        d = verificacao.ler()
+        self.assertEqual(d["historico"], [])
+        self.assertEqual((d["config"], d["obras"], d["ultima"]), (antes["config"], antes["obras"], antes["ultima"]))
+        self.assertEqual(self.da_obra()["status"], "ok")
+        self.assertEqual(verificacao.limpar_historico(), 0)                    # repetir não quebra
+
+
+class ResultadoDaAtualizacaoGeral(Base):
+    def test_resultado_novo_substitui_o_antigo_e_sobe_a_ultima(self):
+        url = self.obra()
+        self.site.paginas[url] = pagina("site.com", 3)
+        self.rodar()
+        antes = verificacao.painel(self.raiz)
+        verificacao.registrar_resultado("Obra A", "erro", "falhou " * 100)
+        o = self.da_obra()
+        self.assertEqual(o["status"], "erro")
+        self.assertLessEqual(len(o["erro"]), 200)
+        self.assertGreaterEqual(verificacao.painel(self.raiz)["ultima"], antes["ultima"])
+        verificacao.registrar_resultado("Obra A", "ok", "", 3)
+        o = verificacao.ler()["obras"]["Obra A"]
+        self.assertEqual((o["status"], o["erro"], o["novos_agora"]), ("ok", "", 3))
+        self.assertEqual(self.da_obra()["status"], "ok")
+
+    def test_status_invalido_e_obra_removida_sao_ignorados(self):
+        self.obra()
+        verificacao.registrar_resultado("Obra A", "lixo")
+        self.assertNotIn("Obra A", verificacao.ler()["obras"])
+        verificacao.remover_obra(self.raiz, "Obra A")
+        verificacao.registrar_resultado("Obra A", "ok")
+        self.assertNotIn("Obra A", verificacao.ler()["obras"])
 
 
 if __name__ == "__main__":

@@ -155,12 +155,17 @@
 <section id="pg-biblioteca" class="pagina bib" role="tabpanel" aria-labelledby="aba-biblioteca" hidden>
   <div class="bib-barra">
     <h2 class="bib-titulo">Biblioteca <span id="bib-conta" class="suave num"></span></h2>
-    <label class="bib-busca">
-      <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-      <input id="bib-filtro" type="search" placeholder="Buscar obra" aria-label="Buscar obra pelo nome" autocomplete="off" spellcheck="false">
-    </label>
-    <div class="bib-menu">
-      <button type="button" id="bib-tr-btn" class="btn" aria-expanded="false" aria-controls="bib-tr-painel"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 8 6 6"/><path d="m4 14 6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="m22 22-5-10-5 10"/><path d="M14 18h6"/></svg><span>Tradução</span><span id="bib-tr-resumo" class="suave"></span><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+    <div class="bib-filtros">
+      <label class="bib-busca">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <input id="bib-filtro" type="search" placeholder="Buscar obra" aria-label="Buscar obra pelo nome" autocomplete="off" spellcheck="false">
+      </label>
+      <label class="bib-chip" id="bib-vazias-campo" title="Esconde só da lista as obras que ainda não têm capítulos baixados. Nada é apagado nem alterado."><input type="checkbox" id="bib-ocultar-vazias"><span>Ocultar sem capítulos</span><span id="bib-vazias-n" class="suave num"></span></label>
+    </div>
+    <div class="bib-acoes">
+    <div class="bib-menu bib-split">
+      <button type="button" id="bib-trad-todas" class="btn principal bib-trad-todas" title="Abre o painel de tradução já na opção “Toda a biblioteca”: traduz (ou prepara para a IA) os capítulos de todas as obras que ainda não têm tradução. Nada começa antes de você confirmar."><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 8 6 6"/><path d="m4 14 6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="m22 22-5-10-5 10"/><path d="M14 18h6"/></svg><span>Traduzir pendentes</span><span id="bib-trad-todas-n" class="bib-selo num" hidden></span></button>
+      <button type="button" id="bib-tr-btn" class="btn principal bib-split-seta" aria-expanded="false" aria-controls="bib-tr-painel" aria-label="Opções de tradução" title="Motor de tradução, escopo e quantidade por rodada"><span id="bib-tr-resumo" hidden></span><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
       <div id="bib-tr-painel" class="bib-popover bib-popover-largo" hidden>
         <fieldset class="trad-grupo"><legend>Motor de tradução</legend>
           <div id="bib-motor" class="trad-motores" role="radiogroup" aria-label="Motor de tradução"></div>
@@ -193,14 +198,15 @@
     <div class="bib-menu">
       <button type="button" id="bib-mais-btn" class="btn bib-icone" aria-expanded="false" aria-controls="bib-mais-painel" aria-label="Mais ações da biblioteca" title="Mais ações"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/></svg></button>
       <div id="bib-mais-painel" class="bib-popover bib-popover-fim" hidden>
-        <button type="button" id="abrir-saida" class="bib-item"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span>Abrir pasta da biblioteca</span></button>
         <button type="button" id="abrir-lixeira" class="bib-item"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16"/><path d="M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12"/><path d="M9 7V4h6v3"/></svg><span>Lixeira</span></button>
-        <button type="button" id="abrir-busca" class="bib-item"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><span>Pesquisar nas traduções</span></button>
         <button type="button" id="abrir-espaco" class="bib-item"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v6c0 1.7 3.6 3 8 3s8-1.3 8-3V6"/><path d="M4 12v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></svg><span>Espaço em disco</span></button>
+        <hr>
+        <button type="button" id="abrir-limpeza" class="bib-item" title="Escolhe várias obras e manda os capítulos baixados delas para a Lixeira de uma vez"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16"/><path d="M10 11v6M14 11v6"/><path d="M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12"/><path d="M9 7V4h6v3"/></svg><span>Limpar capítulos de várias obras…</span></button>
         <button type="button" id="privado-btn" class="bib-item" title="Mostra ou esconde as obras marcadas como privadas"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg><span>Abrir modo privado…</span></button>
         <hr>
         <button type="button" id="excluir-tudo" class="bib-item perigo" title="Apaga TODAS as obras da biblioteca (pede confirmação)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16"/><path d="M10 11v6M14 11v6"/><path d="M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12"/><path d="M9 7V4h6v3"/></svg><span>Excluir todas as obras</span></button>
       </div>
+    </div>
     </div>
   </div>
 
@@ -235,8 +241,8 @@
   <div id="at-geral" class="au-res" role="region" aria-label="Resultado da atualização" hidden></div>
   <div id="at-novos" class="au-novos"></div>
   <div id="at-vazio" class="au-vazio" hidden><svg class="au-ic au-grande" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg><strong>Nenhum capítulo novo</strong><span>Use “Atualizar todas agora” para procurar e baixar. As obras sem novidades continuam listadas abaixo.</span></div>
-  <details class="au-bloco" id="at-det-obras" open><summary><strong>Obras verificadas</strong> <span class="suave" id="at-qtd"></span><svg class="au-ic au-seta" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary><div id="at-obras" class="au-grade"></div></details>
-  <details class="au-bloco"><summary><strong>Histórico de verificações</strong><svg class="au-ic au-seta" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary><div id="at-hist" class="au-tempo"></div></details>
+  <details class="au-bloco" id="at-det-obras" open><summary><strong>Obras verificadas</strong> <span class="suave" id="at-qtd"></span><button type="button" id="at-gerenciar" class="btn pequeno" title="Parar de acompanhar obras que terminaram (ou voltar a acompanhá-las). Nenhum capítulo é apagado.">Gerenciar acompanhamento</button><svg class="au-ic au-seta" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary><div id="at-obras" class="au-grade"></div></details>
+  <details class="au-bloco"><summary><strong>Histórico de verificações</strong><button type="button" id="at-limpar-hist" class="btn pequeno perigo" hidden title="Apaga só a lista do histórico. Configurações, resultados atuais e capítulos novos continuam.">Limpar histórico</button><svg class="au-ic au-seta" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary><div id="at-hist" class="au-tempo"></div></details>
 </section>
 
 <section id="pg-traducoes" class="pagina au tr" role="tabpanel" aria-labelledby="aba-traducoes" hidden>
@@ -244,6 +250,7 @@
     <div class="au-topo">
       <div class="au-titulo"><h2>Traduções <span id="tr-chip" class="au-selo">Nenhuma tradução</span></h2><p class="suave">Acompanhe o que está sendo traduzido agora. Para começar uma tradução, use a Biblioteca ou a opção automática da aba Baixar.</p></div>
       <div class="pi-acoes">
+        <button type="button" id="tr-exportar-varias" class="btn" title="Reúne os textos preparados de várias obras em uma única exportação para colar de uma vez na IA da web. A exportação de uma obra só continua na Biblioteca.">Exportar várias obras (IA na web)</button>
         <button type="button" id="tr-retomar" class="btn principal" hidden title="Põe de volta na fila o que parou (interrompido, cancelado, com erro ou travado) e continua de onde parou. O que já está traduzido não é tocado nem repetido.">Retomar traduções</button>
         <button type="button" id="tr-recomecar" class="btn" hidden title="Descarta só os restos da tentativa interrompida e começa esses capítulos de novo. Traduções já concluídas continuam como estão.">Limpar interrupção e recomeçar</button>
         <button type="button" id="tr-cancelar" class="btn perigo" hidden>Cancelar tradução</button>
@@ -368,5 +375,6 @@
 <script defer src="/estatico/privado.js"></script>
 <script defer src="/estatico/celular.js"></script>
 <script defer src="/estatico/atualizacoes.js"></script>
+<script defer src="/estatico/limpeza.js"></script>
 </body>
 </html>

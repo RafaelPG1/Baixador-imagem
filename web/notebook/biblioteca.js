@@ -86,6 +86,7 @@ ligarMenu($('bib-tr-btn'), $('bib-tr-painel'));
 ligarMenu($('bib-mais-btn'), $('bib-mais-painel'));
 
 /* ---------- capítulo: lista (trilho de estações) e painel lateral ---------- */
+let ocultarVazias = false; try { ocultarVazias = localStorage.getItem('bib-ocultar-vazias') === '1'; } catch (_) {}   // preferência só de exibição, lembrada neste navegador
 let filtro = '', filtroCap = '', maisNovoPrimeiro = true, fila = {}, ultimoPainel = '';
 const norm = (t) => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 const numCap = (c) => { const n = parseFloat(c.numero); return Number.isFinite(n) && String(c.numero).trim() !== '' ? n : null; };
@@ -404,6 +405,10 @@ function desenhar() {
   const focoId = document.activeElement && /^bib-(busca-cap|sel-)/.test(document.activeElement.id) ? document.activeElement.id : '';
   $('bib-conta').textContent = bib.obras.length ? (obra ? '' : `${bib.obras.length} obra${bib.obras.length === 1 ? '' : 's'}`) : '';
   $('bib-filtro').closest('.bib-busca').hidden = !!obra || !bib.obras.length;
+  const vazias = bib.obras.filter((o) => !o.capitulos.length).length;
+  $('bib-vazias-campo').hidden = !!obra || !vazias;                              // só aparece quando existe alguma obra sem capítulos
+  $('bib-ocultar-vazias').checked = ocultarVazias; $('bib-vazias-n').textContent = vazias ? `(${vazias})` : '';
+  atualizarBotaoTodas();
   if (!bib.obras.length) {
     const v = el('div', 'vazio'); v.append(el('strong', '', 'A biblioteca está vazia'), el('span', '', 'Baixe um capítulo na aba “Baixar imagens”: a obra aparece aqui com a capa e o nome.'));
     v.append(botao('Ir para Baixar imagens', '', () => irPara('baixar')));
@@ -411,9 +416,9 @@ function desenhar() {
   } else if (obra) {
     caixa.className = 'linhas'; caixa.replaceChildren(desenharObra(obra));
   } else {
-    const visiveis = bib.obras.filter((o) => !filtro || norm(o.nome).includes(norm(filtro)));
+    const visiveis = bib.obras.filter((o) => (!filtro || norm(o.nome).includes(norm(filtro))) && !(ocultarVazias && !o.capitulos.length));
     caixa.className = visiveis.length ? 'capas' : 'linhas';
-    caixa.replaceChildren(...(visiveis.length ? visiveis.map(cartaoObra) : [el('p', 'bib-vazio-filtro', `Nenhuma obra com “${filtro}”.`)]));
+    caixa.replaceChildren(...(visiveis.length ? visiveis.map(cartaoObra) : [el('p', 'bib-vazio-filtro', filtro ? `Nenhuma obra com “${filtro}”${ocultarVazias ? ' entre as que têm capítulos' : ''}.` : 'Todas as obras estão sem capítulos baixados. Desmarque “Ocultar obras sem capítulos” para vê-las.')]));
   }
   devolverRolagens(rol);
   const novoPainel = menuReaberto && document.getElementById(menuReaberto);
@@ -422,6 +427,11 @@ function desenhar() {
   desenharDetalhe();
   if (focoRel) { const b = document.querySelector(`.cap-item[data-rel="${CSS.escape(focoRel)}"]`); if (b) b.focus({preventScroll: true}); }
 }
+$('bib-ocultar-vazias').addEventListener('change', () => {
+  ocultarVazias = $('bib-ocultar-vazias').checked;
+  try { localStorage.setItem('bib-ocultar-vazias', ocultarVazias ? '1' : '0'); } catch (_) {}
+  desenhar();
+});
 $('bib-filtro').addEventListener('input', () => { filtro = $('bib-filtro').value.trim(); desenhar(); });
 
 async function carregar() {
@@ -448,13 +458,21 @@ function definirLimite(n) {
   if (n > 0) localStorage.setItem('bib-limite', String(Math.min(n, 10000))); else localStorage.removeItem('bib-limite');
   document.dispatchEvent(new CustomEvent('limite-rodada'));
 }
-function pendentesDoEscopo() {                                   // mesma regra do servidor: sem tradução e fora da fila, do mais antigo ao mais novo
+function pendentesDoEscopo() { return pendentesDe(bib.obras.filter((o) => !escopoObra() || o.nome === obraAberta)); }
+function pendentesDe(obras) {                                    // mesma regra do servidor: sem tradução e fora da fila, do mais antigo ao mais novo
   const web = motorComTextos();
-  return bib.obras.filter((o) => !escopoObra() || o.nome === obraAberta)
+  return obras
     .flatMap((o) => o.capitulos.filter((c) => (!c.traduzido || (web && c.incompleta)) && !naFila(c)).map((c) => ({o, c})))
     .sort((a, b) => a.o.nome.localeCompare(b.o.nome) || (numCap(a.c) ?? Infinity) - (numCap(b.c) ?? Infinity));
 }
+function atualizarBotaoTodas() {                                 // atalho sempre à vista: quantos capítulos (e de quantas obras) ainda não têm tradução na biblioteca toda
+  const b = $('bib-trad-todas'), n = $('bib-trad-todas-n'), todos = pendentesDe(bib.obras), obras = new Set(todos.map((x) => x.o.nome)).size;
+  b.hidden = !bib.obras.length; b.disabled = !todos.length;
+  n.hidden = !todos.length; n.textContent = todos.length;
+  b.title = todos.length ? `${todos.length} capítulo${todos.length === 1 ? '' : 's'} sem tradução em ${obras} obra${obras === 1 ? '' : 's'}. Abre o painel de tradução em “Toda a biblioteca”; nada começa antes de você confirmar.` : 'Todas as obras já estão traduzidas (ou na fila).';
+}
 function atualizarPainelTrad() {
+  atualizarBotaoTodas();
   const web = motorComTextos(), google = (Motor.atual || {}).motor === 'google', lim = limiteRodada(), lista = pendentesDoEscopo(), n = lista.length, vai = lim ? Math.min(lim, n) : n;
   $('trad-escopo-grupo').hidden = !obraAberta;
   document.querySelectorAll('#trad-escopo button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.v === (escopoObra() ? 'obra' : 'tudo'))));
@@ -514,6 +532,11 @@ async function sondarTraducao() {
 $('trad-pendentes').addEventListener('click', () => { fecharMenu(false); traduzir({lote: 'pendentes', ...(escopoObra() ? {obra: obraAberta} : {})}); });
 campoLimite();
 $('bib-tr-btn').addEventListener('click', atualizarPainelTrad);
+$('bib-trad-todas').addEventListener('click', (ev) => {
+  ev.stopPropagation();
+  escopoTrad = 'tudo'; atualizarPainelTrad();
+  if ($('bib-tr-painel').hidden) $('bib-tr-btn').click();            // abre o painel de sempre; quem confirma é o botão "Traduzir" lá dentro
+});
 
 /* ---- motor de tradução (o mesmo da aba Traduções; a escolha é sempre explícita) */
 const motorComTextos = () => ['web', 'google'].includes((Motor.atual || {}).motor);   // motores que preparam os textos e esperam a tradução (o servidor trata os dois do mesmo jeito)
@@ -544,7 +567,6 @@ $('excluir-tudo').addEventListener('click', async () => {
   const r = await acao('/api/biblioteca/excluir-tudo', {confirmacao: 'APAGAR TUDO'}, (x) => `${x.obras} obra(s) e ${x.capitulos} capítulo(s) movidos para a Lixeira.`);
   if (r) { obraAberta = null; escolhido = null; history.replaceState(null, '', urlDaObra(null)); carregar(); }
 });
-$('abrir-saida').addEventListener('click', () => acao('/api/biblioteca/abrir-pasta', {}));
 
 /* o leitor abre em outra aba e marca "lido" no servidor (isso não muda a "versão" da biblioteca): ao voltar para esta aba, recarrega */
 document.addEventListener('visibilitychange', () => { if (!document.hidden && !$('pg-biblioteca').hidden) carregar(); });

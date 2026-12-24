@@ -151,9 +151,10 @@ class Privado(unittest.TestCase):
         from baixador.traducao import web_ia
         self.esconder(); self.req("/api/privado/abrir", {"senha": "segredo"})
         t = self.srv.traducao
-        t.estado = "executando"
-        t.itens = [{"nome": "Secreta 1", "rel": "Secreta/Capitulo 1", "estado": "fila", "etapa": "", "feitas": 0, "total": 1},
-                   {"nome": "Publica 1", "rel": "Publica/Capitulo 1", "estado": "fila", "etapa": "", "feitas": 0, "total": 1}]
+        for nome, rel in (("Secreta 1", "Secreta/Capitulo 1"), ("Publica 1", "Publica/Capitulo 1")):     # cada obra tem a sua fila (uma tarefa por obra)
+            faixa = t._faixa(self.raiz / rel)
+            faixa.estado, faixa._pastas = "executando", [self.raiz / rel]
+            faixa.itens = [{"nome": nome, "rel": rel, "estado": "fila", "etapa": "", "feitas": 0, "total": 1}]
         e = self.req("/api/traducao/estado")[1]
         self.assertEqual(len(e["itens"]), 2)                                    # aberto: aparece
         privado._estado["ate"] = 0.0                                            # expira com a tradução rodando
@@ -165,7 +166,7 @@ class Privado(unittest.TestCase):
         self.assertIn("Secreta/Capitulo 1", [c["rel"] for c in web_ia._todos(self.raiz)])   # uso interno enxerga (proteção contra limpeza de restos)
         self.assertEqual(self.req("/api/traducao", {"rel": "Secreta/Capitulo 1"})[0], 404)  # e quem não tem autorização continua barrado
         self.assertEqual(self.req("/api/traduzir", {"lote": "todos", "obra": "Secreta"})[0], 404)
-        t.itens = []; t.estado = "ocioso"
+        t._faixas.clear(); t._nomes.clear()
 
     def test_acao_do_usuario_renova_o_modo_aberto_mas_nao_abre_fechado(self):
         privado.estender(); self.assertFalse(privado.aberto())

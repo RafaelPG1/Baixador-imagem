@@ -15,7 +15,7 @@ import shutil
 import threading
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlsplit
 
 from baixador.biblioteca import capa, lidos, lixeira, obra as dados_obra, organizacao as org, privado
@@ -519,6 +519,55 @@ def excluir_capitulos(raiz: Path, obra: str, rels: List[str]) -> Dict[str, Any]:
         erros.append(str(erro))
     esquecer_versao()
     return {"apagados": apagados, "erros": erros, "lixeira": id_}
+
+
+def _contar_arquivos(pasta: Path) -> Tuple[int, int]:
+    """(arquivos, bytes) de uma pasta de capítulo (imagens, tradução e dados)."""
+    n = b = 0
+    try:
+        for f in Path(pasta).rglob("*"):
+            if f.is_file() and not f.is_symlink():
+                n += 1
+                b += f.stat().st_size
+    except OSError:
+        pass
+    return n, b
+
+
+def previa_limpeza(raiz: Path, obras: List[str], so_lidos: bool = False) -> Dict[str, Any]:
+    """O que `limpar_capitulos` levaria para a Lixeira nas obras escolhidas (só obras visíveis agora; nada é alterado).
+    {"obras": [{obra, rels, capitulos, arquivos, bytes}], "capitulos", "arquivos", "bytes"}; obra sem capítulo a limpar fica de fora."""
+    raiz = Path(raiz)
+    visiveis = {org._chave(o["nome"]): o for o in listar(raiz)["obras"]}
+    pastas = {c["rel"]: c["pasta"] for c in _varrer(raiz)}
+    saida: List[Dict[str, Any]] = []
+    for nome in dict.fromkeys(str(n) for n in obras):
+        o = visiveis.get(org._chave(nome))
+        if not o:
+            raise ErroBaixador(f"Obra não encontrada: {nome}. Nada foi apagado.")
+        caps = [c for c in o["capitulos"] if c["rel"] in pastas and (c["lido"] or not so_lidos)]
+        if not caps:
+            continue
+        medidas = [_contar_arquivos(pastas[c["rel"]]) for c in caps]
+        saida.append({"obra": o["nome"], "rels": [c["rel"] for c in caps], "capitulos": len(caps), "arquivos": sum(m[0] for m in medidas), "bytes": sum(m[1] for m in medidas)})
+    return {"obras": saida, "capitulos": sum(x["capitulos"] for x in saida), "arquivos": sum(x["arquivos"] for x in saida), "bytes": sum(x["bytes"] for x in saida)}
+
+
+def limpar_capitulos(raiz: Path, obras: List[str], so_lidos: bool = False) -> Dict[str, Any]:
+    """Manda para a Lixeira (14 dias) os capítulos baixados SÓ das obras escolhidas. Reusa `excluir_capitulos` por obra: ela grava o último capítulo em
+    registros.json antes (a verificação não volta a oferecer o que já foi baixado) e valida tudo antes de mover. Erro numa obra não impede as outras.
+    A obra, a capa, o obra.json, o histórico e o progresso de leitura não são tocados."""
+    previa = previa_limpeza(raiz, obras, so_lidos)
+    feitas: List[Dict[str, Any]] = []
+    for item in previa["obras"]:
+        try:
+            r = excluir_capitulos(raiz, item["obra"], item["rels"])
+            erro = "; ".join(r["erros"])
+            ok = len(r["apagados"]) if not erro else 0
+        except ErroBaixador as e:
+            erro, ok = str(e), 0
+        feitas.append({"obra": item["obra"], "capitulos": ok, "arquivos": item["arquivos"] if ok else 0, "erro": erro})
+    return {"obras": feitas, "capitulos": sum(x["capitulos"] for x in feitas), "arquivos": sum(x["arquivos"] for x in feitas)}
 
 
 def listar_imagens_em(pasta: Path) -> List[str]:

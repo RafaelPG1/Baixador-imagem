@@ -161,7 +161,7 @@ class Execucao(Base):
         tipos = sorted(t["tipo"] for t in self.g.ocupacao()["tarefas"])
         self.assertEqual(tipos, ["adicionar_obra", "traduzir"])
 
-    def test_traduzir_obra_toda_pega_so_os_pendentes_e_outra_obra_espera(self):
+    def test_traduzir_obra_toda_pega_so_os_pendentes_e_outra_obra_entra_junto(self):
         st, r = self.cmd(1, "traduzir", {"obra": "publica"})                           # ignora maiúsculas
         self.assertEqual(st, 200); self.assertEqual(len(self.trad.adicionadas[0]), 2)
         t = self.g.ocupacao()["tarefas"][0]
@@ -169,7 +169,8 @@ class Execucao(Base):
         self.assertEqual(self.cmd(2, "traduzir", {"obra": "Outra"})[0], 422)             # obra que não existe
         criar(self.raiz, "Outra", 1, "oooooooo"); acervo.esquecer_versao()
         st, r = self.cmd(3, "traduzir", {"obra": "Outra"})
-        self.assertEqual(st, 409)                                                       # a tradução em andamento é de outra obra (regra que já existia)
+        self.assertEqual(st, 200)                                                       # outra obra não espera: cada obra tem a sua fila de tradução
+        self.assertEqual(len(self.trad.adicionadas), 2)
 
     def test_traduzir_termina(self):
         self.cmd(1, "traduzir", {"rels": ["Publica/Capitulo 1"]})

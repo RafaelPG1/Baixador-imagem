@@ -234,16 +234,31 @@ figure.mini .abaixo { display: block; width: 100%; border: 0; border-top: 1px so
 .bib .perigo-texto { color: var(--erro); }
 
 /* barra de ferramentas: fica visível ao rolar a lista */
-.bib-barra { position: sticky; top: 56px; z-index: 15; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: -20px -16px 0; padding: 12px 16px;
+.bib-barra { position: sticky; top: 56px; z-index: 15; display: flex; align-items: center; gap: 10px 16px; flex-wrap: wrap; margin: -20px -16px 0; padding: 12px 16px;
   background: color-mix(in srgb, var(--fundo) 88%, transparent); backdrop-filter: blur(12px) saturate(140%); -webkit-backdrop-filter: blur(12px) saturate(140%);
   border-bottom: 1px solid var(--borda); }
 .bib-titulo { font-size: 1.15rem; font-weight: 800; letter-spacing: -.01em; margin-right: auto; display: flex; align-items: baseline; gap: 10px; }
 .bib-titulo .suave { font-size: .85rem; font-weight: 600; }
 .bib-busca { position: relative; display: block; }
 .bib-busca .ic { position: absolute; left: 11px; top: 11px; color: var(--suave); pointer-events: none; }
-.bib-busca input { width: 220px; min-height: 40px; padding: 0 12px 0 36px; border-radius: var(--raio); border: 1px solid var(--borda); background: var(--painel); color: var(--texto); font: inherit; }
-.bib-busca input:focus { width: 260px; }
+.bib-busca input { width: 180px; min-height: 40px; padding: 0 12px 0 36px; border-radius: var(--raio); border: 1px solid var(--borda); background: var(--painel); color: var(--texto); font: inherit; }
+.bib-busca input:focus { width: 230px; }
 .bib-busca input { transition: width .2s cubic-bezier(.2, .8, .2, 1); }
+.bib-filtros, .bib-acoes { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.bib-chip { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 12px; border-radius: var(--raio); border: 1px solid transparent; background: transparent; color: var(--suave); font-size: .86rem; cursor: pointer; user-select: none; transition: background .12s, color .12s, border-color .12s; }
+.bib-chip:hover { background: var(--realce); color: var(--texto); }
+.bib-chip input { width: 16px; height: 16px; margin: 0; accent-color: var(--acento); }
+.bib-chip:has(input:checked) { border-color: var(--acento); color: var(--texto); background: var(--painel); }
+.bib-chip:has(input:focus-visible) { outline: 2px solid var(--acento); outline-offset: 2px; }
+/* "Traduzir pendentes" + seta das opções: um botão só, dividido */
+.bib-split { display: inline-flex; }
+.bib-split > .btn { border-radius: 0; margin: 0; }
+.bib-split > .btn:first-child { border-radius: var(--raio) 0 0 var(--raio); }
+.bib-split > .bib-split-seta { border-radius: 0 var(--raio) var(--raio) 0; border-left: 1px solid rgb(255 255 255 / .3); padding: 0 10px; min-width: 40px; }
+.bib-split > .btn:active { transform: none; }
+.bib-trad-todas { display: inline-flex; align-items: center; gap: 8px; }
+.bib-trad-todas .ic { width: 18px; height: 18px; }
+.bib-selo { min-width: 22px; padding: 1px 7px; border-radius: 999px; background: rgba(255, 255, 255, .22); font-size: .78rem; line-height: 1.5; text-align: center; }
 .bib-menu { position: relative; }
 .bib-popover { position: absolute; top: calc(100% + 8px); left: 0; z-index: 30; min-width: 220px; padding: 8px; display: grid; gap: 8px; border: 1px solid var(--borda); border-radius: 12px;
   background: var(--painel); box-shadow: 0 12px 32px rgb(10 20 35 / .22), 0 2px 6px rgb(10 20 35 / .1); transform-origin: top left; animation: bib-pop .16s cubic-bezier(.2, .8, .2, 1); }
@@ -409,7 +424,7 @@ figure.mini .abaixo { display: block; width: 100%; border: 0; border-top: 1px so
   .bib-lista { position: static; display: block; height: auto; min-height: 0; } .bib-lista > .bib-trilho { overflow: visible; padding-bottom: 0; -webkit-mask-image: none; mask-image: none; }
   .bib-ficha .obra-volta { grid-column: 1 / -1; } .bib-ficha .obra-hero { display: contents; }
   .bib-ficha .obra-hero-capa { grid-row: span 3; } .bib-ficha .obra-hero-acoes { grid-column: 1 / -1; }
-  .bib-barra { position: static; margin: -20px -16px 0; } .bib-busca input, .bib-busca input:focus { width: 100%; } .bib-busca { flex: 1 1 100%; order: 5; }
+  .bib-barra { position: static; margin: -20px -16px 0; } .bib-busca input, .bib-busca input:focus { width: 100%; } .bib-filtros { flex: 1 1 100%; order: 5; } .bib-busca { flex: 1 1 160px; }
   .bib-painel { top: auto; height: min(82vh, 640px); width: 100%; border-left: 0; border-top: 1px solid var(--borda); border-radius: 16px 16px 0 0; box-shadow: 0 -14px 32px rgb(10 20 35 / .2); animation-name: bib-sobe; }
   .bib-painel::before { width: auto; height: 4px; right: 0; bottom: auto; border-radius: 16px 16px 0 0; }
 }
@@ -440,8 +455,15 @@ figure.mini .abaixo { display: block; width: 100%; border: 0; border-top: 1px so
 .webia-cap input { width: 22px; height: 22px; flex: none; }
 .webia-cap:hover { background: var(--realce); }
 .webia-cap.importado { opacity: .65; cursor: default; }
+.webia-obra + .webia-obra { border-top: 1px solid var(--borda, rgba(255,255,255,.08)); margin-top: 6px; padding-top: 6px; }
+.webia-obra-cab { background: var(--realce); border-radius: var(--raio, 8px); } .webia-cap-filho { padding-left: 36px; min-height: 40px; }
 .webia-cap .nome { font-weight: 600; min-width: 80px; }
 .webia-cap .est { color: var(--suave); font-size: .85rem; } .webia-cap .est.ok { color: var(--ok); } .webia-cap .est.ativo { color: var(--aviso); }
+.limpeza .limp-sel { display: grid; gap: 10px; } .limpeza .limp-sel input[type=search] { flex: 1 1 160px; min-width: 0; min-height: 40px; font: inherit; padding: 0 12px; background: var(--painel); color: var(--texto); border: 1px solid var(--borda); border-radius: var(--raio); }
+.limpeza { height: auto; max-height: 92dvh; }
+.limpeza .webia-lista { max-height: 38dvh; } .limp-nome { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .limpeza .webia-cap .est { flex: none; white-space: nowrap; }
+.limp-rodape { justify-content: space-between; position: sticky; bottom: -22px; padding: 10px 0 2px; background: var(--painel); }
+.limpeza .webia-sec + .webia-sec { margin-top: 22px; padding-top: 16px; border-top: 1px solid var(--borda); }
 .webia-linha { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .webia .marcar { display: inline-flex; gap: 6px; align-items: center; }
 .webia input[type=number] { width: 92px; min-height: 40px; font: inherit; padding: 4px 6px; background: var(--fundo); color: var(--texto); border: 1px solid var(--borda); border-radius: 6px; }
@@ -609,19 +631,21 @@ figure.mini .abaixo { display: block; width: 100%; border: 0; border-top: 1px so
 /* blocos recolhíveis */
 .au-bloco > summary { justify-content: flex-start; min-height: 46px; padding: 0 2px; border-bottom: 1px solid var(--borda); }
 .au-bloco > summary strong { font-size: 1.02rem; }
+.au-bloco > summary .btn { margin-left: auto; } .au-bloco > summary .btn + .au-seta { margin-left: 10px; }
 .au-seta { margin-left: auto; color: var(--suave); transition: transform .2s; } .au-bloco[open] > summary .au-seta { transform: rotate(180deg); }
 .au-bloco > summary:hover .au-seta { color: var(--texto); }
 
 /* obras verificadas */
 .au-grade { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 12px; margin-top: 14px; }
-.au-item { position: relative; display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; grid-template-areas: "capa nome sw" "capa info botao"; align-items: center; gap: 6px 14px;
+.au-item { position: relative; display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; grid-template-areas: "capa nome sw" "capa info botao"; grid-template-rows: minmax(2.6em, auto) minmax(34px, auto); align-items: center; gap: 8px 14px;
   padding: 12px 14px 12px 18px; overflow: hidden; border: 1px solid var(--borda); border-radius: 14px; background: var(--painel);
   transition: transform .16s cubic-bezier(.2, .8, .2, 1), border-color .16s, box-shadow .16s, opacity .16s; }
 .au-item::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: var(--cor); }
 .au-item:hover { transform: translateY(-2px); border-color: color-mix(in srgb, var(--cor) 60%, var(--borda)); box-shadow: 0 10px 26px rgb(0 0 0 / .2); }
-.au-item .au-capa { grid-area: capa; } .au-item .au-nome { grid-area: nome; overflow-wrap: anywhere; font-size: .95rem; line-height: 1.3; }
-.au-item > .au-sw { grid-area: sw; } .au-item .au-info { grid-area: info; } .au-item > .btn { grid-area: botao; }
-.au-info { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: .8rem; min-width: 0; }
+.au-item .au-capa { grid-area: capa; align-self: center; }
+.au-item .au-nome { grid-area: nome; align-self: start; font-size: .95rem; line-height: 1.3; overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
+.au-item > .au-sw { grid-area: sw; align-self: start; justify-self: end; } .au-item .au-info { grid-area: info; align-self: center; } .au-item > .btn { grid-area: botao; align-self: center; justify-self: end; white-space: nowrap; }
+.au-info { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; font-size: .78rem; min-width: 0; }
 .au-erro-txt { grid-column: 1 / -1; font-size: .82rem; color: var(--erro); }
 .au-item.desligada { opacity: .5; } .au-item.desligada:hover { opacity: .85; }
 .au-item.verificando { border-color: var(--acento); }
@@ -694,6 +718,14 @@ figure.mini .abaixo { display: block; width: 100%; border: 0; border-top: 1px so
 .tr .tr-fila li .nome { flex: 1 1 260px; min-width: 0; } .tr .tr-fila li .est { font-size: .74rem; }
 .tr .tr-fila li .mini, .tr .tr-fila li .motivo { flex: 1 1 100%; }
 .tr .tr-fila li .btn.principal { flex: 0 0 auto; }
+/* uma obra por cartão, com os capítulos dela dentro */
+.tr .tr-fila.tr-obras { max-height: 720px; gap: 12px; }
+.tr .tr-fila li.tr-obra { display: block; padding: 14px 16px; overflow: visible; }
+.tr .tr-fila li.tr-obra::before { display: none; }
+.tr-obra-cab { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 8px; }
+.tr-obra-cab .nome { font-size: 1rem; flex: 1 1 200px; min-width: 0; } .tr-obra-cab .num { white-space: nowrap; } .tr-obra-acoes { display: inline-flex; gap: 6px; margin-left: auto; }
+.tr-obra .tr-barra { margin-bottom: 10px; }
+.tr .tr-fila .tr-obra-itens { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; max-height: none; overflow: visible; }
 .tr .registro { margin-top: 12px; }
 
 /* Baixar imagens: passos em cartões, modos como opções, interruptores */

@@ -121,6 +121,17 @@ class AtualizacaoGeralTeste(unittest.TestCase):
         self.assertIn("Nenhuma obra", g.iniciar({"pasta": "/p"}))
 
 
+    def test_resultado_de_cada_obra_vai_ao_callback_e_a_fila_aparece_no_estado(self):
+        g, manual, _ = montar(OBRAS)
+        recebidos, filas = [], []
+        g._ao_terminar = lambda *a: (recebidos.append(a), filas.append(list(g.instantaneo()["fila"])))
+        g.iniciar({"pasta": "/p"})
+        esperar(g)
+        self.assertEqual(recebidos, [("A", "ok", "Terminei A", 2), ("B", "ok", "Terminei B", 2)])
+        self.assertEqual(filas[0], ["A", "B"])
+        self.assertEqual(g.instantaneo()["fila"], ["A", "B"])
+
+
 if __name__ == "__main__":
     unittest.main()
 

@@ -220,6 +220,10 @@ class TarefaTraducao:
         self._atividade = 0.0           # último sinal de vida do tradutor (linha de log ou andamento): detecta tradução travada
         self._duracoes: Dict[str, List[float]] = {}  # segundos por capítulo, por motor (estimativa de término)
         self.ao_aguardar: Optional[Any] = None   # callback(pasta): capítulo com textos prontos no motor "google" (quem traduz é outra tarefa)
+        # ganchos de quem junta várias tarefas (uma por obra, ver gerenciador.py). Sem eles a tarefa funciona sozinha, como sempre.
+        self.vaga: Optional[Any] = None          # semáforo compartilhado: só N capítulos rodam o Node ao mesmo tempo, somando todas as obras
+        self.ao_salvar: Optional[Any] = None     # callback(): a fila mudou; quem junta as tarefas é quem grava o arquivo
+        self.ao_registrar: Optional[Any] = None  # callback(mensagem): linha de log para o log geral
 
     # -- início
     def iniciar(self, pasta: Path, cfg: Optional[Dict[str, Any]] = None) -> None:
@@ -383,6 +387,10 @@ class TarefaTraducao:
             modelo = dados["modelo"] if dados.get("modelo") in config.MODELOS else config.MODELO_PADRAO
         except (OSError, ValueError, KeyError, TypeError):
             return 0
+        return self.restaurar(itens, motor, modelo, raiz)
+
+    def restaurar(self, itens: Any, motor: str, modelo: str, raiz: Path) -> int:
+        """Recoloca na lista (como "interrompido"/"falhou") os itens guardados. Quem junta várias obras chama isto uma vez por obra."""
         n = 0
         with self._lock:
             if self.estado == "executando":
@@ -426,6 +434,9 @@ class TarefaTraducao:
 
     def _salvar_fila(self) -> None:
         """Grava o que falta fazer, só quando mudou (andamento de uma fala não grava nada). Falha ao gravar nunca derruba a tradução."""
+        if self.ao_salvar is not None:
+            self.ao_salvar()                               # sem trava aqui: o gerenciador grava depois, em outra thread
+            return
         if self._arquivo_fila is None:
             return
         with self._lock:
@@ -601,6 +612,8 @@ class TarefaTraducao:
             self._atividade = time.time()
             if len(self.log) < 2000:
                 self.log.append(mensagem)
+        if self.ao_registrar is not None:
+            self.ao_registrar(mensagem)
         if mensagem.startswith(("Erro", "O Ollama", "O modelo", "A tradução", "Não foi possível")):
             print(f"[tradução] {mensagem}", file=sys.stderr, flush=True)
 
@@ -730,10 +743,16 @@ class TarefaTraducao:
                         self.prontos += 1
                     self._liberar_pronto(pasta)
                     continue
-                self._registrar(f"== {pasta.name} ==")
-                self._item(indice, estado="traduzindo", etapa="Preparando")
-                t0 = time.time()
-                desfecho, dados = self._capitulo(indice, pasta, env)
+                if self.vaga is not None and not self._esperar_vaga(indice):
+                    continue                                       # cancelado da fila enquanto esperava a vez
+                try:
+                    self._registrar(f"== {pasta.name} ==")
+                    self._item(indice, estado="traduzindo", etapa="Preparando")
+                    t0 = time.time()
+                    desfecho, dados = self._capitulo(indice, pasta, env)
+                finally:
+                    if self.vaga is not None:
+                        self.vaga.release()
                 if desfecho in ("pronto", "aguardando"):
                     self._registrar_duracao(cfg["motor"], time.time() - t0)
                 if desfecho == "cancelado":
@@ -805,6 +824,25 @@ class TarefaTraducao:
             with self._lock:
                 self.estado, self.erro = "erro", mensagem
             self._registrar(mensagem)
+
+    def _esperar_vaga(self, indice: int) -> bool:
+        """Com várias obras traduzindo, só `vaga` capítulos usam o tradutor ao mesmo tempo (memória e Ollama não aguentam todos). Espera a vez
+        mostrando isso no item. True = vaga em mãos (quem chamou libera); False = o capítulo foi cancelado na espera (nada a liberar)."""
+        if not self.vaga.acquire(blocking=False):
+            self._item(indice, etapa="Aguardando vaga (outra obra está sendo traduzida)")
+            while not self.vaga.acquire(timeout=0.3):
+                if self._parar.is_set():
+                    raise ErroTraducao("Tradução cancelada.")
+                with self._lock:
+                    if indice in self._pulados:
+                        return False
+        with self._lock:
+            if indice in self._pulados or self._parar.is_set():
+                self.vaga.release()
+                if self._parar.is_set():
+                    raise ErroTraducao("Tradução cancelada.")
+                return False
+        return True
 
     def _capitulo(self, indice: int, pasta: Path, env: Dict[str, str]) -> Tuple[str, Dict[str, Any]]:
         """Roda o Node num capítulo. Devolve ("pronto" | "cancelado" | "falhou", dados)."""

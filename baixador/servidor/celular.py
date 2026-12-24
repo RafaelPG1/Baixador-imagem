@@ -605,8 +605,8 @@ class ControleCelular:
                 servidor.atualizador = self.atualizador
                 servidor.comandos = self.comandos
                 self._servidor = servidor
-                self._anunciar()
                 servidor.hosts_extras = self._hosts_extras()
+                threading.Thread(target=self._anunciar, name="anuncio-mdns", daemon=True).start()   # o mDNS leva ~1,5 s: não segura a abertura
                 self._thread = threading.Thread(target=servidor.serve_forever, daemon=True, kwargs={"poll_interval": 0.3})
                 self._thread.start()
             self._gravar()
@@ -633,8 +633,12 @@ class ControleCelular:
 
     def _anunciar(self) -> None:
         ip = ip_local()
-        if ip and self._servidor is not None:
+        servidor = self._servidor
+        if ip and servidor is not None:
             self.anunciador.iniciar(ip, self.porta_ativa)
+            if self._servidor is not servidor:             # foi desligado enquanto anunciava
+                self.anunciador.parar()
+                return
         if self._servidor is not None:
             self._servidor.hosts_extras = self._hosts_extras()
 

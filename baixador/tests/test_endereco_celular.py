@@ -2,6 +2,7 @@ import http.client
 import json
 import socket
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -43,6 +44,9 @@ class EnderecoEstavel(unittest.TestCase):
         if not celular.ip_local():
             self.skipTest("sem rede")
         c = self.controle(); c.ligar()
+        fim = time.monotonic() + 15
+        while not (c.anunciador.nome or c.anunciador.erro) and time.monotonic() < fim:     # o anúncio mDNS roda em segundo plano
+            time.sleep(0.05)
         e = c.estado()
         self.assertEqual(e["nome_rede"], "baixador.local")
         self.assertEqual(e["url"], f"http://baixador.local:{self.porta}/?k={c.chave}")      # o QR leva o nome, não o IP
@@ -154,3 +158,26 @@ class DetectarTailscale(unittest.TestCase):
     def test_sem_nada_devolve_vazio(self):
         with mock.patch.object(celular, "_exe_tailscale", return_value="ts"), self.roda({}):
             self.assertEqual(celular.detectar_tailscale(), "")
+
+
+class AnuncioEmSegundoPlano(unittest.TestCase):
+    def test_ligar_nao_espera_o_anuncio_e_desligar_durante_ele_nao_deixa_nome(self):
+        import threading
+        solta, chamou = threading.Event(), threading.Event()
+        with tempfile.TemporaryDirectory() as t, mock.patch.object(celular, "PORTA_PADRAO", porta_livre()), \
+                mock.patch.object(celular, "ip_local", return_value="127.0.0.2"):
+            c = celular.ControleCelular(Path(t), Path(t) / "c.json")
+
+            def lento(ip, porta):
+                chamou.set(); solta.wait(5); c.anunciador.nome = "baixador.local"
+            c.anunciador.iniciar = lento
+            t0 = time.monotonic()
+            c.ligar()
+            self.assertLess(time.monotonic() - t0, 1)                 # ligar volta sem esperar o anúncio
+            self.assertTrue(chamou.wait(5))
+            c.desligar()                                              # desligado no meio do anúncio
+            solta.set()
+            fim = time.monotonic() + 5
+            while c.anunciador.nome and time.monotonic() < fim:
+                time.sleep(0.02)
+            self.assertEqual(c.anunciador.nome, "")

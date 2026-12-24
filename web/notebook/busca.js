@@ -38,4 +38,4 @@ const Busca = (() => {
   }
   return {abrir};
 })();
-document.getElementById('abrir-busca').addEventListener('click', () => Busca.abrir());
+/* sem botão na Biblioteca por enquanto: a janela fica pronta para quem chamar Busca.abrir() */

@@ -15,16 +15,16 @@ from baixador.navegador.manual import ESTADOS_ATIVOS
 
 class AtualizacaoGeral:
     def __init__(self, manual: Any, listar_obras: Callable[..., List[Dict[str, Any]]], iniciar: Callable[[Dict[str, Any]], Optional[str]],
-                 ao_terminar_obra: Optional[Callable[[str, str, str], None]] = None, passo_s: float = 0.5, espera_livre_s: float = 900.0):
+                 ao_terminar_obra: Optional[Callable[[str, str, str, int], None]] = None, passo_s: float = 0.5, espera_livre_s: float = 900.0):
         self.manual = manual
         self._listar_obras = listar_obras            # [{nome, ultima_url, capitulos}] já sem as obras ocultas/desligadas
         self._iniciar = iniciar                      # dados do "automatico" -> mensagem de erro ou None (levanta em erro de validação)
-        self._ao_terminar = ao_terminar_obra         # (nome, status, mensagem): guarda o resultado onde a aba Atualizações lê
+        self._ao_terminar = ao_terminar_obra         # (nome, status, mensagem, novos): guarda o resultado onde a aba Atualizações lê
         self._passo = passo_s
         self._espera_livre = espera_livre_s
         self._lock = threading.Lock()
         self._cancelar = threading.Event()
-        self._estado: Dict[str, Any] = {"rodando": False, "total": 0, "feitas": 0, "obra": "", "resultados": [], "cancelada": False}
+        self._estado: Dict[str, Any] = {"rodando": False, "total": 0, "feitas": 0, "obra": "", "resultados": [], "cancelada": False, "fila": []}
 
     def instantaneo(self) -> Dict[str, Any]:
         with self._lock:
@@ -55,7 +55,7 @@ class AtualizacaoGeral:
                 return "O navegador da aba “Baixar imagens” está em uso. Termine ou feche-o e tente de novo."
             self._cancelar.clear()
             self._estado = {"rodando": True, "total": len(obras), "feitas": 0, "obra": "", "resultados": [], "cancelada": False,
-                            "sem_endereco": sem_endereco}
+                            "sem_endereco": sem_endereco, "fila": [o["nome"] for o in obras]}
         threading.Thread(target=self._rodar, args=(obras, dict(params)), daemon=True, name="atualizacao-geral").start()
         return None
 
@@ -74,12 +74,13 @@ class AtualizacaoGeral:
         return condicao()
 
     def _guardar(self, nome: str, status: str, msg: str, antes: int, depois: int) -> None:
+        novos = max(0, depois - antes)
         with self._lock:
-            self._estado["resultados"].append({"obra": nome, "status": status, "mensagem": msg, "novos": max(0, depois - antes)})
+            self._estado["resultados"].append({"obra": nome, "status": status, "mensagem": msg, "novos": novos})
             self._estado["feitas"] += 1
         if self._ao_terminar:
             try:
-                self._ao_terminar(nome, status, msg)
+                self._ao_terminar(nome, status, msg, novos)
             except Exception:
                 pass
 

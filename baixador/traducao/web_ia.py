@@ -46,6 +46,9 @@ def texto_introducao(codigo: str = idiomas.PADRAO) -> str:
 _ENFEITE = re.compile(r"^[\s>*\-•`_\d.)]*$")          # o que uma IA costuma pôr antes do [id]: marcador de lista, negrito, número
 _DIVISOR = re.compile(r"^(?:`{3}.*|[-=_*#\s]{3,})$")  # cerca de código ou linha divisória: não conta como conteúdo
 
+_CABECALHO = re.compile(r"^[=#*\s]*obra\s*:", re.IGNORECASE)   # "=== OBRA: X | CAPÍTULO: Y ===" da exportação de várias obras: separa blocos, não é fala
+EXTRA_VARIAS = """8. Este texto reúne capítulos de VÁRIAS obras. Linhas que começam com "=== OBRA:" só separam os blocos: mantenha-as como estão. Traduza cada fala só com o contexto e o glossário da sua própria obra e nunca misture obras."""
+
 INTRODUCAO = """Você é tradutor profissional de mangá, manhwa e quadrinhos. Traduza as falas abaixo do inglês para o português brasileiro (PT-BR).
 
 Cada linha tem o formato:
@@ -257,6 +260,80 @@ def exportar(raiz: Path, obra: str, rels: Iterable[str], introducao: bool = True
     return saida
 
 
+def obras_preparadas(raiz: Path) -> List[Dict[str, Any]]:
+    """Obras com capítulos de textos já preparados e ainda sem tradução importada por inteiro: é o que dá para reunir numa exportação só.
+    [{obra, capitulos: [{rel, rotulo, numero, textos, importados}]}], obras em ordem alfabética, capítulos em ordem de leitura."""
+    por_obra: Dict[str, Dict[str, Any]] = {}
+    concluidos = {c["rel"] for c in _todos(raiz) if _concluido(c)}
+    for c in sorted(_capitulos_da_biblioteca(Path(raiz)), key=_ordem):
+        if c["rel"] in concluidos:
+            continue
+        feitas = len(ler_importadas(c["pasta"], c["textos"]))
+        n = len(c["textos"]["unidades"])
+        if n and feitas == n:
+            continue                                        # tudo já voltou da IA: só falta aplicar
+        grupo = por_obra.setdefault(org._chave(c["obra"]), {"obra": c["obra"], "capitulos": []})
+        grupo["capitulos"].append({"rel": c["rel"], "rotulo": org.rotulo_capitulo(c["numero"], c["titulo"]), "numero": c["numero"], "textos": n, "importados": feitas})
+    return sorted(por_obra.values(), key=lambda g: g["obra"].casefold())
+
+
+def exportar_varias(raiz: Path, rels: Iterable[str], introducao: bool = True, dividir: bool = False, limite: int = LIMITE_PADRAO, somente_pendentes: bool = False) -> List[Dict[str, Any]]:
+    """Um pedido só (ou várias partes) com as falas de capítulos de VÁRIAS obras. Cada capítulo começa com `=== OBRA: <obra> | CAPÍTULO: <rótulo> ===`
+    e as falas mantêm o `[código:fala]` de sempre, então a importação de `analisar` (que liga cada fala ao seu capítulo pelo código) funciona igual.
+    O glossário de cada obra entra na introdução com o nome da obra. Devolve [{nome, conteudo, textos, capitulos, obras, caracteres}]."""
+    pedidos = set(rels)
+    caps = sorted((c for c in _capitulos_da_biblioteca(raiz) if c["rel"] in pedidos), key=lambda c: (org._chave(c["obra"]), _ordem(c)))
+    if not caps:
+        raise ValueError("Nenhum dos capítulos escolhidos tem textos preparados. Use “Preparar textos” antes de exportar.")
+    linguas = {c["textos"].get("idioma", idiomas.PADRAO) for c in caps}
+    if len(linguas) > 1:
+        raise ValueError("Os capítulos escolhidos foram preparados em idiomas diferentes (" + ", ".join(sorted(idiomas.IDIOMAS.get(x, x) for x in linguas)) + "). Exporte cada idioma separadamente.")
+    lingua = linguas.pop()
+    feitas = {c["rel"]: ler_importadas(c["pasta"], c["textos"]) for c in caps} if somente_pendentes else {}
+    blocos = []                                             # (cabeçalho do capítulo, [linhas], rel, obra)
+    for c in caps:
+        falas = [f"[{c['textos']['codigo']}:{u['id']}] {u['fonte']}" for u in c["textos"]["unidades"] if u["id"] not in feitas.get(c["rel"], {})]
+        if falas:
+            blocos.append((f"=== OBRA: {c['obra']} | CAPÍTULO: {org.rotulo_capitulo(c['numero'], c['titulo'])} ===", falas, c["rel"], c["obra"]))
+    if not blocos:
+        raise ValueError("Não há falas pendentes: todas já têm tradução importada." if somente_pendentes else "Os capítulos escolhidos não têm nenhuma fala com texto para traduzir.")
+    limite = max(LIMITE_MINIMO, min(LIMITE_MAXIMO, int(limite or LIMITE_PADRAO)))
+    partes: List[List[tuple]] = [[]]                       # cada parte: [(cabeçalho|None, linha, rel, obra)]
+    usado = 0
+    for cab, falas, rel, obra in blocos:
+        novo_cap = True
+        for f in falas:
+            custo = len(f) + 1 + (len(cab) + 1 if novo_cap else 0)
+            if dividir and partes[-1] and usado + custo > limite:
+                partes.append([]); usado = 0; custo = len(f) + 1 + len(cab) + 1          # a parte nova repete o cabeçalho do capítulo em curso
+            partes[-1].append((cab if novo_cap or not partes[-1] else None, f, rel, obra))
+            usado += custo; novo_cap = False
+    obras = {org._chave(c["obra"]): c["obra"] for c in caps}
+    gloss = ""
+    for chave, nome in obras.items():
+        try:
+            g = edicoes.bloco_glossario(edicoes.ler_glossario(raiz, next(c["rel"] for c in caps if org._chave(c["obra"]) == chave).split("/")[0]))
+        except ErroBaixador:
+            g = ""
+        if g:
+            gloss += g.replace("Glossário (use SEMPRE", f"Glossário da obra “{nome}” (use SEMPRE", 1)
+    saida = []
+    for i, parte in enumerate(partes, 1):
+        linhas = []
+        for cab, f, _, _ in parte:
+            if cab:
+                linhas.append(cab)
+            linhas.append(f)
+        corpo = "\n".join(linhas) + "\n"
+        cabeca = ""
+        if introducao:
+            intro = texto_introducao(lingua).replace("\n\nTextos a traduzir", "\n" + EXTRA_VARIAS + "\n\n" + gloss + "Textos a traduzir")
+            cabeca = intro + ("\n" if len(partes) == 1 else f"\n(Esta é a parte {i} de {len(partes)}; traduza só as linhas desta parte.)\n")
+        nome = "varias-obras.txt" if len(partes) == 1 else f"varias-obras-parte-{i:02d}-de-{len(partes):02d}.txt"
+        saida.append({"nome": nome, "conteudo": cabeca + corpo, "textos": len(parte), "capitulos": len({r for _, _, r, _ in parte}), "obras": len({org._chave(o) for _, _, _, o in parte}), "caracteres": len(cabeca + corpo)})
+    return saida
+
+
 def zip_dos_arquivos(arquivos: List[Dict[str, Any]], pasta: str) -> bytes:
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
@@ -292,8 +369,8 @@ def _solto(t: str) -> str:
 
 
 _INTROS = [texto_introducao(k) for k in idiomas.IDIOMAS]          # a introdução de qualquer idioma, colada de volta, é reconhecida
-_INTRO_N = " ".join(_normal(t) for t in _INTROS)
-_INTRO_LINHAS = {_normal(l) for t in _INTROS for l in t.splitlines() if l.strip()}
+_INTRO_N = " ".join(_normal(t) for t in _INTROS + [EXTRA_VARIAS])
+_INTRO_LINHAS = {_normal(l) for t in _INTROS + [EXTRA_VARIAS] for l in t.splitlines() if l.strip()}
 _PARTE = re.compile(r"^\(?\s*esta é a parte \d+ de \d+")
 
 
@@ -321,7 +398,7 @@ def analisar(raiz: Path, conteudos: List[str]) -> Dict[str, Any]:
         anterior = None
         for n, bruta in enumerate(str(conteudo).splitlines(), 1):
             s = bruta.strip()
-            if not s or _DIVISOR.match(s):
+            if not s or _DIVISOR.match(s) or _CABECALHO.match(s):
                 anterior = None
                 continue
             if _e_introducao(s) and not _LINHA.match(s):

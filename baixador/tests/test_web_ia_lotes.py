@@ -161,22 +161,19 @@ class Fila(unittest.TestCase):
         self.assertEqual({i["estado"] for i in self.tarefa.itens}, {"aguardando"})
 
     # 8
-    def test_outra_obra_bloqueada_no_servidor_sem_mexer_em_nada(self):
+    def test_outra_obra_entra_sem_mexer_no_que_ja_estava_preparado(self):
+        # contrato novo: obras diferentes não se bloqueiam (a exportação reúne várias obras e a importação liga cada fala ao capítulo pelo código)
         self.preparar(self.rels[1])
         antes = [dict(i) for i in self.tarefa.itens]
         cod, msg = self.preparar(self.b1)
-        self.assertEqual(cod, 422)
-        self.assertIn("misturar obras", msg)
-        self.assertEqual(self.tarefa.itens, antes)
-        cod, msg = self.preparar(self.rels[4], self.b1)                                       # mistura no mesmo pedido
-        self.assertEqual(cod, 422)
-        self.assertEqual(self.tarefa.itens, antes)
-        self.assertFalse((self.raiz / self.rels[4] / "traducao.nova").exists(), "nada foi preparado")
+        self.assertEqual(cod, 200, msg)
+        self.assertEqual(self.tarefa.itens[:len(antes)], antes)
+        self.assertEqual(self.rels_itens(), [self.rels[1], self.b1])
 
-    def test_outra_obra_bloqueada_mesmo_depois_de_reiniciar_o_programa(self):
+    def test_outra_obra_entra_mesmo_depois_de_reiniciar_o_programa(self):
         self.preparar(self.rels[1])
         self.tarefa.itens, self.tarefa._pastas = [], []                                       # memória perdida: o disco ainda tem os textos
-        self.assertEqual(self.preparar(self.b1)[0], 422)
+        self.assertEqual(self.preparar(self.b1)[0], 200)
 
     # 3, 4, 7 (causa da duplicação)
     def test_importar_atualiza_o_registro_original_sem_duplicar(self):
@@ -227,7 +224,7 @@ class Fila(unittest.TestCase):
         t.estado = "concluido"
         self.assertFalse(em_uso("Obra A"))
 
-    def test_pedir_mais_capitulos_com_traducao_rodando_so_da_mesma_obra(self):
+    def test_pedir_mais_capitulos_com_traducao_rodando_aceita_outra_obra(self):
         t = self.tarefa
         with t._lock:
             t.estado, t._cfg, t._fechada = "executando", {"motor": "web"}, False   # config.ler() está trocada por "web" nestes testes
@@ -236,9 +233,9 @@ class Fila(unittest.TestCase):
         Manipulador._traduzir(self.stub, {"rels": [self.rels[1], self.rels[2], self.rels[3]]})
         self.assertEqual(self.stub.respostas[-1][0], 200)
         self.assertEqual([(i["rel"], i["estado"]) for i in t.itens], [(self.rels[1], "traduzindo"), (self.rels[2], "fila"), (self.rels[3], "fila")])
-        Manipulador._traduzir(self.stub, {"rels": [self.b1]})
-        self.assertEqual(self.stub.respostas[-1][0], 422)
-        self.assertEqual(len(t.itens), 3)
+        Manipulador._traduzir(self.stub, {"rels": [self.b1]})                                   # outra obra: aceita (cada obra tem a sua fila no servidor de verdade)
+        self.assertEqual(self.stub.respostas[-1][0], 200)
+        self.assertEqual(len(t.itens), 4)
 
 
 

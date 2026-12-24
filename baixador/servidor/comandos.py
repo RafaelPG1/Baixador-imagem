@@ -192,13 +192,7 @@ class GerenteComandos:
         """Tarefas que impedem este comando de começar agora (vazio = pode)."""
         ativas = self._tarefas()
         if c["tipo"] == "traduzir":
-            rodando = self.traducao.rels_ativos()
-            if not rodando:
-                return []
-            rels = c.get("rels") or self._rels_do_comando(c)
-            if not rels or not web_ia.conferir_mesma_obra(rels, rodando):
-                return []                                          # mesma obra da tradução em andamento: entra no fim da fila dela (sem capítulos: `_iniciar` recusa)
-            return [t for t in ativas if t["recurso"] == "traducao"] or [{"tipo": "traduzir"}]
+            return []                                              # cada obra tem a sua fila de tradução: traduzir nunca espera outra obra
         return [t for t in ativas if t["recurso"] == "navegador"]
 
     # ------------------------------------------------------------------ envio
@@ -269,10 +263,6 @@ class GerenteComandos:
             rels = self._rels_do_comando(c)
             if not rels:
                 raise ValueError("Nenhum capítulo para traduzir (já traduzidos ou não encontrados).")
-            rodando = self.traducao.rels_ativos()
-            bloqueio = rodando and web_ia.conferir_mesma_obra(rels, rodando)
-            if bloqueio:
-                raise RuntimeError(bloqueio)
             self.traducao.adicionar([self.raiz / r for r in rels])
             c["rels"] = rels
         c.update(estado="executando", inicio=time.time(), mensagem="")

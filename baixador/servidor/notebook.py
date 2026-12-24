@@ -45,6 +45,7 @@ from baixador.nucleo.imagens import pasta_do_conjunto
 from baixador.biblioteca.capitulo import dados_do_capitulo, listar_imagens, pasta_do_capitulo
 from baixador.navegador.manual import ESTADOS_ATIVOS, SessaoManual
 from baixador.traducao.executor import ErroTraducao, TarefaTraducao
+from baixador.traducao.gerenciador import GerenciadorTraducao
 from baixador.traducao.google import navegador as google_nav
 from baixador.traducao.google.tarefa import TarefaGoogle
 
@@ -65,6 +66,7 @@ ESTATICOS = {
     "/estatico/biblioteca.js": ("notebook/biblioteca.js", JS),
     "/estatico/celular.js": ("notebook/celular.js", JS),
     "/estatico/atualizacoes.js": ("notebook/atualizacoes.js", JS),
+    "/estatico/limpeza.js": ("notebook/limpeza.js", JS),
     **ESTATICOS_LEITOR,
     **ESTATICOS_VERIFICACAO,
 }
@@ -412,7 +414,7 @@ class Manipulador(BaseHTTPRequestHandler):
             return self._json(200, self.server.celular.estado())  # type: ignore[attr-defined]
 
         if caminho == "/api/traducao/estado":
-            tarefa: TarefaTraducao = self.server.traducao  # type: ignore[attr-defined]
+            tarefa = self.server.traducao  # type: ignore[attr-defined]
             estado = tarefa.instantaneo(max(self._numero(consulta, "log", 0), 0))
             estado["google"] = {k: v for k, v in self.server.google.instantaneo().items() if k != "log"}  # type: ignore[attr-defined]
             # capítulos com textos preparados para a IA web vêm do disco: não somem entre lotes nem ao reabrir o programa
@@ -541,11 +543,21 @@ class Manipulador(BaseHTTPRequestHandler):
             if not verificacao.remover_obra(raiz, str(dados.get("obra", "")), dados.get("remover", True) is not False):
                 return self._negar(404, "Obra não encontrada no acompanhamento.")
             return self._json(200, {"ok": True})
+        if caminho == "/api/verificacao/parar":                  # várias obras de uma vez; nenhum capítulo é apagado (remover=false: volta a acompanhar)
+            nomes = dados.get("obras")
+            if not isinstance(nomes, list) or not nomes or len(nomes) > 1000 or not all(isinstance(n, str) for n in nomes):
+                return self._negar(400, "Escolha as obras.")
+            if dados.get("remover", True) is False:
+                voltaram = [n for n in nomes if verificacao.remover_obra(raiz, n, False)]
+                return self._json(200, {"ok": True, "voltaram": voltaram})
+            return self._json(200, {"ok": True, **verificacao.parar_de_acompanhar(raiz, nomes, dados.get("concluida") is True, dados.get("limpar_historico") is True)})
         if caminho == "/api/verificacao/config":
             c = dados
             if c.get("intervalo_h") is not None and c["intervalo_h"] not in verificacao.INTERVALOS_H:
                 return self._negar(400, "Intervalo inválido.")
             return self._json(200, {"config": verificacao.definir_config(c.get("periodica"), c.get("intervalo_h"), c.get("desligadas"))})
+        if caminho == "/api/verificacao/limpar-historico":     # só a lista do histórico; configuração e resultados atuais não mudam
+            return self._json(200, {"ok": True, "removidos": verificacao.limpar_historico()})
         if caminho == "/api/verificacao/dispensar":
             if not verificacao.dispensar(str(dados.get("obra", "")), dados.get("numeros")):
                 return self._negar(404, "Obra sem novidades registradas.")
@@ -592,6 +604,10 @@ class Manipulador(BaseHTTPRequestHandler):
             return self._json(200, executor.verificar(str(dados.get("motor") or "") or None, str(dados.get("modelo") or "") or None))
 
         if caminho == "/api/traducao/cancelar":
+            obra = str(dados.get("obra") or "")[:120]
+            if obra:                                           # só a fila desta obra; as outras seguem
+                self.server.traducao.parar(obra)  # type: ignore[attr-defined]
+                return self._json(200, {"ok": True})
             self.server.google.cancelar()  # type: ignore[attr-defined]
             self.server.traducao.parar()  # type: ignore[attr-defined]
             return self._json(200, {"ok": True})
@@ -618,7 +634,9 @@ class Manipulador(BaseHTTPRequestHandler):
 
         if caminho == "/api/traducao/retomar-paradas":          # botão do topo: retoma tudo que parou (público e privado liberado); {recomecar: true} descarta só os restos da tentativa
             tarefa = self.server.traducao  # type: ignore[attr-defined]
-            visiveis = [i["rel"] for i in tarefa.instantaneo()["itens"] if i.get("rel") and not privado.menciona(raiz, [i["rel"]])]   # obra privada fechada nunca é retomada por quem não a vê
+            so_obra = organizacao._chave(str(dados.get("obra") or ""))                   # botão de uma obra só: não mexe nas outras
+            visiveis = [i["rel"] for i in tarefa.instantaneo()["itens"] if i.get("rel") and not privado.menciona(raiz, [i["rel"]])
+                        and (not so_obra or organizacao._chave(i["rel"].split("/", 1)[0]) == so_obra)]   # obra privada fechada nunca é retomada por quem não a vê
             try:
                 res = tarefa.retomar_paradas(visiveis or ["\0"], bool(dados.get("recomecar")))
             except RuntimeError as erro:
@@ -730,6 +748,23 @@ class Manipulador(BaseHTTPRequestHandler):
             except OSError as erro:
                 return self._negar(500, f"Não foi possível apagar tudo: {erro}")
             return self._json(200, {"ok": True, **r})
+
+        if caminho in ("/api/biblioteca/limpeza/previa", "/api/biblioteca/limpeza/executar"):   # capítulos baixados SÓ das obras escolhidas (vão para a Lixeira)
+            nomes = dados.get("obras")
+            if not isinstance(nomes, list) or not nomes or len(nomes) > 1000 or not all(isinstance(n, str) for n in nomes):
+                return self._negar(400, "Escolha as obras.")
+            nomes, so_lidos = [n[:120] for n in nomes], dados.get("so_lidos") is True
+            try:
+                previa = biblioteca.previa_limpeza(raiz, nomes, so_lidos)
+                if caminho.endswith("/previa"):
+                    return self._json(200, {"ok": True, **{k: v for k, v in previa.items()}, "obras": [{k: v for k, v in o.items() if k != "rels"} for o in previa["obras"]]})
+                if self._em_uso("", [r for o in previa["obras"] for r in o["rels"]]):
+                    return self._negar(409, "Algum destes capítulos está sendo traduzido (ou na fila). Cancele-o na aba Traduções antes de excluir.")
+                if manual.salvando:
+                    return self._negar(409, "Há imagens sendo salvas agora. Espere terminar antes de excluir.")
+                return self._json(200, {"ok": True, **biblioteca.limpar_capitulos(raiz, nomes, so_lidos)})
+            except ErroBaixador as erro:
+                return self._negar(422, str(erro))
 
         if caminho == "/api/biblioteca/capitulos/excluir":            # só os capítulos escolhidos de uma obra
             rels = dados.get("rels")
@@ -884,17 +919,9 @@ class Manipulador(BaseHTTPRequestHandler):
                 return self._negar(422, erro_google)
 
         def iniciar(lista: List[Path]) -> None:
+            # Cada obra tem a sua fila (GerenciadorTraducao): obras diferentes entram juntas e andam em paralelo, e o que já roda não é tocado.
             if not web:
-                ativos = tarefa.rels_ativos()
-                bloqueio = ativos and web_ia.conferir_mesma_obra([f"{p.parent.name}/{p.name}" for p in lista], ativos)   # com tradução rodando, só entra capítulo da mesma obra
-                if bloqueio:
-                    raise ErroBaixador(bloqueio)
                 return tarefa.adicionar(lista, cfg=cfg)
-            rels = [f"{p.parent.name}/{p.name}" for p in lista]
-            existentes = tarefa.rels_em_preparacao() | {a["rel"] for a in web_ia.aguardando_da_biblioteca(raiz)}   # a preparação inclui o que já está pronto no disco
-            bloqueio = web_ia.conferir_mesma_obra(rels, existentes)
-            if bloqueio:
-                raise ErroBaixador(bloqueio)
             if google:
                 tarefa.iniciar_ou_enfileirar_web(lista, importado=False, google=True)
             else:
@@ -979,6 +1006,23 @@ class Manipulador(BaseHTTPRequestHandler):
         obra = str(dados.get("obra", ""))[:120]
         if rota == "capitulos":
             return self._json(200, {"capitulos": web_ia.estado_dos_capitulos(raiz, obra), "limite_padrao": web_ia.LIMITE_PADRAO})
+        if rota == "obras-preparadas":                           # base da exportação de várias obras
+            return self._json(200, {"obras": web_ia.obras_preparadas(raiz), "limite_padrao": web_ia.LIMITE_PADRAO})
+        if rota in ("exportar-varias", "baixar-varias"):         # capítulos de várias obras num pedido só; a obra continua identificada em cada bloco
+            rels = dados.get("rels")
+            if not isinstance(rels, list):
+                return self._negar(400, "Escolha os capítulos.")
+            try:
+                arquivos = web_ia.exportar_varias(raiz, [str(r)[:300] for r in rels], bool(dados.get("introducao", True)), bool(dados.get("dividir", False)), int(dados.get("limite") or web_ia.LIMITE_PADRAO), bool(dados.get("somente_pendentes", False)))
+            except (ValueError, TypeError) as erro:
+                return self._negar(422, str(erro))
+            if rota == "exportar-varias":
+                return self._json(200, {"arquivos": arquivos})
+            if len(arquivos) == 1:
+                corpo, tipo, nome = arquivos[0]["conteudo"].encode("utf-8"), "text/plain; charset=utf-8", arquivos[0]["nome"]
+            else:
+                corpo, tipo, nome = web_ia.zip_dos_arquivos(arquivos, "varias-obras"), "application/zip", "varias-obras-textos.zip"
+            return self._enviar(200, tipo, corpo, extras={"Content-Disposition": f'attachment; filename="{nome}"'})
         if rota in ("exportar", "baixar"):
             rels = dados.get("rels")
             if not isinstance(rels, list):
@@ -1283,7 +1327,7 @@ def criar_servidor(
     servidor.raiz = Path(raiz) if raiz is not None else PASTA_PADRAO  # type: ignore[attr-defined]
     verificacao.iniciar_periodico(servidor.raiz)           # relógio da verificação periódica (desligada até a pessoa ligar)
     servidor.manual = manual if manual is not None else SessaoManual()  # type: ignore[attr-defined]
-    servidor.traducao = TarefaTraducao()  # type: ignore[attr-defined]
+    servidor.traducao = GerenciadorTraducao()  # type: ignore[attr-defined]   # uma fila por obra, rodando juntas (limite de vagas)
     servidor.google = TarefaGoogle(  # type: ignore[attr-defined]
         servidor.raiz, concluir=lambda pastas: servidor.traducao.iniciar_ou_enfileirar_web(pastas, importado=True, google=True),
         anotar=servidor.traducao.anotar_etapa, registrar=servidor.traducao.registrar, mais_vem=servidor.traducao.preparando)
@@ -1298,7 +1342,8 @@ def criar_servidor(
         return [{"nome": o["nome"], "ultima_url": _partida_da_atualizacao_geral(servidor.raiz, o), "capitulos": len(o["capitulos"])}
                 for o in biblioteca.listar(servidor.raiz)["obras"] if todas or o["nome"] not in fora]
 
-    servidor.atualizacao_geral = AtualizacaoGeral(servidor.manual, obras_para_atualizar, lambda d: iniciar_automatico(servidor, d))  # type: ignore[attr-defined]
+    servidor.atualizacao_geral = AtualizacaoGeral(servidor.manual, obras_para_atualizar, lambda d: iniciar_automatico(servidor, d),  # type: ignore[attr-defined]
+                                                  verificacao.registrar_resultado if raiz is None else None)   # só a biblioteca de verdade guarda os resultados (testes não)
     if raiz is None:                                      # só a biblioteca de verdade guarda a fila (testes e bibliotecas de teste não)
         servidor.traducao.usar_arquivo_fila(DADOS / "fila.json", servidor.raiz)  # type: ignore[attr-defined]
     servidor.celular = celular if celular is not None else ControleCelular(servidor.raiz)  # type: ignore[attr-defined]
@@ -1314,16 +1359,8 @@ def criar_servidor(
     return servidor
 
 
-def abrir_interface(abrir_navegador: bool = True) -> int:
-    aviso_pasta = migrar_pasta_biblioteca()
-    if aviso_pasta:
-        print(aviso_pasta)
-    PASTA_PADRAO.mkdir(parents=True, exist_ok=True)
-    migrar_dados_antigos()
-    try:
-        lixeira.limpar_vencidos(PASTA_PADRAO)            # o que está na lixeira há mais de 14 dias é apagado de vez
-    except OSError:
-        pass
+def _manutencao_da_biblioteca() -> None:
+    """Passos de arrumação da biblioteca (idempotentes). Cada um percorre TODAS as pastas, então o custo cresce com a biblioteca."""
     try:                                                  # leva capítulos antigos para obras/Obra/Capítulo (só move, nunca apaga)
         relatorio = estrutura.normalizar(PASTA_PADRAO)
         if relatorio["movidos"]:
@@ -1332,14 +1369,6 @@ def abrir_interface(abrir_navegador: bool = True) -> int:
             print(f"Aviso (biblioteca): {erro}")
     except Exception as erro:
         print(f"Aviso: não consegui organizar a biblioteca antiga ({erro.__class__.__name__}); nada foi perdido.")
-    try:                                                  # histórico no formato compacto (uma vez só; faz backup em backup_json/ e confere antes e depois)
-        mig = historico.migrar()
-        if mig["erro"]:
-            print(f"Aviso: histórico não migrado: {mig['erro']}")
-        elif mig["migrado"]:
-            print(f"Histórico compactado: {mig['antes']} -> {mig['depois']} bytes (backup em {mig['backup']}).")
-    except Exception as erro:
-        print(f"Aviso: não consegui compactar o histórico ({erro.__class__.__name__}); nada foi alterado.")
     try:                                                  # obras que já estão na biblioteca entram no histórico (só acrescenta)
         historico.sincronizar_biblioteca(PASTA_PADRAO)
     except Exception as erro:
@@ -1360,6 +1389,42 @@ def abrir_interface(abrir_navegador: bool = True) -> int:
             print(f"Aviso (tradução antiga): {erro}")
     except Exception as erro:
         print(f"Aviso: não consegui limpar os arquivos da tradução antiga ({erro.__class__.__name__}); nada foi perdido.")
+
+
+def _arrumar_biblioteca() -> None:
+    """Na primeira vez (sem a marca em dados/) roda antes de abrir, como sempre; depois disso a biblioteca já está arrumada e a
+    varredura segue em segundo plano, para não atrasar a abertura da interface."""
+    marca = DADOS / "manutencao.json"
+    if marca.is_file():
+        threading.Thread(target=_manutencao_da_biblioteca, name="manutencao-biblioteca", daemon=True).start()
+        return
+    _manutencao_da_biblioteca()
+    try:
+        marca.parent.mkdir(parents=True, exist_ok=True)
+        marca.write_text(json.dumps({"versao": 1, "arrumada_em": int(time.time())}), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def abrir_interface(abrir_navegador: bool = True) -> int:
+    aviso_pasta = migrar_pasta_biblioteca()
+    if aviso_pasta:
+        print(aviso_pasta)
+    PASTA_PADRAO.mkdir(parents=True, exist_ok=True)
+    migrar_dados_antigos()
+    try:
+        lixeira.limpar_vencidos(PASTA_PADRAO)            # o que está na lixeira há mais de 14 dias é apagado de vez
+    except OSError:
+        pass
+    try:                                                  # histórico no formato compacto (uma vez só; faz backup em backup_json/ e confere antes e depois)
+        mig = historico.migrar()
+        if mig["erro"]:
+            print(f"Aviso: histórico não migrado: {mig['erro']}")
+        elif mig["migrado"]:
+            print(f"Histórico compactado: {mig['antes']} -> {mig['depois']} bytes (backup em {mig['backup']}).")
+    except Exception as erro:
+        print(f"Aviso: não consegui compactar o histórico ({erro.__class__.__name__}); nada foi alterado.")
+    _arrumar_biblioteca()
     token = secrets.token_urlsafe(24)
     atualizador = Atualizador(RAIZ, DADOS / "apk")
     servidor = criar_servidor(token, celular=ControleCelular(PASTA_PADRAO, ARQUIVO_CELULAR, atualizador))

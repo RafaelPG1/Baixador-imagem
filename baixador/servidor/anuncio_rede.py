@@ -7,6 +7,7 @@ Depende do pacote opcional `zeroconf`: sem ele (ou se a rede bloquear multicast)
 from __future__ import annotations
 
 import socket
+import threading
 from typing import Any, Optional
 
 NOME_BASE = "baixador"
@@ -19,9 +20,14 @@ class Anunciador:
         self.ip: str = ""
         self.nome: str = ""            # ex.: "baixador.local" (vazio = não está anunciando)
         self.erro: str = ""
+        self._trava = threading.RLock()   # iniciar() (em segundo plano) e parar() não se cruzam
 
     def iniciar(self, ip: str, porta: int, nome_base: str = NOME_BASE) -> str:
         """Anuncia `<nome>.local` -> ip:porta. Devolve o nome anunciado, ou "" (com o motivo em `self.erro`)."""
+        with self._trava:
+            return self._iniciar(ip, porta, nome_base)
+
+    def _iniciar(self, ip: str, porta: int, nome_base: str) -> str:
         self.parar()
         self.erro = ""
         try:
@@ -55,6 +61,10 @@ class Anunciador:
         return ""
 
     def parar(self) -> None:
+        with self._trava:
+            self._parar()
+
+    def _parar(self) -> None:
         zc, info, self._zc, self._info, self.nome, self.ip = self._zc, self._info, None, None, "", ""
         if zc is None:
             return

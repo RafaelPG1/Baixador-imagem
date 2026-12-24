@@ -1,13 +1,13 @@
 /* Aba "Atualizações": mostra o que a verificação achou. Só descobre: baixar é uma decisão da pessoa (leva o capítulo para a aba Baixar). */
 let atDados = null, atTimer = null, atGeral = null;
 const dataHora = (t) => t ? new Date(t).toLocaleString('pt-BR', {dateStyle: 'short', timeStyle: 'short'}) : 'nunca';
-const ROTULO_STATUS = {ok: 'encontrada', erro: 'erro', sem_lista: 'sem lista', sem_url: 'sem endereço', adiada: 'adiada', nunca: 'ainda não verificada'};
+const ROTULO_STATUS = {ok: 'em dia', erro: 'erro', cancelada: 'interrompida', sem_lista: 'sem lista', sem_url: 'sem endereço', adiada: 'adiada', nunca: 'ainda não verificada'};
 const seguro = (u) => /^https?:\/\//i.test(u || '');
 
 function el(tag, classe, texto) { const e = document.createElement(tag); if (classe) e.className = classe; if (texto != null) e.textContent = texto; return e; }
 function botaoPequeno(texto, aoClicar, classe = 'btn pequeno') { const b = el('button', classe, texto); b.type = 'button'; b.addEventListener('click', aoClicar); return b; }
 
-const CLASSE_STATUS = {ok: 'ok', erro: 'erro', sem_lista: 'aviso', sem_url: 'aviso', adiada: 'aviso', nunca: ''};
+const CLASSE_STATUS = {ok: 'ok', erro: 'erro', cancelada: 'aviso', sem_lista: 'aviso', sem_url: 'aviso', adiada: 'aviso', nunca: ''};
 const SVG_LINK = '<svg class="au-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v6"/><path d="M20 4 10 14"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>';
 // cor e capa vêm da Biblioteca (variável `bib` de biblioteca.js), para a obra ter a mesma cara nas duas abas
 const obraDaBiblioteca = (nome) => (typeof bib !== 'undefined' && bib.obras.find((x) => x.nome === nome)) || null;
@@ -53,21 +53,45 @@ async function levarParaBaixar(o) {
   if (await Baixar.atualizarObra(url, o.nome)) irPara('baixar');
 }
 
+/* Estado de agora de cada obra: enquanto a atualização geral roda vale ela (na fila → atualizando → resultado); senão vale o último resultado guardado,
+   que a atualização geral também grava (antes só a verificação gravava, e o cartão ficava preso nela). */
+function estadoDaObra(o) {
+  const g = atGeral && atGeral.rodando ? atGeral : null, v = atDados && atDados.andamento;
+  const r = g && (g.resultados || []).find((x) => x.obra === o.nome);
+  if (g && g.obra === o.nome) return {rotulo: 'atualizando…', classe: 'ativo', ativo: true, hora: 0};
+  if (g && (g.fila || []).includes(o.nome) && !r) return {rotulo: 'na fila', classe: '', ativo: false, hora: 0};
+  if (v && v.rodando && v.obra === o.nome) return {rotulo: 'verificando…', classe: 'ativo', ativo: true, hora: 0};
+  if (r) return {rotulo: r.status === 'ok' ? (r.novos ? '+' + plural(r.novos, 'capítulo baixado', 'capítulos baixados') : 'em dia') : ROTULO_STATUS[r.status] || r.status,
+                 classe: CLASSE_STATUS[r.status] || '', ativo: false, hora: 0, erro: r.status === 'ok' ? '' : r.mensagem};
+  return {rotulo: o.status === 'ok' && o.novos.length ? 'capítulos novos' : ROTULO_STATUS[o.status] || o.status, classe: CLASSE_STATUS[o.status] || '', ativo: false, hora: o.t, erro: o.status === 'ok' ? '' : o.erro};
+}
+
 function linhaObra(o) {
-  const a = atDados && atDados.andamento, verificando = !!(a && a.rodando && a.obra === o.nome);
+  const e = estadoDaObra(o), verificando = e.ativo;
   const l = el('article', 'au-item' + (o.ligada ? '' : ' desligada') + (verificando ? ' verificando' : '')); l.dataset.cor = corDaObra(o.nome);
   const cx = el('input', 'au-sw'); cx.type = 'checkbox'; cx.checked = o.ligada; cx.setAttribute('aria-label', 'Verificar ' + o.nome); cx.title = 'Incluir esta obra nas verificações';
   cx.addEventListener('change', async () => {
     const desligadas = atDados.obras.filter((x) => !(x.nome === o.nome ? cx.checked : x.ligada)).map((x) => x.nome);
     try { await chamar('/api/verificacao/config', {desligadas}); o.ligada = cx.checked; l.classList.toggle('desligada', !o.ligada); } catch (e) { aviso(e.message); cx.checked = !cx.checked; }
   });
-  const selo = el('span', 'au-selo ' + (verificando ? 'ativo' : CLASSE_STATUS[o.status] || ''), verificando ? 'verificando…' : (ROTULO_STATUS[o.status] || o.status));
-  if (o.erro) selo.title = o.erro;
-  const meta = o.t ? dataHora(o.t) : '';
+  const selo = el('span', 'au-selo ' + e.classe, e.rotulo);
+  if (e.erro) selo.title = e.erro;
+  const meta = e.hora ? dataHora(e.hora) : '';
   const info = el('div', 'au-info'); info.append(selo); if (meta) info.append(el('span', 'suave', meta));
-  l.append(miniatura(o.nome), el('strong', 'au-nome', o.nome), cx, info, botaoPequeno('Atualizar só esta', () => iniciarAtualizacao([o.nome])));
-  if (o.erro && o.status !== 'ok') l.append(el('p', 'au-erro-txt', o.erro));
+  l.append(miniatura(o.nome), Object.assign(el('strong', 'au-nome', o.nome), {title: o.nome}), cx, info, botaoPequeno('Atualizar só esta', () => iniciarAtualizacao([o.nome])));
+  if (e.erro) l.append(el('p', 'au-erro-txt', e.erro));
   return l;
+}
+
+/* Só redesenha a lista quando algo dela muda (senão as capas piscariam a cada consulta, de 2 em 2 s durante a atualização). */
+let atObrasAss = '';
+function desenharObras() {
+  if (!atDados) return;
+  const ass = JSON.stringify(atDados.obras.map((o) => { const e = estadoDaObra(o), b = obraDaBiblioteca(o.nome); return [o.nome, o.ligada, e.rotulo, e.hora, e.erro, b ? b.capa_v || 1 : 0]; }));
+  if (ass === atObrasAss) return;
+  atObrasAss = ass;
+  $('at-qtd').textContent = `(${atDados.obras.filter((o) => o.ligada).length} de ${atDados.obras.length} ligadas)`;
+  $('at-obras').replaceChildren(...atDados.obras.map(linhaObra));
 }
 
 function notificar(d) {                                  // avisa uma vez por verificação com novidades (toast sempre; aviso do navegador se a pessoa permitiu)
@@ -93,14 +117,14 @@ function desenharAtualizacoes(d) {
   $('at-verificar-txt').textContent = rodando ? 'Verificando…' : 'Atualizar todas agora';
   const pct = rodando && d.andamento.total ? Math.round((d.andamento.feitas || 0) / d.andamento.total * 100) : 0;
   $('at-progresso').hidden = !rodando; $('at-prog-barra').style.width = Math.max(4, pct) + '%'; $('at-estado').classList.toggle('rodando', rodando);
-  $('at-estado').textContent = rodando ? `Verificando ${d.andamento.feitas || 0} de ${d.andamento.total || 0}${d.andamento.obra ? ': ' + d.andamento.obra : ''}` : `Última verificação: ${dataHora(d.ultima)}`;
+  $('at-estado').textContent = rodando ? `Verificando ${d.andamento.feitas || 0} de ${d.andamento.total || 0}${d.andamento.obra ? ': ' + d.andamento.obra : ''}` : `Última atualização: ${dataHora(d.ultima)}`;
   const comNovos = d.obras.filter((o) => o.novos.length);
   $('aba-at-ponto').hidden = !comNovos.length;
   const cabNovos = el('div', 'au-cab'); cabNovos.append(el('h2', null, 'Obras com capítulos novos'));
   $('at-novos').replaceChildren(...(comNovos.length ? [cabNovos, ...comNovos.map(cartaoNovos)] : []));
   atualizarVazio();
-  $('at-qtd').textContent = `(${d.obras.filter((o) => o.ligada).length} de ${d.obras.length} ligadas)`;
-  $('at-obras').replaceChildren(...d.obras.map(linhaObra));
+  desenharObras();
+  $('at-limpar-hist').hidden = !d.historico.length;
   $('at-hist').replaceChildren(...(d.historico.length ? d.historico.map((h) => {
     const l = el('div', 'au-evento' + (h.erros ? ' erro' : h.novos ? ' ok' : ''));
     const t = el('div', 'au-evento-t'); t.append(el('strong', null, dataHora(h.t)), el('span', h.novos ? 'chip ok' : 'suave', h.novos ? 'com novidades' : 'sem novidades'));
@@ -180,9 +204,13 @@ function desenharResultado(g) {
   caixa.replaceChildren(...partes);
 }
 
+let atGeralRodava = false;
 function desenharGeral(g) {
   atGeral = g;
   const rodando = !!g.rodando;
+  const acabou = atGeralRodava && !rodando;
+  atGeralRodava = rodando;
+  if (acabou) setTimeout(carregarAtualizacoes, 0);            // terminou agora: busca os resultados já guardados em vez de mostrar os antigos até a próxima consulta
   if (rodando) {
     $('at-progresso').hidden = false; $('at-prog-barra').style.width = Math.max(4, Math.round(100 * (g.feitas || 0) / Math.max(1, g.total || 1))) + '%';
     $('at-estado').classList.add('rodando'); $('at-estado').textContent = `Atualizando ${Math.min((g.feitas || 0) + 1, g.total)} de ${g.total}${g.obra ? ': ' + g.obra : ''}`;
@@ -191,6 +219,7 @@ function desenharGeral(g) {
   $('at-verificar').disabled = rodando || velho; $('at-cancelar').hidden = !rodando && !velho;
   if (rodando) { $('at-verificar-txt').textContent = 'Atualizando…'; $('at-cancelar').disabled = false; $('at-cancelar').textContent = 'Cancelar atualização'; }
   desenharResultado(g);
+  desenharObras();
   atualizarVazio();
 }
 
@@ -207,6 +236,12 @@ async function iniciarAtualizacao(obras) {
   carregarAtualizacoes();
 }
 $('at-verificar').addEventListener('click', () => iniciarAtualizacao(null));
+$('at-limpar-hist').addEventListener('click', async (ev) => {
+  ev.preventDefault(); ev.stopPropagation();             // o botão fica dentro do <summary>: não pode recolher o bloco
+  if (!await Dialogo.confirmar('Apagar todo o histórico de verificações?\nConfigurações, resultados atuais e capítulos novos não são afetados.', {titulo: 'Limpar histórico', ok: 'Limpar', perigo: true})) return;
+  try { await chamar('/api/verificacao/limpar-historico', {}); atDados.historico = []; desenharAtualizacoes(atDados); aviso('Histórico limpo.'); } catch (e) { aviso(e.message); }
+  carregarAtualizacoes();
+});
 $('at-cancelar').addEventListener('click', async () => {
   $('at-cancelar').disabled = true;
   try { await chamar('/api/atualizacao-geral/cancelar', {}); await chamar('/api/verificacao/cancelar', {}); aviso('Cancelando…'); } catch (e) { aviso(e.message); }
