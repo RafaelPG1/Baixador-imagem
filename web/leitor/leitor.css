@@ -49,9 +49,9 @@ body.original .patch, body.original .tr-svg { visibility: hidden; }
 #painel-lista a[aria-current=true] { background: #22d3ee; color: #06232a; }
 /* Progresso: do topo ao fim da tela, colado na esquerda. Parado é uma risca fina e discreta; tocar/clicar o deixa
    "selecionado" (retângulo mais largo, com o número da página) até tocar em outro lugar. */
-#progresso { position: fixed; z-index: 15; left: 0; top: 0; bottom: 0; width: 14px; display: flex; flex-direction: column; touch-action: none;
+#progresso { position: fixed; z-index: 15; left: 0; top: 0; bottom: 0; width: 14px; display: flex; flex-direction: column; touch-action: pan-y;
   -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; cursor: pointer; }
-#progresso.aberta { width: 22px; }
+#progresso.aberta { width: 22px; touch-action: none; }
 #progresso button { flex: 1 1 0; min-height: 0; position: relative; width: 100%; padding: 0; border: 0; background: transparent; cursor: pointer;
   -webkit-tap-highlight-color: transparent; -webkit-user-select: none; user-select: none; outline: none; }
 #progresso button::before { content: ""; position: absolute; left: 0; width: 3px; top: 0; bottom: 1px; background: rgba(150, 156, 168, .38);

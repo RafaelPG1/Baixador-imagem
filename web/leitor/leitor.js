@@ -155,8 +155,11 @@
   var arrastando = false;
   function selecionar() { barra.classList.add('aberta'); }
   function desselecionar() { barra.classList.remove('aberta'); esconderNumero(); }
+  var toqueNaBarra = null;
   barra.addEventListener('pointerdown', function (e) {
     if (!quadrados.length) return;
+    // dedo na barra fechada: pode ser só o começo de uma rolagem pela borda. Só vale se for um toque (pointerup sem o navegador assumir o gesto).
+    if (e.pointerType === 'touch' && !barra.classList.contains('aberta')) { toqueNaBarra = e.pointerId; return; }
     arrastando = true; selecionar();
     try { barra.setPointerCapture(e.pointerId); } catch (_) {}
     irPara(paginaDaAltura(e.clientY));
@@ -167,8 +170,11 @@
     else if (e.pointerType === 'mouse' && quadrados.length && !barra.classList.contains('aberta')) mostrarNumero(quadrados[paginaDaAltura(e.clientY)]);
   });
   function soltar() { arrastando = false; if (barra.classList.contains('aberta')) mostrarNumero(quadrados[paginaAtual - 1] || quadrados[0]); }
-  barra.addEventListener('pointerup', soltar);
-  barra.addEventListener('pointercancel', soltar);
+  barra.addEventListener('pointerup', function (e) {
+    if (toqueNaBarra === e.pointerId) { toqueNaBarra = null; selecionar(); irPara(paginaDaAltura(e.clientY)); }
+    soltar();
+  });
+  barra.addEventListener('pointercancel', function () { toqueNaBarra = null; soltar(); });
   barra.addEventListener('pointerleave', function (e) { if (!arrastando && e.pointerType === 'mouse' && !barra.classList.contains('aberta')) esconderNumero(); });
   // selecionada fica assim até tocar em outro lugar
   document.addEventListener('pointerdown', function (e) { if (barra.classList.contains('aberta') && !barra.contains(e.target)) desselecionar(); }, true);

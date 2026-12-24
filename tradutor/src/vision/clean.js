@@ -11,7 +11,7 @@ import { isWord } from '../ocr/lexicon.js';
 import { fracaoNaEscrita, normalizar } from '../idioma.js';
 import { MARGEM } from './regiao.js';
 import { MOTIVOS_DE_LEITURA } from './leitura-suspeita.js';
-import { cobrirTextoLivre, pintarCobertura, perfilDaCaixa } from './cobertura.js';
+import { cobrirTextoLivre, cobrirFundoLiso, pintarCobertura, perfilDaCaixa } from './cobertura.js';
 import { planejarSobreposicao } from './sobreposicao.js';
 import { SEM_EXIBICAO, mensagemDaExibicao, mensagemDaLimpeza } from './motivos.js';
 import { nomesDaObra } from './leitura-contexto.js';
@@ -319,6 +319,12 @@ export function cleanUnit({ rgb, W, H, polygon, polygons = [polygon], bbox, patc
   const inkH = iy1 - iy0;
   const fontMax = Math.round(Math.min(80, Math.max(10, lines > 1 ? (inkH / lines) * 0.95 : inkH * 1.35)));
 
+  const { box, perfil } = caixaEPerfil({ interior, rw, rh, rx, ry, ix0, ix1, iy0, iy1 });
+  return { bg: hex(bg), ink: hex(inkRgb), lines, fontMax, covered, perfil, box };
+}
+
+// Onde escrever a tradução dentro de um miolo (máscara rw×rh em rx,ry) em volta do texto lido (ix0..iy1): caixa centrada e perfil do formato.
+function caixaEPerfil({ interior, rw, rh, rx, ry, ix0, ix1, iy0, iy1 }) {
   // caixa da tradução: a maior caixa, centrada no texto, que cabe inteira no balão (largura até 1,6×, altura até 2,2×)
   const cx = (ix0 + ix1) / 2, cy = (iy0 + iy1) / 2, w0 = ix1 - ix0, h0 = iy1 - iy0;
   const fits = (w, h) => {
@@ -344,7 +350,29 @@ export function cleanUnit({ rgb, W, H, polygon, polygons = [polygon], bbox, patc
   };
   for (const dir of [-1, 1]) for (let y = Math.round(cy); y >= 0 && y < rh; y += dir * passo) { const r = corre(y); if (!r) break; perfil.push([ry + y, rx + r[0], rx + r[1]]); }
   perfil.sort((a, b) => a[0] - b[0]);
-  return { bg: hex(bg), ink: hex(inkRgb), lines, fontMax, covered, perfil, box: [Math.round(rx + cx - bw / 2), Math.round(ry + cy - bh / 2), Math.round(bw), Math.round(bh)] };
+  return { perfil, box: [Math.round(rx + cx - bw / 2), Math.round(ry + cy - bh / 2), Math.round(bw), Math.round(bh)] };
+}
+
+// Caixa e perfil de uma fala coberta por cobrirFundoLiso: o miolo é o que tem a cor do fundo ligado ao texto. A janela limitada impede que
+// balões ligados (dois ou três) virem um só: cada fala fica perto do próprio texto.
+export function formatoDoFundo({ rgb, W, H, bbox, cobertura, limite = null }) {
+  const [bx, by, bw, bh] = bbox, mx = Math.round(0.35 * bw) + 20, my = Math.round(0.6 * bh) + 20;
+  const rx = Math.max(0, bx - mx), ry = Math.max(0, by - my);
+  const rw = Math.min(W, bx + bw + mx) - rx, rh = Math.min(H, by + bh + my) - ry, c = cobertura;
+  const liso = new Uint8Array(rw * rh), interior = new Uint8Array(rw * rh), pilha = [];
+  for (let y = 0; y < rh; y++) for (let x = 0; x < rw; x++) {
+    const j = ((ry + y) * W + rx + x) * 3, u = rx + x - c.x0, v = ry + y - c.y0;
+    const coberto = u >= 0 && v >= 0 && u < c.rw && v < c.rh && c.alfa[v * c.rw + u];
+    // contorno aberto: sem o limite do balão detectado, o miolo vazaria para a página branca
+    if (limite && !coberto && (rx + x < limite[0] || ry + y < limite[1] || rx + x >= limite[0] + limite[2] || ry + y >= limite[1] + limite[3])) continue;
+    if (coberto || (Math.abs(rgb[j] - c.cor[0]) <= 24 && Math.abs(rgb[j + 1] - c.cor[1]) <= 24 && Math.abs(rgb[j + 2] - c.cor[2]) <= 24)) liso[y * rw + x] = 1;
+    if (coberto && liso[y * rw + x]) { interior[y * rw + x] = 1; pilha.push(y * rw + x); }
+  }
+  while (pilha.length) {
+    const i = pilha.pop(), x = i % rw;
+    for (const j of [x > 0 ? i - 1 : -1, x < rw - 1 ? i + 1 : -1, i - rw, i + rw]) if (j >= 0 && j < rw * rh && liso[j] && !interior[j]) { interior[j] = 1; pilha.push(j); }
+  }
+  return caixaEPerfil({ interior, rw, rh, rx, ry, ix0: bx - rx, ix1: bx + bw - rx, iy0: by - ry, iy1: by + bh - ry });
 }
 
 // Algum pixel pintado? O patch só ganha pixel com alfa 255 e cor juntos, então basta achar um grupo de 4 bytes não nulo.
@@ -473,7 +501,18 @@ export async function cleanChapter({ results3, ocrFile, translationFile, outDir,
             if ((plano.suspeita || soltoFrase) && f === 'ok') { f = 'revisar'; stats.flagged++; } // frase solta sobre a arte: confira se é fala
             // texto sem balão: tira o original da frente (cobertura.js, só no patch; o botão "original" do leitor mostra de volta) e escreve no tamanho da letra
             const cob = o.livre && o.bbox ? cobrirTextoLivre({ rgb: A.rgb, W: A.W, H: A.H, bbox: o.bbox, texto: o.text }) : { ok: false };
+            // balão ou caixa de fundo liso: cobre o original e centraliza pelo formato do fundo
+            // só quando a recusa é de COMO apagar (contorno, área, balões ligados); dúvida sobre a leitura ou sobre ser fala mantém o original
+            const soMecanica = !o.livre && o.bbox && f === 'ok' && o.status === 'ok' && !plano.suspeita && !MOTIVOS_DE_LEITURA.has(motivo)
+              && ((reason === 'duvida' && ['balloon', 'narration'].includes(o.kind)) || o.separadaDoBalao != null);
+            const liso = soMecanica ? cobrirFundoLiso({ rgb: A.rgb, W: A.W, H: A.H, bbox: o.bbox, texto: o.text, confianca: o.confidence }) : { ok: false };
             let { box, fontMax } = plano, perfil = [], exibicaoLivre = null;
+            if (liso.ok) {
+              pintarCobertura(patches.get(page.file) ?? patches.set(page.file, new Uint8Array(A.W * A.H * 4)).get(page.file), A.W, liso);
+              ({ box, perfil } = formatoDoFundo({ rgb: A.rgb, W: A.W, H: A.H, bbox: o.bbox, cobertura: liso, limite: balloon?.bbox }));
+              if (liso.letra) fontMax = Math.round(Math.min(80, Math.max(12, liso.letra * 1.3)));
+              exibicaoLivre = { limpeza: { feita: true, categoria: 'fundo-liso', mensagem: 'O original foi coberto com a cor lisa do fundo (só no patch) e a tradução escrita no lugar.' }, sobreposto: false, forma: 'limpa-e-reescrita' };
+            }
             if (cob.ok) {
               pintarCobertura(patches.get(page.file) ?? patches.set(page.file, new Uint8Array(A.W * A.H * 4)).get(page.file), A.W, cob);
               if (cob.letra) fontMax = Math.round(Math.min(120, Math.max(16, cob.letra * 1.3)));
@@ -485,7 +524,7 @@ export async function cleanChapter({ results3, ocrFile, translationFile, outDir,
             }
             if (exibicaoLivre) stats.cleaned++; else stats.sobrepostas++;
             if (cob.modo === 'placa') base.limpeza = { ...base.limpeza, mensagem: 'O fundo atrás deste texto é complexo demais para reconstruir: as linhas originais foram cobertas por uma placa suave (só no patch; o botão "original" mostra de volta).' };
-            out.units.push({ ...base, ...(exibicaoLivre ? { limpeza: exibicaoLivre.limpeza } : {}), mode: 'texto', flag: f, join: null, sobreposto: !exibicaoLivre, autorizacao: { modo: exibicaoLivre ? 'fundo-reconstruido' : 'sobreposicao', nivel: 'nenhum', limpeza: Boolean(exibicaoLivre) }, box, bg: null, ink: plano.ink, stroke: plano.stroke, fontMax, upper: upperRatio(t.source) >= 0.8, perfil,
+            out.units.push({ ...base, ...(exibicaoLivre ? { limpeza: exibicaoLivre.limpeza } : {}), mode: 'texto', flag: f, join: null, sobreposto: !exibicaoLivre, autorizacao: { modo: exibicaoLivre ? exibicaoLivre.limpeza.categoria : 'sobreposicao', nivel: 'nenhum', limpeza: Boolean(exibicaoLivre) }, box, bg: null, ink: plano.ink, stroke: plano.stroke, fontMax, upper: upperRatio(t.source) >= 0.8, perfil,
               exibicao: { visivel: true, forma: exibicaoLivre?.forma ?? 'sobreposta', mensagem: mensagemDaExibicao(exibicaoLivre?.forma ?? 'sobreposta'), ...(plano.suspeita ? { aviso: `leitura suspeita (${plano.suspeita.motivo}: ${plano.suspeita.detalhe}): a tradução pode estar errada, revise` } : soltoFrase ? { aviso: 'texto fora de balão traduzido por cima: confira se é fala' } : {}) } });
             return;
           }

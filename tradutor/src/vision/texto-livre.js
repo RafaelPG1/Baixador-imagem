@@ -5,7 +5,7 @@ import { FREQ_CURTA_COMUM } from './leitura-suspeita.js';
 
 export const CONFIANCA_MIN_LIVRE = 70;
 // shortcut: anúncios de scan e créditos reconhecidos por frases em inglês; um anúncio novo com outro texto passa (e recebe só tradução sobreposta)
-const ANUNCIO = /scans?\b|hiring|read (this series|the latest|only|on our)|only at|support (us|our)|web ?site|our links|discord|patreon|\.(com|io|org|net|gg)\b|authorized|publishing|translator|editor:|original (novel|story)|story by|art by|brought to you/i;
+export const ANUNCIO = /scans?\b|hiring|read (this series|the latest|only|on our)|only at|support (us|our)|web ?site|our links|discord|patreon|\.(com|io|org|net|gg)\b|authorized|publishing|translator|editor:|original (novel|story)|story by|art by|brought to you/i;
 
 // null = é fala; senão o motivo da recusa
 export function recusaDeTextoLivre(texto, confianca = 0) {

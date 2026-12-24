@@ -6,6 +6,7 @@
 import { dilate } from './clean.js';
 import { inpaint } from './clean-free.js';
 import { filtro } from './apagar.js';
+import { ANUNCIO } from './texto-livre.js';
 
 const RAIOS = [5, 9, 13, 19, 26, 34];   // folga em volta do traço para engolir contorno e brilho
 const ANEL = 9;
@@ -16,6 +17,92 @@ const MAX_MASCARA = 0.75;
 const ALFA_PLACA = 1, BORDA_PLACA = 8;       // máscara maior que isso da zona não é letra, é arte
 // Só frase (pontuação final ou 4+ palavras): logotipo e letreiro (arte) não são apagados.
 const FRASE = /[.!?…\]]["'”’)]*$/;
+
+// Fala de balão ou caixa cuja limpeza foi recusada: cobre o original SÓ se o fundo em volta das letras for liso (uma cor).
+// Não reconstrói nada: degradê, textura, ou arte dentro da caixa = recusa, e a fala continua só sobreposta.
+const EMENDA = 40;              // px até a borda da imagem em que a fala pode continuar na imagem vizinha
+const TOL = 24;                 // diferença (0-255) até a qual o pixel é "fundo"
+const HALO = 6;                 // contorno suave e brilho em volta da letra
+const MIN_LISO = 0.985;         // fração do que não é letra nem arte que precisa ser da cor do fundo
+const MAX_ARTE_DENTRO = 0.004;  // tinta de arte tolerada dentro da caixa lida (letra grudada no contorno cai aqui)
+export function cobrirFundoLiso({ rgb, W, H, bbox, texto, confianca = 0 }) {
+  const t = String(texto ?? '');
+  if (ANUNCIO.test(t) || confianca < 55 || (t.match(/\p{L}/gu) ?? []).length < 2) return { ok: false, motivo: 'leitura' };
+  const [bx, by, bw, bh] = bbox, pad = 8, margem = 24;
+  const x0 = Math.max(0, bx - margem), y0 = Math.max(0, by - margem);
+  const rw = Math.min(W, bx + bw + margem) - x0, rh = Math.min(H, by + bh + margem) - y0, n = rw * rh;
+  const px = (i) => ((y0 + ((i / rw) | 0)) * W + x0 + (i % rw)) * 3;
+  const dentro = (i, p) => { const x = x0 + (i % rw), y = y0 + ((i / rw) | 0); return x >= bx - p && x < bx + bw + p && y >= by - p && y < by + bh + p; };
+  // cor do fundo: a mais frequente dentro da caixa lida
+  const hist = new Map();
+  for (let i = 0; i < n; i++) if (dentro(i, 0)) {
+    const j = px(i), k = ((rgb[j] >> 4) << 8) | ((rgb[j + 1] >> 4) << 4) | (rgb[j + 2] >> 4);
+    const h = hist.get(k) ?? hist.set(k, [0, 0, 0, 0]).get(k);
+    h[0]++; h[1] += rgb[j]; h[2] += rgb[j + 1]; h[3] += rgb[j + 2];
+  }
+  if (!hist.size) return { ok: false, motivo: 'leitura' };
+  const moda = [...hist.values()].reduce((a, b) => (b[0] > a[0] ? b : a));
+  // o valor exato mais frequente, não a média: o contorno suave das letras puxaria a cor e o remendo apareceria
+  const media = [1, 2, 3].map((c) => moda[c] / moda[0]), exato = [new Uint32Array(256), new Uint32Array(256), new Uint32Array(256)];
+  for (let i = 0; i < n; i++) if (dentro(i, 0)) { const j = px(i); if (media.every((m, c) => Math.abs(rgb[j + c] - m) <= 16)) for (let c = 0; c < 3; c++) exato[c][rgb[j + c]]++; }
+  const cor = exato.map((h) => h.indexOf(h.reduce((a, v) => Math.max(a, v), 0)));
+  const tinta = new Uint8Array(n);
+  for (let i = 0; i < n; i++) { const j = px(i); if (Math.max(Math.abs(rgb[j] - cor[0]), Math.abs(rgb[j + 1] - cor[1]), Math.abs(rgb[j + 2] - cor[2])) > TOL) tinta[i] = 1; }
+  // peça de tinta que toca a borda da região ou sai da caixa é contorno/arte; o resto é letra
+  const letra = new Uint8Array(n), arte = new Uint8Array(n), visto = new Uint8Array(n), pilha = [];
+  for (let s = 0; s < n; s++) {
+    if (!tinta[s] || visto[s]) continue;
+    const comp = []; let saiu = 0, borda = false;
+    visto[s] = 1; pilha.push(s);
+    while (pilha.length) {
+      const i = pilha.pop(), x = i % rw, y = (i / rw) | 0;
+      comp.push(i); if (!dentro(i, pad)) saiu++;
+      // borda da região, não da imagem: texto cortado na emenda entre duas páginas continua sendo letra
+      if ((x === 0 && x0 > 0) || (y === 0 && y0 > 0) || (x === rw - 1 && x0 + rw < W) || (y === rh - 1 && y0 + rh < H)) borda = true;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const u = x + dx, v = y + dy, j = v * rw + u;
+        if (u >= 0 && v >= 0 && u < rw && v < rh && tinta[j] && !visto[j]) { visto[j] = 1; pilha.push(j); }
+      }
+    }
+    const destino = borda || saiu > 0.1 * comp.length ? arte : letra;
+    for (const i of comp) destino[i] = 1;
+  }
+  if (!letra.includes(1)) return { ok: false, motivo: 'sem-letra' };
+  // Letra grudada no contorno vira "arte" e sobraria na tela: recusa se há arte no meio da caixa ou dentro de uma linha de texto.
+  // Contorno de balão passando só pelos cantos da caixa lida não conta.
+  const conta = (ax, ay, bx2, by2) => { let c = 0; for (let y = Math.max(0, ay); y < Math.min(rh, by2); y++) for (let x = Math.max(0, ax); x < Math.min(rw, bx2); x++) c += arte[y * rw + x]; return c; };
+  const cx = bx - x0, cy = by - y0;
+  if (conta(cx + (0.2 * bw) | 0, cy + (0.15 * bh) | 0, cx + (0.8 * bw) | 0, cy + (0.85 * bh) | 0) > MAX_ARTE_DENTRO * 0.42 * bw * bh) return { ok: false, motivo: 'arte-na-caixa' };
+  const alturas = [];
+  for (let y = 0, ini = -1, e = rw, d = -1; y <= rh; y++) {
+    let tem = false;
+    if (y < rh) for (let x = 0; x < rw; x++) if (letra[y * rw + x]) { tem = true; e = Math.min(e, x); d = Math.max(d, x); }
+    if (tem) { if (ini < 0) ini = y; continue; }
+    if (ini >= 0) { const alt = y - ini; if (alt >= 8) alturas.push(alt);
+      if (alt >= 8 && conta(e - alt, ini, d + 1 + alt, y) > MAX_ARTE_DENTRO * alt * (d - e)) return { ok: false, motivo: 'arte-na-caixa' }; }
+    ini = -1; e = rw; d = -1;
+  }
+  // texto que continua na imagem vizinha (balão cortado na emenda): apagar só a metade de cá deixaria meia frase em inglês
+  const perto = 2 * Math.min(60, bh);
+  if ((H - (by + bh) < perto && conta(cx + (0.2 * bw) | 0, cy + bh + pad, cx + (0.8 * bw) | 0, H - y0)) || (by < perto && conta(cx + (0.2 * bw) | 0, -y0, cx + (0.8 * bw) | 0, cy - pad))) return { ok: false, motivo: 'texto-cortado' };
+  // o mesmo quando o texto lido encosta na emenda e o fundo do balão segue até a última (ou primeira) linha da imagem
+  const segue = (y) => { let ok = 0, t2 = 0; for (let x = Math.ceil(bx + 0.2 * bw); x < bx + 0.8 * bw && x < W; x++, t2++) { const j = (y * W + x) * 3; if (Math.max(Math.abs(rgb[j] - cor[0]), Math.abs(rgb[j + 1] - cor[1]), Math.abs(rgb[j + 2] - cor[2])) <= TOL) ok++; } return ok > 0.6 * t2; };
+  if (H - (by + bh) < 6 || by < 6 || (H - (by + bh) < EMENDA && segue(H - 1)) || (by < EMENDA && segue(0))) return { ok: false, motivo: 'texto-cortado' };
+  const protegido = dilate(arte, rw, rh, 2);
+  const mask = dilate(letra, rw, rh, HALO).map((v, i) => (v && !protegido[i] ? 1 : 0));
+  let resto = 0, liso = 0;
+  for (let i = 0; i < n; i++) if (dentro(i, pad) && !mask[i] && !protegido[i]) { resto++; if (!tinta[i]) liso++; }
+  // fundo medido também rente às letras, onde um degradê apareceria
+  if (!resto || liso < MIN_LISO * resto) return { ok: false, motivo: 'fundo-nao-liso' };
+  let anel = 0, igual = 0;
+  const fora = dilate(mask, rw, rh, 3);
+  for (let i = 0; i < n; i++) if (fora[i] && !mask[i] && !protegido[i]) { const j = px(i); anel++; if (Math.max(Math.abs(rgb[j] - cor[0]), Math.abs(rgb[j + 1] - cor[1]), Math.abs(rgb[j + 2] - cor[2])) <= 8) igual++; }
+  if (anel && igual < 0.97 * anel) return { ok: false, motivo: 'fundo-nao-liso' };
+  const fill = new Uint8Array(n * 3);
+  for (let i = 0; i < n; i++) fill.set(cor, i * 3);
+  const letraAlta = alturas.sort((a, b) => a - b)[alturas.length >> 1] ?? 0;
+  return { ok: true, x0, y0, rw, rh, letra: letraAlta, alfa: Uint8Array.from(mask, (v) => v * 255), fill, cor };
+}
 
 export function cobrirTextoLivre({ rgb, W, H, bbox, texto }) {
   const t = String(texto ?? '').trim();
