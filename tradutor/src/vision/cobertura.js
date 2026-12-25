@@ -25,7 +25,8 @@ const TOL = 24;                 // diferença (0-255) até a qual o pixel é "fu
 const HALO = 6;                 // contorno suave e brilho em volta da letra
 const MIN_LISO = 0.985;         // fração do que não é letra nem arte que precisa ser da cor do fundo
 const MAX_ARTE_DENTRO = 0.004;  // tinta de arte tolerada dentro da caixa lida (letra grudada no contorno cai aqui)
-export function cobrirFundoLiso({ rgb, W, H, bbox, texto, confianca = 0 }) {
+// antes/depois: imagem vizinha ({ rgb, W, H }) para saber se a fala continua nela; null = não há; undefined = não se sabe (recusa na emenda).
+export function cobrirFundoLiso({ rgb, W, H, bbox, texto, confianca = 0, antes, depois }) {
   const t = String(texto ?? '');
   if (ANUNCIO.test(t) || confianca < 55 || (t.match(/\p{L}/gu) ?? []).length < 2) return { ok: false, motivo: 'leitura' };
   const [bx, by, bw, bh] = bbox, pad = 8, margem = 24;
@@ -50,13 +51,15 @@ export function cobrirFundoLiso({ rgb, W, H, bbox, texto, confianca = 0 }) {
   for (let i = 0; i < n; i++) { const j = px(i); if (Math.max(Math.abs(rgb[j] - cor[0]), Math.abs(rgb[j + 1] - cor[1]), Math.abs(rgb[j + 2] - cor[2])) > TOL) tinta[i] = 1; }
   // peça de tinta que toca a borda da região ou sai da caixa é contorno/arte; o resto é letra
   const letra = new Uint8Array(n), arte = new Uint8Array(n), visto = new Uint8Array(n), pilha = [];
+  const glifos = [], pecas = [];          // altura das letras; caixa de cada peça de arte
   for (let s = 0; s < n; s++) {
     if (!tinta[s] || visto[s]) continue;
-    const comp = []; let saiu = 0, borda = false;
+    const comp = []; let saiu = 0, borda = false, ex = rw, ey = rh, dx1 = 0, dy1 = 0;
     visto[s] = 1; pilha.push(s);
     while (pilha.length) {
       const i = pilha.pop(), x = i % rw, y = (i / rw) | 0;
       comp.push(i); if (!dentro(i, pad)) saiu++;
+      ex = Math.min(ex, x); ey = Math.min(ey, y); dx1 = Math.max(dx1, x); dy1 = Math.max(dy1, y);
       // borda da região, não da imagem: texto cortado na emenda entre duas páginas continua sendo letra
       if ((x === 0 && x0 > 0) || (y === 0 && y0 > 0) || (x === rw - 1 && x0 + rw < W) || (y === rh - 1 && y0 + rh < H)) borda = true;
       for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
@@ -66,6 +69,8 @@ export function cobrirFundoLiso({ rgb, W, H, bbox, texto, confianca = 0 }) {
     }
     const destino = borda || saiu > 0.1 * comp.length ? arte : letra;
     for (const i of comp) destino[i] = 1;
+    if (destino === letra) { if (dy1 - ey >= 5) glifos.push([ex, ey, dx1, dy1]); }
+    else if (!borda) pecas.push([ex, ey, dx1, dy1, comp.length]);   // o que sai da região é contorno do balão, não letra solta
   }
   if (!letra.includes(1)) return { ok: false, motivo: 'sem-letra' };
   // Letra grudada no contorno vira "arte" e sobraria na tela: recusa se há arte no meio da caixa ou dentro de uma linha de texto.
@@ -73,13 +78,22 @@ export function cobrirFundoLiso({ rgb, W, H, bbox, texto, confianca = 0 }) {
   const conta = (ax, ay, bx2, by2) => { let c = 0; for (let y = Math.max(0, ay); y < Math.min(rh, by2); y++) for (let x = Math.max(0, ax); x < Math.min(rw, bx2); x++) c += arte[y * rw + x]; return c; };
   const cx = bx - x0, cy = by - y0;
   if (conta(cx + (0.2 * bw) | 0, cy + (0.15 * bh) | 0, cx + (0.8 * bw) | 0, cy + (0.85 * bh) | 0) > MAX_ARTE_DENTRO * 0.42 * bw * bh) return { ok: false, motivo: 'arte-na-caixa' };
+  // altura de uma letra (não da linha: linhas podem se emendar numa faixa só)
+  const hg = glifos.map((g) => g[3] - g[1] + 1).sort((a, b) => a - b)[glifos.length >> 1] ?? 12;
+  const folga = Math.max(4, Math.round(0.35 * hg));
+  // pedaço de "arte" com tamanho de letra ao lado do texto: palavra cortada pela caixa lida ou linha que ficou fora dela
+  if (glifos.length) {
+    const tx0 = Math.min(...glifos.map((g) => g[0])), ty0 = Math.min(...glifos.map((g) => g[1])), tx1 = Math.max(...glifos.map((g) => g[2])), ty1 = Math.max(...glifos.map((g) => g[3]));
+    if (pecas.some(([a, b, c2, d2, area]) => d2 - b + 1 <= 1.4 * hg && d2 - b + 1 >= 0.5 * hg && c2 - a + 1 <= 3 * hg && area >= 0.08 * hg * hg
+      && a <= tx1 + hg && c2 >= tx0 - hg && b <= ty1 + hg && d2 >= ty0 - hg)) return { ok: false, motivo: 'arte-na-caixa' };
+  }
   const alturas = [];
   for (let y = 0, ini = -1, e = rw, d = -1; y <= rh; y++) {
     let tem = false;
     if (y < rh) for (let x = 0; x < rw; x++) if (letra[y * rw + x]) { tem = true; e = Math.min(e, x); d = Math.max(d, x); }
     if (tem) { if (ini < 0) ini = y; continue; }
     if (ini >= 0) { const alt = y - ini; if (alt >= 8) alturas.push(alt);
-      if (alt >= 8 && conta(e - alt, ini, d + 1 + alt, y) > MAX_ARTE_DENTRO * alt * (d - e)) return { ok: false, motivo: 'arte-na-caixa' }; }
+      if (alt >= 8 && conta(e - folga, ini, d + 1 + folga, y) > MAX_ARTE_DENTRO * alt * (d - e)) return { ok: false, motivo: 'arte-na-caixa' }; }
     ini = -1; e = rw; d = -1;
   }
   // texto que continua na imagem vizinha (balão cortado na emenda): apagar só a metade de cá deixaria meia frase em inglês
@@ -87,7 +101,18 @@ export function cobrirFundoLiso({ rgb, W, H, bbox, texto, confianca = 0 }) {
   if ((H - (by + bh) < perto && conta(cx + (0.2 * bw) | 0, cy + bh + pad, cx + (0.8 * bw) | 0, H - y0)) || (by < perto && conta(cx + (0.2 * bw) | 0, -y0, cx + (0.8 * bw) | 0, cy - pad))) return { ok: false, motivo: 'texto-cortado' };
   // o mesmo quando o texto lido encosta na emenda e o fundo do balão segue até a última (ou primeira) linha da imagem
   const segue = (y) => { let ok = 0, t2 = 0; for (let x = Math.ceil(bx + 0.2 * bw); x < bx + 0.8 * bw && x < W; x++, t2++) { const j = (y * W + x) * 3; if (Math.max(Math.abs(rgb[j] - cor[0]), Math.abs(rgb[j + 1] - cor[1]), Math.abs(rgb[j + 2] - cor[2])) <= TOL) ok++; } return ok > 0.6 * t2; };
-  if (H - (by + bh) < 6 || by < 6 || (H - (by + bh) < EMENDA && segue(H - 1)) || (by < EMENDA && segue(0))) return { ok: false, motivo: 'texto-cortado' };
+  // Só é corte se o balão segue para a imagem vizinha E há tinta lá, a menos de uma linha do texto daqui (letra fatiada conta como tinta).
+  const continua = (vizinha, vao, emCima) => {
+    if (vizinha === null) return false;
+    if (!vizinha || vizinha.W !== W) return true;
+    const alcance = Math.min(vizinha.H, Math.max(8, Math.round(1.6 * hg) - vao));
+    let tintas = 0, total = 0;
+    for (let k = 0; k < alcance; k++) { const y = emCima ? vizinha.H - 1 - k : k; for (let x = Math.ceil(bx + 0.2 * bw); x < bx + 0.8 * bw && x < W; x++, total++) { const j = (y * W + x) * 3; if (Math.max(Math.abs(vizinha.rgb[j] - cor[0]), Math.abs(vizinha.rgb[j + 1] - cor[1]), Math.abs(vizinha.rgb[j + 2] - cor[2])) > TOL) tintas++; } }
+    return tintas > 0.01 * total;
+  };
+  const fatiada = (y) => { for (let x = Math.max(0, bx - x0); x < Math.min(rw, bx + bw - x0); x++) if (letra[(y - y0) * rw + x]) return true; return false; };
+  const corte = (vao, y, viz, emCima) => vao < EMENDA && ((y >= y0 && y < y0 + rh && fatiada(y)) || (segue(y) && continua(viz, vao, emCima)));
+  if (corte(H - (by + bh), H - 1, depois, false) || corte(by, 0, antes, true)) return { ok: false, motivo: 'texto-cortado' };
   const protegido = dilate(arte, rw, rh, 2);
   const mask = dilate(letra, rw, rh, HALO).map((v, i) => (v && !protegido[i] ? 1 : 0));
   let resto = 0, liso = 0;

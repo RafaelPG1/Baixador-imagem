@@ -240,8 +240,10 @@
     var o = opcoes || {};
     var res = falas.map(function (f) {
       var fm = fonteDaFala(f, o.referencia);
-      var r = fitBalao(measure, f.texto, f.caixa, { fontMax: fm, teto: tetoDaFala(f, fm, o.referencia), perfil: f.perfil, lineHeight: o.lineHeight, limites: limites });
-      r.fonteMax = fm; r.piso = pisoDaFonte(fm, limites && limites[0]);
+      // o piso nunca parte de uma letra maior que a típica do capítulo: fonteMax superestimado deixava o texto grande e fora do balão
+      var piso = pisoDaFonte(o.referencia ? Math.min(fm, o.referencia) : fm, limites && limites[0]);
+      var r = fitBalao(measure, f.texto, f.caixa, { fontMax: fm, piso: piso, teto: tetoDaFala(f, fm, o.referencia), perfil: f.perfil, lineHeight: o.lineHeight, limites: limites });
+      r.fonteMax = fm; r.piso = piso;
       return r;
     });
     var W = limites ? limites[0] : Infinity, H = limites ? limites[1] : Infinity;

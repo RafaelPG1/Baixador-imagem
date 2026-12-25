@@ -158,3 +158,11 @@ test('fitPagina: colisão se resolve primeiro encolhendo (texto fica no próprio
   assert.equal(L.colisoes(r.map((x) => L.retangulos(medir, x, 1))).length, 0, 'sem sobreposição');
   r.forEach((x, i) => assert.ok(Math.abs((x.caixa[1] + x.caixa[3] / 2) - (falas[i].caixa[1] + 80)) <= 45, 'continua perto do lugar original'));
 });
+
+test('fitPagina: fonteMax superestimado num balão com formato não vira piso alto: a fonte desce e o texto cabe', () => {
+  const texto = 'VOCÊ PODERIA ME AJUDAR A MOVER OS INGREDIENTES DA DESPENSA E PREPARÁ-LOS PARA O JANTAR DE HOJE À NOITE?';
+  const fala = { texto, caixa: [105, 235, 315, 139], fonteMax: 80, perfil: retangulo(105, 235, 315, 139) };
+  const r = L.fitPagina(medir, [fala], [800, 1400], { referencia: 26 })[0];
+  assert.ok(!r.overflow && r.lines.length * r.size * r.lineHeight <= 140, `tamanho ${r.size}`);
+  assert.deepEqual(palavras(r), texto.split(' '));
+});

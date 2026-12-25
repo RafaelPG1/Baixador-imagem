@@ -25,6 +25,10 @@ export const MOTIVOS = {
   'apagado-maior-que-o-balao': 'apagar a região levaria mais que o interior do balão (podia borrar o desenho)',
   'condicao-nao-ideal': 'a leitura só passou com tolerância e o balão não é liso e inteiro o bastante para apagar com segurança',
   'encosta-no-contorno': 'o texto encosta no contorno do balão e não dá para apagar sem mutilar o traço',
+  'fundo-nao-liso': 'o fundo atrás do texto não é de uma cor só (degradê, textura ou placa translúcida) e a limpeza deixaria listras',
+  'sobrou-texto': 'a limpeza deixaria pedaços do texto original',
+  'contorno-afetado': 'a limpeza apagaria parte do contorno ou do desenho',
+  'emenda-visivel': 'o remendo ficaria visível sobre o fundo',
   'caixa-fora-do-balao': 'a caixa do texto não está inteira dentro do balão',
 };
 
