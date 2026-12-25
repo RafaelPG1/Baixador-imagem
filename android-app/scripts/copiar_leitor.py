@@ -3,7 +3,7 @@
 Roda antes de `npx cap sync android` (o fluxo do GitHub já faz isso). Gera em www/: leitor.html, layout.js, leitor.js, leitor.css e as fontes .woff2. A verificação (verificacao.js/css) NÃO vai: o app só tem a leitura do usuário.
 Esses arquivos são cópias: não edite aqui, edite em web/leitor/ (ficam fora do Git, ver .gitignore).
 O que é específico do app (ler online com a chave, ler as obras baixadas, links) fica em www/leitor-app.js, que entra
-ANTES do leitor.js.
+ANTES do leitor.js, e em www/tela.js (tradução do trecho visível), que entra DEPOIS.
 """
 import sys
 from pathlib import Path
@@ -24,7 +24,7 @@ def main() -> None:
     html = trocar(html, 'href="/estatico/leitor.css"', 'href="leitor.css"')
     html = trocar(html, '<script src="/estatico/layout.js"></script>', '<script src="layout.js"></script>')
     html = trocar(html, '<script src="/estatico/sincronia.js"></script>', '<script src="sincronia.js"></script>')
-    html = trocar(html, '<script src="/estatico/leitor.js"></script>', '<script src="leitor-app.js"></script>\n<script src="leitor.js"></script>')
+    html = trocar(html, '<script src="/estatico/leitor.js"></script>', '<script src="leitor-app.js"></script>\n<script src="leitor.js"></script>\n<script src="tela.js"></script>')
     (DESTINO / "leitor.html").write_text(html, encoding="utf-8")
     for nome in ("layout.js", "leitor.js", "leitor.css"):
         (DESTINO / nome).write_text((ORIGEM / nome).read_text(encoding="utf-8"), encoding="utf-8")

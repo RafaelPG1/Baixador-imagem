@@ -47,4 +47,10 @@ dependencies {
     implementation fileTree(dir: 'libs', include: ['*.jar'])
     implementation project(':capacitor-android')
     implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
+    // Tradução da tela (TradutorTelaPlugin): o OCR baixa pelo Google Play Services no 1º uso; o tradutor roda no aparelho.
+    implementation 'com.google.android.gms:play-services-mlkit-text-recognition:19.0.2'
+    implementation 'com.google.android.gms:play-services-mlkit-text-recognition-chinese:16.0.2'
+    implementation 'com.google.android.gms:play-services-mlkit-text-recognition-japanese:16.0.2'
+    implementation 'com.google.android.gms:play-services-mlkit-text-recognition-korean:16.0.2'
+    implementation 'com.google.mlkit:translate:17.0.3'
 }
