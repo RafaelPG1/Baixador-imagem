@@ -30,13 +30,12 @@
 <main>
 <!-- ============================================================ BAIXAR -->
 <section id="pg-baixar" class="pagina" role="tabpanel" aria-labelledby="aba-baixar">
-  <form id="formulario" class="pg-passos" autocomplete="off">
-   <div class="cartao">
-    <div class="secao-cab"><h2><span class="passo">1</span>Site e capítulo</h2><span class="suave">O número e o nome vêm da aba do site; corrija se precisar.</span></div>
-    <div class="grade-2">
-      <label class="campo"><span>Endereço do capítulo</span>
-        <input type="text" autocomplete="off" id="url" placeholder="https://exemplo.com/obra/capitulo-12" inputmode="url" spellcheck="false" required>
-      </label>
+  <form id="formulario" class="cartao bx-entrada" autocomplete="off">
+    <label class="campo bx-url"><span>Endereço do capítulo</span>
+      <input type="text" autocomplete="off" id="url" placeholder="https://exemplo.com/obra/capitulo-12" inputmode="url" spellcheck="false" required>
+    </label>
+    <button type="submit" id="iniciar" class="btn principal grande au-verificar">Baixar</button>
+    <div class="bx-meta">
       <label class="campo"><span>Obra</span>
         <input type="text" autocomplete="off" id="obra" list="lista-obras" spellcheck="false" maxlength="80" placeholder="obra existente ou nova">
         <datalist id="lista-obras"></datalist>
@@ -48,36 +47,29 @@
         <input type="text" autocomplete="off" id="cap-titulo" spellcheck="false" maxlength="80">
       </label>
     </div>
-    <p class="nota num" id="cap-previa"></p>
-    <div id="obra-aviso" class="nota" role="status" hidden></div>
-   </div>
+    <p class="nota num bx-linha" id="cap-previa"></p>
+    <div id="obra-aviso" class="nota bx-linha" role="status" hidden></div>
 
-   <div class="cartao">
-    <div class="secao-cab"><h2><span class="passo">2</span>Como baixar</h2></div>
-    <fieldset id="modos">
-      <legend class="sr">Como baixar</legend>
-      <label class="marcar"><input type="radio" name="modo" value="manual" checked> Escolher as imagens manualmente (recomendado)</label>
-      <label class="marcar"><input type="radio" name="modo" value="auto"> Baixar tudo automaticamente</label>
-    </fieldset>
-    <div id="opcoes-continuar" hidden class="secao">
-      <label class="marcar" title="Ligado: ao terminar um capítulo, clica em “próximo” e repete até acabarem os capítulos da obra. Desligado: baixa só o capítulo atual."><input type="checkbox" id="continuar-auto"> Continuar baixando os próximos capítulos</label>
-      <div class="linha-limite" style="margin-left:26px">
-        <label class="marcar" title="Opcional. Ligado: para sozinho depois dessa quantidade de capítulos. Desligado: sem limite (vai até o último capítulo)."><input type="checkbox" id="limitar-auto" disabled> Parar depois de</label>
-        <input type="number" id="limite-auto" class="campo" min="1" max="300" step="1" value="10" inputmode="numeric" aria-label="Quantidade de capítulos a baixar" disabled>
-        <span class="suave">capítulo(s)</span>
-      </div>
-      <p class="nota" id="nota-continuar" hidden>Sem limite, o programa segue até o último capítulo da obra (no máximo 300 por execução); com “Parar depois de”, ao terminar o último capítulo do limite, com todas as imagens salvas, o navegador é fechado sozinho. Se não achar ou não conseguir baixar o próximo capítulo, ou se algo for cancelado ou ficar incompleto, o programa para onde está, deixa o navegador aberto e avisa; um capítulo incompleto nunca é dado como baixado.</p>
-      <label class="marcar" title="Só vale com “Continuar baixando os próximos capítulos” ligado. A tradução começa quando os downloads terminarem, com o motor escolhido na Biblioteca ou na aba Traduções (inglês para português)."><input type="checkbox" id="traduzir-auto"> Traduzir automaticamente após concluir os downloads</label>
-      <p class="nota" id="nota-traduzir" hidden>A tradução só começa se “Continuar baixando os próximos capítulos” também estiver ligado.</p>
-      <div id="opcao-atualizar" hidden>
-        <label class="marcar" title="Só aparece com as duas opções acima desligadas. Parte do último capítulo salvo da obra, pula o que já está na biblioteca e baixa só os mais recentes."><input type="checkbox" id="atualizar-auto"> Atualizar obra: baixar os capítulos mais recentes</label>
-        <p class="nota" id="nota-atualizar" hidden>Parte do último capítulo salvo da obra escolhida (campo “Obra”), pula o que já existe e baixa só os capítulos novos. Enquanto esta opção estiver ligada, as duas acima ficam bloqueadas; se a obra ainda não está na biblioteca, começa pelo endereço informado.</p>
+    <div class="bx-linha bx-modo">
+      <fieldset id="modos">
+        <legend class="sr">Como baixar</legend>
+        <label><input type="radio" name="modo" value="auto" checked><span>Baixar tudo automaticamente</span></label>
+        <label><input type="radio" name="modo" value="manual"><span>Escolher as imagens</span></label>
+      </fieldset>
+      <div id="opcoes-continuar" class="bx-opcoes">
+        <label class="marcar" title="Ao terminar um capítulo, clica em “próximo” e repete até acabarem os capítulos da obra, ou até um erro. Desligado: baixa só o capítulo atual."><input type="checkbox" id="continuar-auto"> Continuar nos próximos capítulos</label>
+        <div class="linha-limite" id="linha-limite" hidden>
+          <label class="marcar" title="Sem isto, vai até o último capítulo (no máximo 300 por vez)."><input type="checkbox" id="limitar-auto" disabled> Parar depois de</label>
+          <input type="number" id="limite-auto" class="campo" min="1" max="300" step="1" value="10" inputmode="numeric" aria-label="Quantidade de capítulos a baixar" disabled>
+          <span class="suave">capítulos</span>
+        </div>
+        <label class="marcar" id="linha-traduzir" hidden title="A tradução começa quando os downloads terminarem, com o motor escolhido na Biblioteca ou na aba Traduções."><input type="checkbox" id="traduzir-auto"> Traduzir ao terminar</label>
       </div>
     </div>
 
-    <details class="au-bloco">
-      <summary><strong>Navegador e destino</strong><svg class="au-ic au-seta" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
-      <div class="secao" style="padding-top: 8px">
+    <details class="au-bloco bx-linha">
+      <summary><strong>Ajustes</strong> <span class="suave">navegador, pasta e filtros</span><svg class="au-ic au-seta" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
+      <div class="secao">
         <div class="grade-2">
           <label class="campo">Navegador <select id="navegador"></select></label>
           <label class="campo">Perfil do navegador
@@ -94,41 +86,30 @@
           </label>
         </div>
         <label class="marcar"><input type="checkbox" id="bloquear-abas" checked> Fechar sozinho abas novas que o site abrir (anúncios)</label>
+        <label class="marcar"><input type="checkbox" id="sem-comentarios" checked> Ignorar imagens de comentários</label>
         <p class="nota">Para usar extensões e o bloqueador do Brave: abra o site com o perfil próprio e instale as extensões na janela, uma única vez. Seu perfil real do Brave não é usado.</p>
       </div>
     </details>
-
-    <div class="acoes">
-      <button type="submit" id="iniciar" class="btn principal grande au-verificar">Abrir site no navegador</button>
-      <button type="button" id="fechar-nav" class="btn" disabled>Fechar navegador</button>
-      <button type="button" id="limpar-tudo" class="btn" title="Zera esta operação (endereço, obra, lista de imagens, andamento). Não apaga nada da biblioteca.">Limpar tudo</button>
-      <p id="mensagem" class="msg" role="alert"></p>
-    </div>
-   </div>
+    <p id="mensagem" class="msg bx-linha" role="alert"></p>
   </form>
 
   <section class="cartao" id="secao-busca">
-    <div class="secao-cab"><h2><span class="passo">3</span>Procurar e baixar</h2></div>
-    <p id="instrucao"></p>
-    <div class="linha-form">
-      <label class="marcar">Busca
-        <select id="modo-busca" aria-label="Modo da busca" style="width: auto">
-          <option value="rapido" selected>Rápida e adaptativa (recomendada)</option>
-          <option value="carregamento">Cuidadosa: desce devagar e espera o “carregando” sumir</option>
-        </select>
-      </label>
-      <label class="marcar">Desistir após <input type="number" id="espera" min="5" max="300" value="30" aria-label="Segundos sem progresso para desistir"> s sem novidade</label>
-      <label class="marcar"><input type="checkbox" id="sem-comentarios" checked> Ignorar imagens de comentários</label>
-    </div>
+    <p id="instrucao" role="status"></p>
     <div class="acoes">
       <button type="button" id="procurar" class="btn principal" disabled>Procurar imagens na página</button>
-      <button type="button" id="cancelar-busca" class="btn" disabled>Cancelar busca</button>
-      <button type="button" id="proximo-cap" class="btn" disabled title="Clica no botão de próximo capítulo do site e zera a lista">Passar para o próximo capítulo</button>
+      <button type="button" id="proximo-cap" class="btn" disabled title="Clica no botão de próximo capítulo do site e zera a lista">Próximo capítulo</button>
+      <button type="button" id="cancelar-busca" class="btn" hidden>Cancelar busca</button>
+      <button type="button" id="fechar-nav" class="btn" hidden>Fechar navegador</button>
       <span id="mensagem-busca" class="msg" role="alert"></span>
+      <button type="button" id="limpar-tudo" class="btn pequeno bx-fim" title="Zera esta operação (endereço, obra, lista de imagens, andamento). Não apaga nada da biblioteca.">Limpar tudo</button>
     </div>
+    <details class="au-bloco" id="bloco-log">
+      <summary><strong>Registro detalhado</strong><svg class="au-ic au-seta" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
+      <pre id="log-manual" class="registro" aria-live="off"></pre>
+    </details>
   </section>
 
-  <section class="cartao">
+  <section class="cartao" id="secao-imagens" hidden>
     <div class="secao-cab"><h2>Imagens encontradas <span id="contagem-manual" class="num"></span></h2></div>
     <div class="acoes">
       <button type="button" id="marcar-tudo" class="btn pequeno">Marcar tudo</button>
@@ -145,10 +126,6 @@
     <details id="falhas-manual" hidden><summary id="falhas-titulo"></summary><ul id="lista-falhas" class="nota"></ul></details>
   </section>
 
-  <section class="cartao">
-    <div class="secao-cab"><h2>Andamento</h2></div>
-    <pre id="log-manual" class="registro" aria-live="polite"></pre>
-  </section>
 </section>
 
 <!-- ============================================================ BIBLIOTECA -->
@@ -361,6 +338,11 @@
 
 <div id="ampliada" hidden></div>
 <div id="toast" role="status" hidden></div>
+<div id="resultado" hidden>
+  <span class="res-ic" aria-hidden="true"></span>
+  <div class="res-txt"><strong id="res-titulo"></strong><p id="res-texto"></p></div>
+  <button type="button" id="res-fechar" class="btn pequeno">Fechar</button>
+</div>
 <script src="/estatico/dialogo.js"></script>
 <script defer src="/estatico/comum.js"></script>
 <script defer src="/estatico/diagrama.js"></script>
