@@ -50,9 +50,11 @@
   async function umaVez(c, caminho, limite) {
     var C = capacitor(), S = !semNativo && C && C.Plugins && C.Plugins.SalvarZip;
     if (S) {
+      var texto = caminho.indexOf('/api/') === 0;
       try {
-        var r = await S.requisitar({ url: c.base + caminho, headers: Object.assign({ Authorization: 'Bearer ' + c.chave }, cabPriv()), limite: limite || 20000, binario: true });
-        var bin = atob(r.corpo || ''), v = new Uint8Array(bin.length); for (var i = 0; i < bin.length; i++) v[i] = bin.charCodeAt(i);
+        var r = await S.requisitar({ url: c.base + caminho, headers: Object.assign({ Authorization: 'Bearer ' + c.chave }, cabPriv()), limite: limite || 20000, binario: !texto });
+        var v = r.corpo || '';
+        if (!texto) { var bin = atob(v); v = new Uint8Array(bin.length); for (var i = 0; i < bin.length; i++) v[i] = bin.charCodeAt(i); }
         var corpo = r.status === 204 || r.status === 304 ? null : v;
         return new Response(corpo, { status: r.status, headers: { 'Content-Type': r.tipo || 'application/octet-stream' } });
       } catch (e) { if (!(e && e.code === 'UNIMPLEMENTED')) throw e; semNativo = true; }
@@ -94,6 +96,12 @@
   /* cada capítulo é uma página nova (location.replace): a lembrança de "o notebook acabou de falhar" fica na sessão */
   function falhouEm() { try { return Number(sessionStorage.getItem('leitor-lista-falhou') || 0); } catch (_) { return 0; } }
   function marcarFalha(v) { try { sessionStorage.setItem('leitor-lista-falhou', String(v)); } catch (_) {} }
+  var _locais = null;
+  function capitulosLocais() {
+    return _locais || (_locais = todos('caps').then(function (l) {
+      return l.map(function (c) { return { id: c.id, obra: c.obra, numero: c.numero, titulo: c.titulo, rotulo: c.rotulo, traduzido: c.traduzido }; });
+    }));
+  }
   async function biblioteca() {
     var remota = null;
     /* O seletor de capítulos (‹ 2/6 ›) espera esta lista. Notebook inacessível ou lento (Tailscale desligado…) não pode deixá-lo em "–" por 15 s a cada capítulo:
@@ -108,7 +116,7 @@
     }
     var obras = remota && remota.obras ? remota.obras : [], achados = {};
     obras.forEach(function (o) { o.capitulos.forEach(function (c) { achados[c.rel] = 1; }); });
-    var locais = []; try { locais = await todos('caps'); } catch (_) {}
+    var locais = []; try { locais = await capitulosLocais(); } catch (_) { _locais = null; }
     var porObra = {};
     obras.forEach(function (o) { porObra[o.nome] = o; });
     locais.forEach(function (c) {                                    // baixado e ausente no notebook: continua navegável
@@ -144,7 +152,23 @@
       return obter('imgs', rel + '|' + arq).then(function (r) { if (!r) throw new Error('imagem local ausente'); return URL.createObjectURL(r.blob); });
     }
     var caminho = v.slice((PREF + 'o').length);                      // /ler/<…> como o notebook entende
-    return doNotebook(caminho, 60000).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.blob(); }).then(function (b) { return URL.createObjectURL(b); });
+    return imagemDoNotebook(caminho).then(function (b) { return URL.createObjectURL(b); });
+  }
+  /* O nativo grava a imagem num arquivo e o WebView lê de lá: base64 pela ponte + laço byte a byte travava a rolagem a cada página. */
+  async function imagemDoNotebook(caminho) {
+    var C = capacitor(), S = C && C.Plugins && C.Plugins.SalvarZip, c = cfg();
+    if (S && S.baixarParaCache && C.convertFileSrc && c) {
+      var arquivo = null;
+      try {
+        var d = await S.baixarParaCache({ url: c.base + caminho, headers: Object.assign({ Authorization: 'Bearer ' + c.chave }, cabPriv()), id: 'ler:' + caminho });
+        arquivo = d.caminho;
+        var f = await nativoFetch(C.convertFileSrc('file://' + arquivo));
+        if (!f.ok) throw new Error('HTTP ' + f.status);
+        return await f.blob();
+      } catch (e) { if (!(e && e.code === 'UNIMPLEMENTED')) throw e; }
+      finally { if (arquivo) S.apagarCache({ caminho: arquivo }).catch(function () {}); }
+    }
+    var r = await doNotebook(caminho, 60000); if (!r.ok) throw new Error('HTTP ' + r.status); return r.blob();
   }
   function rodarFila() {
     while (ativos < MAX && fila.length) {
@@ -223,11 +247,10 @@
       for (var i = 0; i < f.length; i++) { if (f[i].getBoundingClientRect().top <= ref) k = i; else break; }
       return k;
     }
-    var agendado = false;
-    window.addEventListener('scroll', function () {
-      if (!restaurado || agendado) return; agendado = true;
-      requestAnimationFrame(function () { agendado = false; guardar(chave, String(atual())); });
-    }, { passive: true });
+    var gravar = null;
+    function gravarJa() { clearTimeout(gravar); gravar = null; if (restaurado) guardar(chave, String(atual())); }
+    window.addEventListener('scroll', function () { clearTimeout(gravar); gravar = setTimeout(gravarJa, 300); }, { passive: true });
+    window.addEventListener('pagehide', function () { if (gravar) gravarJa(); });
     new MutationObserver(function (_, mo) {
       var f = figuras(); if (!f.length || restaurado) return; mo.disconnect();
       var salvo = parseInt(lembrar(chave), 10);

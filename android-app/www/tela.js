@@ -21,8 +21,9 @@
   }
   if (typeof module !== 'undefined') { module.exports = { pedacos: pedacos, coberto: coberto }; return; }
 
-  var C; try { C = global.Capacitor || (global.parent !== global && global.parent.Capacitor) || null; } catch (_) { C = null; }
-  var nativo = C && C.Plugins && C.Plugins.TradutorTela;
+  /* o leitor roda num quadro: a ponte com o plugin pode estar só na página de fora */
+  function plugin(j) { try { return (j.Capacitor && j.Capacitor.Plugins && j.Capacitor.Plugins.TradutorTela) || null; } catch (_) { return null; } }
+  var nativo = plugin(global) || plugin(global.parent);
   var coluna = document.getElementById('coluna'), principal = document.getElementById('paginas');
   if (!nativo || !coluna || !principal) return;
 
@@ -66,6 +67,15 @@
     return null;
   }
 
+  /* toBlob comprime fora da linha principal (toDataURL travava a rolagem) */
+  function paraBase64(tela) {
+    return new Promise(function (ok, falha) {
+      tela.toBlob(function (blob) {
+        if (!blob) { falha(new Error('Não consegui preparar a imagem.')); return; }
+        var leitor = new FileReader(); leitor.onload = function () { ok(String(leitor.result).split(',')[1]); }; leitor.onerror = function () { falha(leitor.error); }; leitor.readAsDataURL(blob);
+      }, 'image/jpeg', 0.9);
+    });
+  }
   async function proximo() {
     if (!ativo || ocupado) return;
     var t = pendente(); if (!t) return;   // o último recado fica na barra
@@ -76,7 +86,8 @@
       var cx = tela.getContext('2d');
       cx.drawImage(t.img, 0, t.p.y0, W, alto, 0, 0, tela.width, tela.height);
       if (t.patch) cx.drawImage(t.patch, 0, -t.p.y0 * s, W * s, H * s);   // o que já foi apagado não é relido
-      var dados = tela.toDataURL('image/jpeg', 0.9).split(',')[1]; tela.width = tela.height = 0;
+      var dados = await paraBase64(tela); tela.width = tela.height = 0;
+      if (g !== geracao) return;
       var r = await nativo.traduzir({ imagem: dados, origem: idioma });
       if (g !== geracao) return;
       feitos.set(t.chave, true);

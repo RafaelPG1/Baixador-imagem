@@ -64,7 +64,7 @@
   // Fundo só onde o original continua na imagem (limpeza recusada): um retângulo arredondado por linha do ORIGINAL, na cor do balão. O que a tradução
   // passar além disso já está sobre o fundo limpo e fica legível pelo halo da mesma cor — nada de placa grande nem de fundo vazando do balão.
   function desenharFundo(g, fala, f, medir) {
-    var cor = fala.tarja ? fala.tarja.cor : (letraClara(fala.tinta) ? FUNDO_ESCURO : FUNDO_CLARO);
+    var cor = fala.tarja ? fala.tarja.cor : fala.fundo || (letraClara(fala.tinta) ? FUNDO_ESCURO : FUNDO_CLARO);
     function faixa(x, y, w, h) {
       var folga = Math.max(3, h * 0.18);                              // cobre a serrilha e o contorno das letras; a borda meio transparente disfarça a emenda
       g.appendChild(elSvg('rect', { x: x - folga, y: y - folga, width: w + 2 * folga, height: h + 2 * folga, rx: folga * 1.8, fill: cor, stroke: cor, 'stroke-opacity': 0.5, 'stroke-width': folga * 0.8 }));
@@ -73,8 +73,9 @@
     var lh = f.size * f.lineHeight, cx = f.caixa[0] + f.caixa[2] / 2, topo = f.caixa[1] + f.caixa[3] / 2 - lh * f.lines.length / 2;
     f.lines.forEach(function (linha, i) { var w = medir(linha, f.size); faixa(cx - w / 2, topo + i * lh + lh * 0.1, w, lh * 0.8); });
   }
-  // capítulo processado antes da Etapa 2 não traz `estilo`: nas falas por cima do original continua o fundo de antes
-  function precisaDeFundo(fala) { return fundoTexto && fala.sobreposto && (fala.tarja || !fala.estilo); }
+  // Só a limpeza confirmada (`sobreposto: false`) fica sem fundo. Sem o campo (capítulo baixado antes, ou notebook desatualizado) há dúvida: leva fundo,
+  // na cor do balão quando existe (sobre balão limpo não aparece).
+  function precisaDeFundo(fala) { return fundoTexto && fala.sobreposto !== false; }
   function escrever(g, fala, f) {
     g.textContent = '';
     var fundo = precisaDeFundo(fala);

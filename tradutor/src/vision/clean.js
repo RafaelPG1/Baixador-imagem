@@ -637,8 +637,8 @@ export async function cleanChapter({ results3, ocrFile, translationFile, outDir,
       if (!A) continue;
       const m = medirLetras({ rgb: A.rgb, W: A.W, H: A.H, bbox: o.bbox, texto: o.text });
       u.estilo = classificarEstilo(m, o.text);
-      // leitura duvidosa não é tapada: a tradução pode estar errada e o original tem de continuar legível
-      if (u.sobreposto && u.flag === 'ok' && !u.exibicao?.aviso?.startsWith('leitura suspeita')) u.tarja = tarjaDoOriginal(m);
+      // original mantido na imagem (limpeza recusada ou duvidosa): a tarja cobre as linhas dele; o botão de idioma mostra o original
+      if (u.sobreposto) u.tarja = tarjaDoOriginal(m);
     }
     // a página só recebe pixels de si mesma e da anterior; ao terminar esta, o patch dela está completo
     const patch = patches.get(page.file);
