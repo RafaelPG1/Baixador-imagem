@@ -1,12 +1,13 @@
 const { test } = require('node:test');
 const assert = require('node:assert');
-const { pedacos, coberto } = require('../www/tela.js');
+const { naPagina, coberto } = require('../www/tela.js');
 
-test('tira alta: só os pedaços visíveis, com folga, sem passar do fim', () => {
-  assert.deepStrictEqual(pedacos(1000, 10000, 0, 900).map((p) => [p.i, p.y0, p.y1]), [[0, 0, 1850]]);
-  assert.deepStrictEqual(pedacos(1000, 10000, 1500, 2400).map((p) => p.i), [0, 1]);
-  assert.strictEqual(pedacos(1000, 3000, 2900, 5000)[0].y1, 3000);
-  assert.strictEqual(pedacos(1000, 3000, -500, -10).length, 0);
+test('bloco lido na tela vai para a página certa, em pixels da imagem', () => {
+  const trechos = [{ topo: 0, base: 300, esq: 0, cima: -500, escala: 2 }, { topo: 300, base: 800, esq: 0, cima: 300, escala: 2 }];
+  const p = naPagina({ x: 10, y: 400, w: 100, h: 50 }, trechos);
+  assert.strictEqual(p.t, trechos[1]);
+  assert.deepStrictEqual([p.x, p.y, p.w, p.h], [20, 200, 200, 100]);
+  assert.strictEqual(naPagina({ x: 0, y: 900, w: 10, h: 10 }, trechos), null);
 });
 
 test('bloco já traduzido pelo projeto é ignorado; vizinho não', () => {

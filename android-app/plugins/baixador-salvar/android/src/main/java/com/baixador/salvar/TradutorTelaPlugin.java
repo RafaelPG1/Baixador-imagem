@@ -11,6 +11,7 @@ import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import com.google.android.gms.tasks.Task;
 import com.google.android.gms.tasks.Tasks;
 import com.google.mlkit.nl.translate.TranslateLanguage;
 import com.google.mlkit.nl.translate.Translation;
@@ -62,7 +63,8 @@ public class TradutorTelaPlugin extends Plugin {
                 preparar(de);
                 etapa = "ler o texto";
                 Text lido = Tasks.await(leitor.process(InputImage.fromBitmap(bitmap, 0)), 60, TimeUnit.SECONDS);
-                JSArray blocos = new JSArray();
+                List<JSObject> achados = new ArrayList<>();
+                List<Task<String>> traducoes = new ArrayList<>();   // todos de uma vez: mais rápido que um por um
                 for (Text.TextBlock bloco : lido.getTextBlocks()) {
                     Rect r = bloco.getBoundingBox();
                     List<String> linhas = new ArrayList<>();
@@ -80,8 +82,14 @@ public class TradutorTelaPlugin extends Plugin {
                     b.put("y", r.top);
                     b.put("w", r.width());
                     b.put("h", r.height());
-                    b.put("texto", Tasks.await(tradutor.translate(texto), 30, TimeUnit.SECONDS));
-                    blocos.put(b);
+                    achados.add(b);
+                    traducoes.add(tradutor.translate(texto));
+                }
+                if (!traducoes.isEmpty()) Tasks.await(Tasks.whenAll(traducoes), 30, TimeUnit.SECONDS);
+                JSArray blocos = new JSArray();
+                for (int i = 0; i < achados.size(); i++) {
+                    achados.get(i).put("texto", traducoes.get(i).getResult());
+                    blocos.put(achados.get(i));
                 }
                 JSObject resposta = new JSObject();
                 resposta.put("blocos", blocos);
