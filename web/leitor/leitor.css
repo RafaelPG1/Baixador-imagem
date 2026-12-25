@@ -87,22 +87,14 @@ body.numeros .fim { padding: 40px 16px 24px; text-align: center; color: var(--su
 #pq-num, #retomado, #progresso, #navcap, #fim, .vazio { zoom: var(--ui, 1); }
 /* Botões laterais (.fl: pílula, coluna e painéis): acompanham o zoom do navegador, mas nunca ficam abaixo de 75% do tamanho normal (--ui-bt). */
 .fl { zoom: var(--ui-bt, 1); }
-#painel-lista, #painel-ajustes { width: min(300px, calc((100vw - 96px) / var(--ui-bt, 1))); }
+#painel-lista { width: min(300px, calc((100vw - 96px) / var(--ui-bt, 1))); }
 #painel-lista { max-height: calc(72vh / var(--ui-bt, 1)); }
 #retomado { max-width: calc((100vw - 32px) / var(--ui, 1)); }
 
-/* ---- aviso de leitura retomada e painel de ajustes */
+/* ---- aviso de leitura retomada */
 #retomado { position: fixed; z-index: 30; left: 50%; bottom: max(16px, env(safe-area-inset-bottom)); transform: translateX(-50%); max-width: calc(100vw - 32px); padding: 10px 14px;
   border-radius: 10px; color: #e7ebf1; background: rgba(33, 37, 44, .96); border: 1px solid rgba(255,255,255,.14); box-shadow: 0 6px 22px rgba(0,0,0,.4); font-size: .9rem; }
 #retomado button { margin-left: 8px; min-height: 36px; padding: 0 12px; border: 0; border-radius: 8px; background: var(--linha); color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
-#painel-ajustes { right: calc(max(10px, env(safe-area-inset-right)) + 66px); top: calc(max(10px, env(safe-area-inset-top)) + 62px); max-height: calc(72vh / var(--ui-bt, 1)); overflow: auto; padding: 12px; border-radius: 12px; font-size: .9rem; }
-#painel-ajustes[hidden] { display: none; }
-#painel-ajustes label { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; }
-#painel-ajustes input[type=range] { width: 100%; }
-#painel-ajustes input[type=checkbox] { align-self: flex-start; width: 22px; height: 22px; }
-#painel-ajustes .cores { display: flex; gap: 8px; }
-#painel-ajustes .cores button { width: 44px; height: 44px; border: 2px solid rgba(255,255,255,.35); border-radius: 50%; }
-#painel-ajustes .rst { width: auto; height: 40px; padding: 0 14px; background: rgba(255,255,255,.1); }
 
 /* ---- zoom da leitura: dois botões fixos no canto inferior direito, discretos até receberem o ponteiro ou o foco */
 #zoom { position: fixed; z-index: 19; right: max(12px, env(safe-area-inset-right)); bottom: max(12px, env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 6px; zoom: var(--ui-bt, 1);

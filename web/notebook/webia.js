@@ -108,7 +108,7 @@
     return sImp;
   }
 
-  function abrir(obra, preselecionados = new Set()) {
+  function abrir(obra, preselecionados = new Set(), abaInicial = 0) {
     if (dlg) dlg.remove();
     dlg = h('dialog', 'webia'); dlg.setAttribute('aria-label', 'Tradução com IA na web');
     const estado = new Map(); let linhas = [];                           // só os capítulos que ainda precisam de tradução (vêm do servidor)                                            // rel → {textos, importados, completo}
@@ -243,7 +243,7 @@
     abas.setAttribute('role', 'tablist');
     const botoes = ['Capítulos', 'Exportar', 'Importar', 'Glossário', 'Revisão'].map((t, k) => { const b = h('button', 'webia-aba', t); b.type = 'button'; b.setAttribute('role', 'tab'); b.addEventListener('click', () => ir(k)); return b; });
     function ir(k) { secoes.forEach((x, i) => { x.hidden = i !== k; botoes[i].classList.toggle('ativa', i === k); botoes[i].setAttribute('aria-selected', String(i === k)); }); corpo.scrollTop = 0; }
-    abas.append(...botoes); corpo.append(nota, ...secoes); ir(0);
+    abas.append(...botoes); corpo.append(nota, ...secoes); ir(abaInicial);
     dlg.append(cab, abas, corpo);
     document.body.append(dlg);
     dlg.addEventListener('close', () => { clearInterval(timer); dlg.remove(); dlg = null; });

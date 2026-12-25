@@ -250,15 +250,15 @@ figure.mini .abaixo { display: block; width: 100%; border: 0; border-top: 1px so
 .bib-chip input { width: 16px; height: 16px; margin: 0; accent-color: var(--acento); }
 .bib-chip:has(input:checked) { border-color: var(--acento); color: var(--texto); background: var(--painel); }
 .bib-chip:has(input:focus-visible) { outline: 2px solid var(--acento); outline-offset: 2px; }
-/* "Traduzir pendentes" + seta das opções: um botão só, dividido */
-.bib-split { display: inline-flex; }
-.bib-split > .btn { border-radius: 0; margin: 0; }
-.bib-split > .btn:first-child { border-radius: var(--raio) 0 0 var(--raio); }
-.bib-split > .bib-split-seta { border-radius: 0 var(--raio) var(--raio) 0; border-left: 1px solid rgb(255 255 255 / .3); padding: 0 10px; min-width: 40px; }
-.bib-split > .btn:active { transform: none; }
-.bib-trad-todas { display: inline-flex; align-items: center; gap: 8px; }
-.bib-trad-todas .ic { width: 18px; height: 18px; }
-.bib-selo { min-width: 22px; padding: 1px 7px; border-radius: 999px; background: rgba(255, 255, 255, .22); font-size: .78rem; line-height: 1.5; text-align: center; }
+/* botão "Traduzir": o mesmo no topo e na obra aberta */
+.bib-traduzir { display: inline-flex; align-items: center; justify-content: center; gap: 8px; font-weight: 700; color: var(--acento); border-color: var(--acento); background: color-mix(in srgb, var(--acento) 12%, var(--painel)); }
+.bib-traduzir:hover:not(:disabled) { background: color-mix(in srgb, var(--acento) 20%, var(--painel)); }
+.bib-traduzir .ic { width: 18px; height: 18px; }
+.bib-traduzir .bib-seta { width: 14px; height: 14px; opacity: .7; }
+.bib-ficha .bib-popover-largo { width: min(380px, calc(100vw - 32px)); right: auto; transform-origin: top left; }
+.bib-sel-topo, .bib-sel-acoes { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; width: 100%; }
+.bib-sel-topo strong { margin-right: auto; }
+.bib-selo { min-width: 22px; padding: 1px 7px; border-radius: 999px; background: var(--acento); color: var(--acento-texto); font-size: .78rem; line-height: 1.5; text-align: center; }
 .bib-menu { position: relative; }
 .bib-popover { position: absolute; top: calc(100% + 8px); left: 0; z-index: 30; min-width: 220px; padding: 8px; display: grid; gap: 8px; border: 1px solid var(--borda); border-radius: 12px;
   background: var(--painel); box-shadow: 0 12px 32px rgb(10 20 35 / .22), 0 2px 6px rgb(10 20 35 / .1); transform-origin: top left; animation: bib-pop .16s cubic-bezier(.2, .8, .2, 1); }
@@ -278,6 +278,7 @@ figure.mini .abaixo { display: block; width: 100%; border: 0; border-top: 1px so
 .trad-motor input { margin: 3px 0 0; accent-color: var(--acento); flex: none; }
 .trad-motor-txt { display: grid; gap: 2px; font-size: 13px; line-height: 1.35; }
 .trad-motor-txt strong { font-size: 14px; }
+.bib-popover .trad-motor:not(:has(input:checked)) .suave { display: none; }
 .trad-seg { display: inline-flex; border: 1px solid var(--borda); border-radius: 10px; overflow: hidden; }
 .trad-seg button { appearance: none; border: 0; border-right: 1px solid var(--borda); background: var(--painel); color: var(--texto); font: inherit; font-weight: 600; min-height: 40px; padding: 0 14px; cursor: pointer; }
 .trad-seg button:last-child { border-right: 0; }
@@ -340,13 +341,14 @@ figure.mini .abaixo { display: block; width: 100%; border: 0; border-top: 1px so
 .bib-ficha[data-cor="5"], .bib-lista[data-cor="5"] { --cor: var(--l5); }
 .bib .obra-volta { margin: 0 0 0 -8px; justify-self: start; min-height: 36px; font-size: .9rem; }
 .bib-ficha .obra-hero { padding: 0; justify-items: start; text-align: left; gap: 12px; }
-.bib-ficha .obra-hero-capa { width: 100%; max-width: 264px; border-radius: 12px; }
+.bib-ficha .obra-hero-capa { width: 100%; max-width: 208px; border-radius: 12px; }
 .bib-ficha .obra-hero-nome { font-size: 1.35rem; margin: 0; }
 .bib-ficha .obra-hero-resumo { font-size: .85rem; }
 .bib-ficha .obra-hero-acoes { justify-content: stretch; display: grid; grid-template-columns: 1fr 1fr; width: 100%; margin: 0; }
-.bib-ficha .obra-hero-acoes .btn { width: 100%; }
+.bib-ficha .obra-hero-acoes .btn { width: 100%; white-space: nowrap; padding-left: 8px; padding-right: 8px; }
 .bib-ficha .obra-hero-acoes .btn.principal { grid-column: 1 / -1; min-height: 44px; }
-.bib-ficha .bib-menu { grid-column: 1 / -1; }
+.bib-ficha .bib-menu { display: grid; }
+.bib-ficha #bib-tr-menu { grid-column: 1 / -1; }
 .bib-ficha .bib-menu > .btn { width: 100%; }
 .bib-ficha .bib-popover { left: 0; right: 0; min-width: 0; }
 .bib-progresso { display: grid; gap: 6px; width: 100%; }
@@ -362,7 +364,8 @@ figure.mini .abaixo { display: block; width: 100%; border: 0; border-top: 1px so
 .bib-lista-cab { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 4px 0 12px; }
 .bib-lista-cab h3 { font-size: 1rem; }
 .bib-lista-cab { flex-wrap: wrap; align-items: center; }
-.bib-lista-cab .bib-busca-cap { flex: 1 1 160px; max-width: 260px; margin-left: auto; }
+.bib-lista-cab h3 { margin-right: auto; }
+.bib-lista-cab .bib-busca-cap { flex: 1 1 100%; order: 5; }
 .bib-lista-cab .bib-busca-cap input, .bib-lista-cab .bib-busca-cap input:focus { width: 100%; min-height: 36px; font-size: .9rem; }
 .bib-lista-cab .bib-busca-cap .ic { top: 8px; }
 .bib-est[hidden], .bib-sem-resultado[hidden] { display: none; }
@@ -371,7 +374,7 @@ figure.mini .abaixo { display: block; width: 100%; border: 0; border-top: 1px so
 .cap-estado.lido { color: var(--suave); }
 .cap-estado.lido::before { content: ""; width: 5px; height: 9px; margin: 0 5px 2px 1px; display: inline-block; border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(40deg); }
 .bib-intervalo { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
-.bib-intervalo input { width: 7.5em; min-height: 32px; padding: 0 8px; border-radius: var(--raio); border: 1px solid var(--borda); background: var(--painel); color: var(--texto); font: inherit; font-size: .9rem; }
+.bib-intervalo input { width: 6em; min-height: 32px; padding: 0 8px; border-radius: var(--raio); border: 1px solid var(--borda); background: var(--painel); color: var(--texto); font: inherit; font-size: .9rem; }
 .bib-selecao { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 0 12px; }
 .bib-selecao .nota { margin-right: auto; }
 .cap-check { margin-right: 8px; opacity: .8; }

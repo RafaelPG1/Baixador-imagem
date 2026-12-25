@@ -57,7 +57,7 @@
         <label><input type="radio" name="modo" value="manual"><span>Escolher as imagens</span></label>
       </fieldset>
       <div id="opcoes-continuar" class="bx-opcoes">
-        <label class="marcar" title="Ao terminar um capítulo, clica em “próximo” e repete até acabarem os capítulos da obra, ou até um erro. Desligado: baixa só o capítulo atual."><input type="checkbox" id="continuar-auto"> Continuar nos próximos capítulos</label>
+        <label class="marcar" title="Ao terminar um capítulo, clica em “próximo” e repete até acabarem os capítulos da obra, ou até um erro. Desligado: baixa só o capítulo atual."><input type="checkbox" id="continuar-auto" checked> Continuar nos próximos capítulos</label>
         <div class="linha-limite" id="linha-limite" hidden>
           <label class="marcar" title="Sem isto, vai até o último capítulo (no máximo 300 por vez)."><input type="checkbox" id="limitar-auto" disabled> Parar depois de</label>
           <input type="number" id="limite-auto" class="campo" min="1" max="300" step="1" value="10" inputmode="numeric" aria-label="Quantidade de capítulos a baixar" disabled>
@@ -140,9 +140,8 @@
       <label class="bib-chip" id="bib-vazias-campo" title="Esconde só da lista as obras que ainda não têm capítulos baixados. Nada é apagado nem alterado."><input type="checkbox" id="bib-ocultar-vazias"><span>Ocultar sem capítulos</span><span id="bib-vazias-n" class="suave num"></span></label>
     </div>
     <div class="bib-acoes">
-    <div class="bib-menu bib-split">
-      <button type="button" id="bib-trad-todas" class="btn principal bib-trad-todas" title="Abre o painel de tradução já na opção “Toda a biblioteca”: traduz (ou prepara para a IA) os capítulos de todas as obras que ainda não têm tradução. Nada começa antes de você confirmar."><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 8 6 6"/><path d="m4 14 6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="m22 22-5-10-5 10"/><path d="M14 18h6"/></svg><span>Traduzir pendentes</span><span id="bib-trad-todas-n" class="bib-selo num" hidden></span></button>
-      <button type="button" id="bib-tr-btn" class="btn principal bib-split-seta" aria-expanded="false" aria-controls="bib-tr-painel" aria-label="Opções de tradução" title="Motor de tradução, escopo e quantidade por rodada"><span id="bib-tr-resumo" hidden></span><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+    <div class="bib-menu" id="bib-tr-menu">
+      <button type="button" id="bib-tr-btn" class="btn bib-traduzir" aria-expanded="false" aria-controls="bib-tr-painel"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 8 6 6"/><path d="m4 14 6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="m22 22-5-10-5 10"/><path d="M14 18h6"/></svg><span>Traduzir</span><span id="bib-tr-n" class="bib-selo num" hidden></span><svg class="ic bib-seta" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
       <div id="bib-tr-painel" class="bib-popover bib-popover-largo" hidden>
         <fieldset class="trad-grupo"><legend>Motor de tradução</legend>
           <div id="bib-motor" class="trad-motores" role="radiogroup" aria-label="Motor de tradução"></div>

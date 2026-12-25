@@ -22,7 +22,7 @@
       if (i.rel && i.estado === 'aguardando') {
         const x = document.createElement('button'); x.type = 'button'; x.className = 'btn pequeno principal'; x.textContent = 'Exportar / importar';
         x.title = 'Abre o texto pronto para a IA e a área para colar a tradução';
-        x.addEventListener('click', () => { const f = typeof achar === 'function' ? achar(i.rel) : null; if (f) WebIA.abrir(f.obra, new Set([i.rel])); else aviso('Abra a obra na Biblioteca → Mais ações → Tradução com IA na web.'); });
+        x.addEventListener('click', () => { const f = typeof achar === 'function' ? achar(i.rel) : null; if (f) WebIA.abrir(f.obra, new Set([i.rel])); else aviso('Abra a obra na Biblioteca → Mais ações → Glossário e revisão.'); });
         li.append(x);
       }
       if (i.rel && i.estado === 'interrompido') {
