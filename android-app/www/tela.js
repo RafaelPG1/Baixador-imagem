@@ -56,11 +56,11 @@
       var fig = figs[k], r = fig.getBoundingClientRect();
       if (r.bottom <= 0 || r.top >= innerHeight || !r.width) continue;
       var img = fig.querySelector('img:not(.patch)'), patch = fig.querySelector('img.patch');
-      if (!img || !img.complete || !img.naturalWidth || (patch && !original() && !(patch.complete && patch.naturalWidth))) continue;   // o 'load' chama de novo
+      if (!img || !img.complete || !img.naturalWidth || (patch && !original() && !patch.dataset.erro && !(patch.complete && patch.naturalWidth))) continue;   // o 'load' chama de novo
       var escala = img.naturalWidth / r.width, lista = pedacos(img.naturalWidth, img.naturalHeight, -r.top * escala, (innerHeight - r.top) * escala);
       for (var i = 0; i < lista.length; i++) {
         var chave = k + ':' + lista[i].i;
-        if (!feitos.has(chave)) return { chave: chave, fig: fig, img: img, patch: original() ? null : patch, p: lista[i] };
+        if (!feitos.has(chave)) return { chave: chave, fig: fig, img: img, patch: original() || (patch && patch.dataset.erro) ? null : patch, p: lista[i] };
       }
     }
     return null;
@@ -68,8 +68,8 @@
 
   async function proximo() {
     if (!ativo || ocupado) return;
-    var t = pendente(); if (!t) { aviso.textContent = ''; return; }
-    ocupado = true; var g = geracao; aviso.textContent = 'Traduzindo…';
+    var t = pendente(); if (!t) return;   // o último recado fica na barra
+    ocupado = true; var g = geracao, seguir = false; aviso.textContent = 'Traduzindo…';
     try {
       var W = t.img.naturalWidth, H = t.img.naturalHeight, s = Math.min(1, 1440 / W), alto = t.p.y1 - t.p.y0;
       var tela = document.createElement('canvas'); tela.width = Math.round(W * s); tela.height = Math.round(alto * s);
@@ -80,12 +80,14 @@
       var r = await nativo.traduzir({ imagem: dados, origem: idioma });
       if (g !== geracao) return;
       feitos.set(t.chave, true);
-      desenhar(t, (r.blocos || []).map(function (b) { return { x: b.x / s, y: b.y / s + t.p.y0, w: b.w / s, h: b.h / s, texto: b.texto }; }));
-      aviso.textContent = '';
+      var n = desenhar(t, (r.blocos || []).map(function (b) { return { x: b.x / s, y: b.y / s + t.p.y0, w: b.w / s, h: b.h / s, texto: b.texto }; }));
+      /* nunca terminar em silêncio: dá para saber se parou na leitura, no filtro ou no desenho */
+      aviso.textContent = n ? n + ' trecho(s) traduzido(s)' : r.blocos && r.blocos.length ? 'Nada novo: já coberto pela tradução' : r.lidos ? 'Li o texto, mas nada a traduzir' : 'Nenhum texto lido aqui';
+      seguir = true;
     } catch (e) {
       if (g === geracao) { feitos.set(t.chave, true); aviso.textContent = (e && e.message) || 'Não consegui traduzir.'; }   // não repete em laço: desligar e ligar tenta de novo
       return;
-    } finally { ocupado = false; if (ativo && (g !== geracao || feitos.has(t.chave) && aviso.textContent === '')) agendar(); }
+    } finally { ocupado = false; if (ativo && (seguir || g !== geracao)) agendar(); }
   }
 
   function el(tag, attrs) { var n = document.createElementNS(SVG, tag); Object.keys(attrs).forEach(function (k) { n.setAttribute(k, attrs[k]); }); return n; }
@@ -97,9 +99,11 @@
       projeto = [].map.call(tr.querySelectorAll('text.tr'), function (n) { var c = n.getBBox(); return { x: c.x * e, y: c.y * e, width: c.width * e, height: c.height * e }; });
     }
     if (!camada) { camada = el('svg', { viewBox: '0 0 ' + W + ' ' + H, 'class': 'tela-svg' }); t.fig.appendChild(camada); }
+    var n = 0;
     blocos.forEach(function (b) {
       var meio = b.y + b.h / 2;
       if (meio < t.p.de || meio >= t.p.ate || coberto(b, projeto)) return;
+      n++;
       var f = Math.max(4, b.w * 0.04), x = b.x - f, y = b.y - f, w = b.w + 2 * f, h = b.h + 2 * f;
       var fundo = el('rect', { x: x, y: y, width: w, height: h, rx: f * 2, fill: '#fffdf5' }), fo = el('foreignObject', { x: x, y: y, width: w, height: h });
       var d = document.createElement('div'); d.textContent = b.texto; fo.appendChild(d); camada.appendChild(fundo); camada.appendChild(fo);
@@ -107,6 +111,7 @@
       for (d.style.fontSize = tam + 'px'; tam > 12 && (d.scrollHeight > h + 1 || d.scrollWidth > w + 1); d.style.fontSize = tam + 'px') tam *= 0.92;
       if (d.scrollHeight > h + 1) { fundo.setAttribute('height', d.scrollHeight); fo.setAttribute('height', d.scrollHeight); }   // texto longo cresce para baixo em vez de sumir
     });
+    return n;
   }
 
   botao.addEventListener('click', function () {

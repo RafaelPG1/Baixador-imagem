@@ -95,7 +95,7 @@ body.numeros .fim { padding: 40px 16px 24px; text-align: center; color: var(--su
 #retomado { position: fixed; z-index: 30; left: 50%; bottom: max(16px, env(safe-area-inset-bottom)); transform: translateX(-50%); max-width: calc(100vw - 32px); padding: 10px 14px;
   border-radius: 10px; color: #e7ebf1; background: rgba(33, 37, 44, .96); border: 1px solid rgba(255,255,255,.14); box-shadow: 0 6px 22px rgba(0,0,0,.4); font-size: .9rem; }
 #retomado button { margin-left: 8px; min-height: 36px; padding: 0 12px; border: 0; border-radius: 8px; background: var(--linha); color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
-#painel-ajustes { right: calc(max(10px, env(safe-area-inset-right)) + 66px); top: calc(max(10px, env(safe-area-inset-top)) + 62px); width: min(300px, calc(100vw - 96px)); padding: 12px; border-radius: 12px; font-size: .9rem; }
+#painel-ajustes { right: calc(max(10px, env(safe-area-inset-right)) + 66px); top: calc(max(10px, env(safe-area-inset-top)) + 62px); max-height: calc(72vh / var(--ui-bt, 1)); overflow: auto; padding: 12px; border-radius: 12px; font-size: .9rem; }
 #painel-ajustes[hidden] { display: none; }
 #painel-ajustes label { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; }
 #painel-ajustes input[type=range] { width: 100%; }

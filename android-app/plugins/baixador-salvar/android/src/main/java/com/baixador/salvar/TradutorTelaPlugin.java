@@ -54,11 +54,13 @@ public class TradutorTelaPlugin extends Plugin {
         }
         fila.execute(() -> {
             Bitmap bitmap = null;
+            String etapa = "preparar";
             try {
                 byte[] bytes = Base64.decode(imagem, Base64.DEFAULT);
                 bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
                 if (bitmap == null) { call.reject("Não consegui ler a imagem."); return; }
                 preparar(de);
+                etapa = "ler o texto";
                 Text lido = Tasks.await(leitor.process(InputImage.fromBitmap(bitmap, 0)), 60, TimeUnit.SECONDS);
                 JSArray blocos = new JSArray();
                 for (Text.TextBlock bloco : lido.getTextBlocks()) {
@@ -68,9 +70,11 @@ public class TradutorTelaPlugin extends Plugin {
                     String texto = TextoTela.juntar(linhas, de);
                     if (r == null || texto.isEmpty()) continue;
                     if (!modeloPronto) {                                       // baixa o modelo do idioma só na 1ª vez
+                        etapa = "baixar o idioma (precisa de internet na 1ª vez)";
                         Tasks.await(tradutor.downloadModelIfNeeded(), 180, TimeUnit.SECONDS);
                         modeloPronto = true;
                     }
+                    etapa = "traduzir";
                     JSObject b = new JSObject();
                     b.put("x", r.left);
                     b.put("y", r.top);
@@ -81,9 +85,11 @@ public class TradutorTelaPlugin extends Plugin {
                 }
                 JSObject resposta = new JSObject();
                 resposta.put("blocos", blocos);
+                resposta.put("lidos", lido.getTextBlocks().size());
                 call.resolve(resposta);
-            } catch (Exception e) {
-                call.reject("Não consegui traduzir agora. Na primeira vez o celular baixa o reconhecedor e o idioma: confira a internet e tente de novo.");
+            } catch (Throwable e) {                                             // Error também (biblioteca nativa ausente), senão a tela fica em "Traduzindo…"
+                Throwable causa = e.getCause() != null ? e.getCause() : e;   // a mensagem do ML Kit diz o motivo, não traz o texto da obra
+                call.reject("Falhou ao " + etapa + ": " + causa.getClass().getSimpleName() + " " + causa.getMessage());
             } finally {
                 if (bitmap != null) bitmap.recycle();
             }

@@ -234,12 +234,12 @@
   /* ---------- botões flutuantes: aparecem/somem com dois cliques (ou dois toques) na leitura ---------- */
   var flut = $('flutuantes'), painel = $('painel-lista'), botaoLista = $('lista'), casa = $('casa'), livro = $('livro');
   casa.href = tok ? '/?' + qt + '#biblioteca' : '/';
-  var ultimoToque = 0;
+  var ultimoToque = 0, fecharAjustes = function () {};              // fecharAjustes é preenchido por montarAjustes()
   function fecharLista() { painel.hidden = true; botaoLista.setAttribute('aria-expanded', 'false'); }
   function mostrarOuEsconder() {
     var agora = Date.now(); if (agora - ultimoToque < 450) return; ultimoToque = agora;   // dblclick + double-tap não contam duas vezes
     flut.hidden = !flut.hidden;
-    if (flut.hidden) fecharLista();
+    if (flut.hidden) { fecharLista(); fecharAjustes(); }
   }
   /* Dois cliques/toques só valem com a página PARADA: nada de rolagem recente, nenhum deslocamento da página entre os dois
      toques e nenhum arrasto de dedo. Um toque que só para a rolagem (ou termina uma) é descartado e zera a sequência. */
@@ -359,7 +359,7 @@
   var larguraTela = innerWidth;
   window.addEventListener('resize', function () { if (innerWidth === larguraTela) return; larguraTela = innerWidth; if (zoom !== 1) { medirBase(); aplicarZoom(zoom, largTela() / 2, innerHeight / 2); } estadoZoom(); });   // girar a tela refaz a largura do zoom da página (a barra de endereço mexe só na altura)
   botaoLista.addEventListener('click', function () {
-    var abrir = painel.hidden; painel.hidden = !abrir; botaoLista.setAttribute('aria-expanded', abrir ? 'true' : 'false');
+    var abrir = painel.hidden; if (abrir) fecharAjustes(); painel.hidden = !abrir; botaoLista.setAttribute('aria-expanded', abrir ? 'true' : 'false');
     if (abrir) { var atual = painel.querySelector('[aria-current=true]'); if (atual) atual.scrollIntoView({ block: 'center' }); }
   });
   document.addEventListener('keydown', function (e) { if (e.key === 'Escape') fecharLista(); });
@@ -529,6 +529,8 @@
     var raiz = document.documentElement.style;
     if (aj.largura) raiz.setProperty('--largura', aj.largura + 'px'); else raiz.removeProperty('--largura');
     if (aj.fundo) raiz.setProperty('--fundo', aj.fundo); else raiz.removeProperty('--fundo');
+    var claro = aj.fundo === '#f4efe4';                              // fundo claro: texto e painéis da página (não dos botões) ficam escuros
+    [['--texto', '#1b1b1b'], ['--suave', '#555a63'], ['--painel', '#e6dfcf'], ['--borda', '#c9c0ac']].forEach(function (v) { if (claro) raiz.setProperty(v[0], v[1]); else raiz.removeProperty(v[0]); });
     principal.style.filter = aj.brilho && aj.brilho !== 100 ? 'brightness(' + aj.brilho / 100 + ')' : '';
   }
   function salvarAjustes() { try { localStorage.setItem(CHAVE_AJ, JSON.stringify(aj)); } catch (_) {} aplicarAjustes(); }
@@ -544,7 +546,7 @@
     var pn = document.createElement('div'); pn.className = 'fl'; pn.id = 'painel-ajustes'; pn.hidden = true;
     function linha(rotulo, ctl) { var l = document.createElement('label'); l.append(document.createTextNode(rotulo)); l.append(ctl); return l; }
     var larg = document.createElement('input'); larg.type = 'range'; larg.min = 480; larg.max = 1400; larg.step = 20; larg.value = aj.largura || 800;
-    larg.addEventListener('input', function () { aj.largura = Number(larg.value); salvarAjustes(); });
+    larg.addEventListener('input', function () { aj.largura = Number(larg.value); salvarAjustes(); medirBase(); if (zoom !== 1) aplicarZoom(zoom, largTela() / 2, innerHeight / 2); });
     var bri = document.createElement('input'); bri.type = 'range'; bri.min = 40; bri.max = 120; bri.step = 5; bri.value = aj.brilho || 100;
     bri.addEventListener('input', function () { aj.brilho = Number(bri.value); salvarAjustes(); });
     var cores = document.createElement('div'); cores.className = 'cores';
@@ -553,10 +555,11 @@
     var suportaTela = !!navigator.wakeLock; if (!suportaTela) tela.disabled = true;
     tela.addEventListener('change', function () { aj.tela = tela.checked; salvarAjustes(); if (aj.tela) pedirTela(); else soltarTela(); });
     var rst = document.createElement('button'); rst.type = 'button'; rst.className = 'rst'; rst.textContent = 'Restaurar padrão';
-    rst.addEventListener('click', function () { aj = {}; salvarAjustes(); soltarTela(); larg.value = 800; bri.value = 100; tela.checked = false; });
+    rst.addEventListener('click', function () { aj = {}; salvarAjustes(); medirBase(); if (zoom !== 1) aplicarZoom(zoom, largTela() / 2, innerHeight / 2); soltarTela(); larg.value = 800; bri.value = 100; tela.checked = false; });
     pn.append(linha('Largura (computador)', larg), linha('Brilho', bri), linha('Fundo', cores), linha('Manter a tela ligada' + (suportaTela ? '' : ' (este navegador não permite)'), tela), rst);
     document.body.append(pn);
-    b.addEventListener('click', function (e) { e.stopPropagation(); pn.hidden = !pn.hidden; b.setAttribute('aria-expanded', String(!pn.hidden)); });
+    fecharAjustes = function () { pn.hidden = true; b.setAttribute('aria-expanded', 'false'); };
+    b.addEventListener('click', function (e) { e.stopPropagation(); if (pn.hidden) fecharLista(); pn.hidden = !pn.hidden; b.setAttribute('aria-expanded', String(!pn.hidden)); });
     document.addEventListener('click', function (e) { if (!pn.hidden && !pn.contains(e.target) && e.target !== b && !b.contains(e.target)) { pn.hidden = true; b.setAttribute('aria-expanded', 'false'); } });
     document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !pn.hidden) { pn.hidden = true; b.setAttribute('aria-expanded', 'false'); } });
   }
