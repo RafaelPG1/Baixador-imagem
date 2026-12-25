@@ -24,13 +24,25 @@
      Tudo em pixels da imagem original (viewBox): o encaixe do texto não depende do tamanho da tela. */
   var NS = 'http://www.w3.org/2000/svg';
   var FONTE = '"Comic Neue", "Comic Sans MS", system-ui, sans-serif';
+  // estilo das letras originais (medido no processamento) → fonte embutida mais próxima; sem estilo = quadrinhos
+  var CONDENSADA = '"Barlow Condensed", "Arial Narrow", sans-serif';
+  var ESTILOS = {
+    'quadrinhos': ['normal', 700, FONTE], 'quadrinhos-italico': ['italic', 700, FONTE],
+    'condensada': ['normal', 600, CONDENSADA], 'condensada-italico': ['italic', 600, CONDENSADA],
+    'manuscrita': ['normal', 400, '"Patrick Hand", "Comic Neue", cursive']
+  };
+  function estiloDa(fala) { return ESTILOS[fala.estilo] || ESTILOS.quadrinhos; }
+  function cssDaFonte(e) { return e[0] + ' ' + e[1] + ' 100px ' + e[2]; }
   var canvas = document.createElement('canvas').getContext('2d');
   var larguras = {};
   var textos = [];                                                    // { g, fala, medidas }: refeitos quando a fonte embutida termina de carregar
-  function medir(texto, tamanho) {                                    // mede em 100 px e escala (a largura é linear no tamanho)
-    var w = larguras[texto];
-    if (w === undefined) { canvas.font = '700 100px ' + FONTE; w = canvas.measureText(texto).width; larguras[texto] = w; }
-    return w * tamanho / 100;
+  function medidorDa(fala) {                                          // mede em 100 px e escala (a largura é linear no tamanho)
+    var fonte = cssDaFonte(estiloDa(fala));
+    return function (texto, tamanho) {
+      var chave = fonte + '|' + texto, w = larguras[chave];
+      if (w === undefined) { canvas.font = fonte; w = canvas.measureText(texto).width; larguras[chave] = w; }
+      return w * tamanho / 100;
+    };
   }
   function elSvg(tag, attrs) {
     var n = document.createElementNS(NS, tag);
@@ -49,20 +61,30 @@
     var l = rgb.map(function (v) { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); });
     return 0.2126 * l[0] + 0.7152 * l[1] + 0.0722 * l[2] > 0.4;
   }
-  function desenharFundo(g, fala, f) {                                // um retângulo por linha: acompanha só a área que o texto ocupa
+  // Fundo só onde o original continua na imagem (limpeza recusada): um retângulo arredondado por linha do ORIGINAL, na cor do balão. O que a tradução
+  // passar além disso já está sobre o fundo limpo e fica legível pelo halo da mesma cor — nada de placa grande nem de fundo vazando do balão.
+  function desenharFundo(g, fala, f, medir) {
+    var cor = fala.tarja ? fala.tarja.cor : (letraClara(fala.tinta) ? FUNDO_ESCURO : FUNDO_CLARO);
+    function faixa(x, y, w, h) {
+      var folga = Math.max(3, h * 0.18);                              // cobre a serrilha e o contorno das letras; a borda meio transparente disfarça a emenda
+      g.appendChild(elSvg('rect', { x: x - folga, y: y - folga, width: w + 2 * folga, height: h + 2 * folga, rx: folga * 1.8, fill: cor, stroke: cor, 'stroke-opacity': 0.5, 'stroke-width': folga * 0.8 }));
+    }
+    if (fala.tarja) return fala.tarja.linhas.forEach(function (l) { faixa(l[0], l[1], l[2], l[3]); });
     var lh = f.size * f.lineHeight, cx = f.caixa[0] + f.caixa[2] / 2, topo = f.caixa[1] + f.caixa[3] / 2 - lh * f.lines.length / 2;
-    var cor = letraClara(fala.tinta) ? FUNDO_ESCURO : FUNDO_CLARO;
-    f.lines.forEach(function (linha, i) {
-      var w = medir(linha, f.size) + f.size * 0.5, h = lh + f.size * 0.08;
-      g.appendChild(elSvg('rect', { x: cx - w / 2, y: topo + i * lh - f.size * 0.04, width: w, height: h, rx: f.size * 0.3, fill: cor, 'fill-opacity': 0.93 }));
-    });
+    f.lines.forEach(function (linha, i) { var w = medir(linha, f.size); faixa(cx - w / 2, topo + i * lh + lh * 0.1, w, lh * 0.8); });
   }
+  // capítulo processado antes da Etapa 2 não traz `estilo`: nas falas por cima do original continua o fundo de antes
+  function precisaDeFundo(fala) { return fundoTexto && fala.sobreposto && (fala.tarja || !fala.estilo); }
   function escrever(g, fala, f) {
     g.textContent = '';
-    if (fundoTexto) desenharFundo(g, fala, f);
+    var fundo = precisaDeFundo(fala);
+    if (fundo) desenharFundo(g, fala, f, medidorDa(fala));
     var c = f.caixa;
     var t = elSvg('text', { 'class': 'tr', fill: fala.tinta, 'font-size': f.size, 'text-anchor': 'middle', 'dominant-baseline': 'central' });
-    var halo = fala.contorno || fala.fundo;                           // contorno (letra sobre a arte) ou halo na cor do balão, que mantém legível o que passa do balão
+    var e = estiloDa(fala);
+    t.style.fontStyle = e[0]; t.style.fontWeight = e[1]; t.style.fontFamily = e[2];
+    if (fundo && fala.tarja && letraClara(fala.tinta) === letraClara(fala.tarja.cor)) t.setAttribute('fill', letraClara(fala.tarja.cor) ? '#111111' : '#ffffff');   // letra da mesma claridade da tarja sumiria
+    var halo = fundo && fala.tarja ? fala.tarja.cor : fala.contorno || fala.fundo;   // contorno (letra sobre a arte) ou halo na cor do balão, que mantém legível o que passa do balão
     if (halo) {
       t.setAttribute('stroke', halo); t.setAttribute('stroke-width', f.size * (fala.contorno ? 0.2 : 0.16));
       t.setAttribute('stroke-linejoin', 'round'); t.setAttribute('paint-order', 'stroke');
@@ -79,7 +101,7 @@
     var referencia = window.LeitorLayout.fonteDeReferencia(textos.map(function (x) { return x.fala; }));   // letra típica do capítulo inteiro
     porImagem.forEach(function (medidas) {
       var itens = medidas.itens; delete medidas.itens;
-      var res = window.LeitorLayout.fitPagina(medir, itens.map(function (x) { return { texto: textoDaFala(x.fala), caixa: x.fala.caixa, fonteMax: x.fala.fonteMax, perfil: x.fala.perfil }; }), medidas, { referencia: referencia });
+      var res = window.LeitorLayout.fitPagina(medidorDa({}), itens.map(function (x) { return { medir: medidorDa(x.fala), texto: textoDaFala(x.fala), caixa: x.fala.caixa, fonteMax: x.fala.fonteMax, perfil: x.fala.perfil }; }), medidas, { referencia: referencia });
       itens.forEach(function (x, i) { escrever(x.g, x.fala, res[i]); });
     });
   }
@@ -119,7 +141,7 @@
     document.title = d.titulo;
     window.BAIXADOR_BASE = d.base;
     ajustarTudo();
-    if (document.fonts && document.fonts.load) document.fonts.load('700 20px "Comic Neue"').then(ajustarTudo, function () {});
+    if (document.fonts && document.fonts.load) Object.keys(ESTILOS).forEach(function (k) { document.fonts.load(cssDaFonte(ESTILOS[k])).then(ajustarTudo, function () {}); });
   }
 
   /* ---------- progresso lateral: um quadradinho por página; clicar leva à página; mostra o número ---------- */

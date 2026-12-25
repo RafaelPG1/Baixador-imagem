@@ -14,6 +14,7 @@ import { MOTIVOS_DE_LEITURA } from './leitura-suspeita.js';
 import { cobrirTextoLivre, cobrirFundoLiso, pintarCobertura, perfilDaCaixa } from './cobertura.js';
 import { planejarSobreposicao } from './sobreposicao.js';
 import { validarLimpeza } from './validar-limpeza.js';
+import { medirLetras, classificarEstilo, tarjaDoOriginal } from './estilo.js';
 import { SEM_EXIBICAO, mensagemDaExibicao, mensagemDaLimpeza } from './motivos.js';
 import { nomesDaObra } from './leitura-contexto.js';
 import { TETO_APAGADO, autorizarLimpeza, autorizarLimpezaTextoModelo, autorizarMetadeSeguinte, caixaNoBalao, exigirAutorizacao, modoDeAutorizacao } from './autorizacao.js';
@@ -629,6 +630,15 @@ export async function cleanChapter({ results3, ocrFile, translationFile, outDir,
         feitasPag++;
         if (Date.now() - tFala > 5000) log(`página ${pi + 1}/${results.pages.length}: fala ${feitasPag}/${falas.length} levou ${((Date.now() - tFala) / 1000).toFixed(1)} s`);
       }
+    }
+    // Etapa 2: estilo das letras originais (escolhe a fonte no leitor) e, onde o original continua na imagem, a tarja que o cobre na leitura
+    for (const u of out.units) {
+      const o = ocrById.get(u.id), A = o?.bbox && ['balao', 'narracao', 'texto'].includes(u.mode) && (await load(page));
+      if (!A) continue;
+      const m = medirLetras({ rgb: A.rgb, W: A.W, H: A.H, bbox: o.bbox, texto: o.text });
+      u.estilo = classificarEstilo(m, o.text);
+      // leitura duvidosa não é tapada: a tradução pode estar errada e o original tem de continuar legível
+      if (u.sobreposto && u.flag === 'ok' && !u.exibicao?.aviso?.startsWith('leitura suspeita')) u.tarja = tarjaDoOriginal(m);
     }
     // a página só recebe pixels de si mesma e da anterior; ao terminar esta, o patch dela está completo
     const patch = patches.get(page.file);

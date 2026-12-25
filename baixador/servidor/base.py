@@ -24,6 +24,10 @@ ESTATICOS_LEITOR: Dict[str, Tuple[str, str]] = {
     "/estatico/leitor.js": ("leitor/leitor.js", JS),
     "/estatico/sincronia.js": ("compartilhado/sincronia.js", JS),
     "/estatico/comic-neue-700.woff2": ("compartilhado/fontes/comic-neue-700.woff2", FONTE),   # Comic Neue Bold (OFL), embutida no leitor
+    "/estatico/comic-neue-700-italic.woff2": ("compartilhado/fontes/comic-neue-700-italic.woff2", FONTE),
+    "/estatico/barlow-condensed-600.woff2": ("compartilhado/fontes/barlow-condensed-600.woff2", FONTE),
+    "/estatico/barlow-condensed-600-italic.woff2": ("compartilhado/fontes/barlow-condensed-600-italic.woff2", FONTE),
+    "/estatico/patrick-hand-400.woff2": ("compartilhado/fontes/patrick-hand-400.woff2", FONTE),
 }
 ESTATICOS_VERIFICACAO: Dict[str, Tuple[str, str]] = {      # leitura da biblioteca (verificação): só o servidor do notebook entrega
     "/estatico/verificacao.css": ("leitor/verificacao.css", CSS),

@@ -242,7 +242,7 @@
       var fm = fonteDaFala(f, o.referencia);
       // o piso nunca parte de uma letra maior que a típica do capítulo: fonteMax superestimado deixava o texto grande e fora do balão
       var piso = pisoDaFonte(o.referencia ? Math.min(fm, o.referencia) : fm, limites && limites[0]);
-      var r = fitBalao(measure, f.texto, f.caixa, { fontMax: fm, piso: piso, teto: tetoDaFala(f, fm, o.referencia), perfil: f.perfil, lineHeight: o.lineHeight, limites: limites });
+      var r = fitBalao(f.medir || measure, f.texto, f.caixa, { fontMax: fm, piso: piso, teto: tetoDaFala(f, fm, o.referencia), perfil: f.perfil, lineHeight: o.lineHeight, limites: limites });
       r.fonteMax = fm; r.piso = piso;
       return r;
     });
@@ -255,7 +255,7 @@
     }
     function envolvidasEmColisao() {
       var env = {};
-      colisoes(res.map(function (r) { return retangulos(measure, r, 1); })).forEach(function (c) { env[c.i] = env[c.j] = true; });
+      colisoes(res.map(function (r, i) { return retangulos(falas[i].medir || measure, r, 1); })).forEach(function (c) { env[c.i] = env[c.j] = true; });
       return Object.keys(env);
     }
     // diminui a fonte das falas em colisão (até o piso) e refaz o encaixe no formato do balão onde elas estão agora
@@ -264,7 +264,7 @@
       envolvidasEmColisao().forEach(function (k) {
         var r = res[k], novo = Math.max(r.piso, Math.floor(r.size * 0.92));
         if (novo >= r.size) return;                                    // já no piso: não encolhe mais
-        var n = fitBalao(measure, falas[k].texto, r.caixa, { fontMax: novo, piso: r.piso, perfil: falas[k].perfil, lineHeight: o.lineHeight, limites: limites });
+        var n = fitBalao(falas[k].medir || measure, falas[k].texto, r.caixa, { fontMax: novo, piso: r.piso, perfil: falas[k].perfil, lineHeight: o.lineHeight, limites: limites });
         n.fonteMax = r.fonteMax; n.piso = r.piso; res[k] = n; dentro(n);
         mudou = true;
       });
@@ -275,7 +275,7 @@
     // 2) o que continuar colidindo no piso é afastado
     for (var volta = 0; volta < 12; volta++) {
       for (var it = 0; it < 24; it++) {
-        var rs = res.map(function (r) { return retangulos(measure, r, 1); });
+        var rs = res.map(function (r, i) { return retangulos(falas[i].medir || measure, r, 1); });
         var cols = colisoes(rs);
         if (!cols.length) return res;
         cols.forEach(function (c) {

@@ -169,6 +169,22 @@ def _cor(v: Any, padrao: Optional[str]) -> Optional[str]:
     return v if isinstance(v, str) and _COR.match(v) else padrao
 
 
+ESTILOS_DE_LETRA = ("quadrinhos", "quadrinhos-italico", "condensada", "condensada-italico", "manuscrita")
+
+
+def _estilo(r: Dict[str, Any], largura: float, altura: float) -> Dict[str, Any]:
+    """Estilo da letra original e, nas falas por cima do original, a tarja que o cobre (validados: o JSON em disco é dado, não confiável)."""
+    saida: Dict[str, Any] = {"sobreposto": r.get("sobreposto") is True}
+    if r.get("estilo") in ESTILOS_DE_LETRA:
+        saida["estilo"] = r["estilo"]
+    t = r.get("tarja")
+    if isinstance(t, dict) and _cor(t.get("cor"), None) and isinstance(t.get("linhas"), list):
+        linhas = [c for c in (_caixa(v, largura, altura) for v in t["linhas"][:30]) if c]
+        if linhas:
+            saida["tarja"] = {"cor": t["cor"], "linhas": linhas}
+    return saida
+
+
 def _caixa(v: Any, largura: float, altura: float) -> Optional[List[float]]:
     """[x, y, w, h] em px da imagem, validado (o JSON em disco é dado, não confiável)."""
     if not isinstance(v, (list, tuple)) or len(v) != 4:
@@ -204,7 +220,17 @@ def _medidas_das_paginas(traducao: Optional[Dict[str, Any]]) -> Dict[int, Tuple[
     return saida
 
 
-def _blocos_da_fala(u: Dict[str, Any], medidas: Dict[int, Tuple[float, float]]) -> Optional[Dict[int, List[Dict[str, Any]]]]:
+def _tarja_do_bloco(t: Any, caixa: List[float]) -> Optional[Dict[str, Any]]:
+    """Só as linhas do original cujo centro cai na caixa deste bloco."""
+    if not isinstance(t, dict) or not isinstance(t.get("linhas"), list):
+        return None
+    x, y, w, h = caixa
+    linhas = [v for v in t["linhas"] if isinstance(v, list) and len(v) == 4 and all(isinstance(n, (int, float)) for n in v)
+              and x <= v[0] + v[2] / 2 <= x + w and y <= v[1] + v[3] / 2 <= y + h]
+    return {**t, "linhas": linhas} if linhas else None
+
+
+def _blocos_da_fala(u: Dict[str, Any], medidas: Dict[int, Tuple[float, float]], pagina_da_fala: Any = None) -> Optional[Dict[int, List[Dict[str, Any]]]]:
     """Balão com mais de um bloco de texto: uma fala por bloco, na página onde o bloco está (página → falas).
     Tudo ou nada: qualquer bloco inválido (página desconhecida, caixa ruim, texto vazio) devolve None e a fala inteira é desenhada como sempre."""
     r, blocos = u.get("render"), (u.get("render") or {}).get("blocos")
@@ -222,6 +248,8 @@ def _blocos_da_fala(u: Dict[str, Any], medidas: Dict[int, Tuple[float, float]]) 
             "modo": r["mode"], "caixa": caixa, "tinta": _cor(r.get("ink"), "#111111"), "contorno": _cor(r.get("stroke"), None), "fundo": _cor(r.get("bg"), None),
             "fonteMax": round(_num(b.get("fonteMax"), 4, 600, _num(r.get("fontMax"), 4, 600, 40.0)), 1), "maiuscula": bool(r.get("upper")), "texto": b["texto"][:1200],
             "perfil": [],
+            # bloco separado: a tarja da fala é repartida pelas linhas que caem na caixa de cada bloco
+            **_estilo({**r, "tarja": _tarja_do_bloco(r.get("tarja"), caixa) if b["page"] == pagina_da_fala else None}, largura, altura),
         })
     return saida
 
@@ -232,7 +260,7 @@ def _blocos_por_pagina(traducao: Optional[Dict[str, Any]]) -> Dict[int, List[Dic
     saida: Dict[int, List[Dict[str, Any]]] = {}
     for p in (traducao or {}).get("pages", []):
         for u in ((p.get("units") if isinstance(p, dict) else None) or [])[:MAX_FALAS_POR_IMAGEM]:
-            partes = _blocos_da_fala(u, medidas) if isinstance(u, dict) else None
+            partes = _blocos_da_fala(u, medidas, p.get("number")) if isinstance(u, dict) else None
             for pg, falas in (partes or {}).items():
                 saida.setdefault(pg, []).extend(falas)
     return saida
@@ -258,6 +286,7 @@ def _falas_usuario(pagina: Dict[str, Any], largura: float, altura: float, blocos
             "modo": r["mode"], "caixa": caixa, "tinta": _cor(r.get("ink"), "#111111"), "contorno": _cor(r.get("stroke"), None), "fundo": _cor(r.get("bg"), None),
             "fonteMax": round(_num(r.get("fontMax"), 4, 600, 40.0), 1), "maiuscula": bool(r.get("upper")), "texto": texto[:1200],
             "perfil": _perfil(r.get("perfil"), largura, altura),
+            **_estilo(r, largura, altura),
         })
     if medidas and blocos and isinstance(pagina.get("number"), int):
         saida.extend(blocos.get(pagina["number"], []))

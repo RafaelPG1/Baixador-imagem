@@ -1,6 +1,6 @@
 """Copia o leitor da web (web/leitor) para o app, para os dois lerem do MESMO jeito (botões, atalhos, barra de progresso).
 
-Roda antes de `npx cap sync android` (o fluxo do GitHub já faz isso). Gera em www/: leitor.html, layout.js, leitor.js, leitor.css e comic-neue-700.woff2. A verificação (verificacao.js/css) NÃO vai: o app só tem a leitura do usuário.
+Roda antes de `npx cap sync android` (o fluxo do GitHub já faz isso). Gera em www/: leitor.html, layout.js, leitor.js, leitor.css e as fontes .woff2. A verificação (verificacao.js/css) NÃO vai: o app só tem a leitura do usuário.
 Esses arquivos são cópias: não edite aqui, edite em web/leitor/ (ficam fora do Git, ver .gitignore).
 O que é específico do app (ler online com a chave, ler as obras baixadas, links) fica em www/leitor-app.js, que entra
 ANTES do leitor.js.
@@ -30,7 +30,8 @@ def main() -> None:
         (DESTINO / nome).write_text((ORIGEM / nome).read_text(encoding="utf-8"), encoding="utf-8")
     (DESTINO / "sincronia.js").write_text((RAIZ / "web" / "compartilhado" / "sincronia.js").read_text(encoding="utf-8"), encoding="utf-8")   # histórico/sincronia: o app.js e o celular usam o mesmo
     (DESTINO / "dialogo.js").write_text((RAIZ / "web" / "compartilhado" / "dialogo.js").read_text(encoding="utf-8"), encoding="utf-8")   # janelas (confirmar/avisar/perguntar)
-    (DESTINO / "comic-neue-700.woff2").write_bytes((RAIZ / "web" / "compartilhado" / "fontes" / "comic-neue-700.woff2").read_bytes())
+    for fonte in (RAIZ / "web" / "compartilhado" / "fontes").glob("*.woff2"):
+        (DESTINO / fonte.name).write_bytes(fonte.read_bytes())
     print("Leitor da web copiado para o app: leitor.html, layout.js, leitor.js, leitor.css, sincronia.js e a fonte.")
 
 
