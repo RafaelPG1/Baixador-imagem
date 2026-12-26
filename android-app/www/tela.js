@@ -35,7 +35,7 @@
   estilo.textContent = '.tela-svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible;z-index:3}'
     + '.tela-svg div{width:100%;height:100%;display:flex;align-items:center;justify-content:center;text-align:center;color:#111;line-height:1.15;font-family:"Comic Neue",system-ui,sans-serif;font-weight:700;overflow-wrap:break-word}'
     + '#tela-barra{position:fixed;z-index:19;left:max(12px,env(safe-area-inset-left));bottom:max(12px,env(safe-area-inset-bottom));max-width:70vw;display:flex;gap:8px;align-items:center;padding:6px 10px;border-radius:12px;background:rgba(33,37,44,.94);color:#e7ebf1;font:13px system-ui,sans-serif}'
-    + '#tela-barra button{background:none;border:0;color:inherit;font-size:18px;padding:6px 10px}#tela-barra[hidden]{display:none}#tela-barra select{background:#21252c;color:#e7ebf1;border:1px solid #555;border-radius:8px;padding:6px}';
+    + '#tela-barra button{background:none;border:0;color:inherit;font-size:18px;padding:6px 10px}#tela-barra span{max-width:40vw}#tela-diag{position:fixed;z-index:40;inset:8% 4%;display:flex;flex-direction:column;gap:8px;padding:10px;border-radius:12px;background:#111821;color:#e7ebf1}#tela-diag textarea{flex:1;background:#000;color:#cfe;border:0;font:11px/1.5 monospace}#tela-diag button{padding:10px;border:0;border-radius:8px;background:#2f6fdc;color:#fff}#tela-barra[hidden]{display:none}#tela-barra select{background:#21252c;color:#e7ebf1;border:1px solid #555;border-radius:8px;padding:6px}';
   document.head.appendChild(estilo);
 
   var botao = document.createElement('button'); botao.type = 'button'; botao.id = 'tela'; botao.setAttribute('aria-pressed', 'false');
@@ -43,9 +43,53 @@
   botao.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8V5a1 1 0 011-1h3M16 4h3a1 1 0 011 1v3M20 16v3a1 1 0 01-1 1h-3M8 20H5a1 1 0 01-1-1v-3M8 10h8M12 10v6"/></svg>';
   coluna.appendChild(botao);
   var barra = document.createElement('div'); barra.id = 'tela-barra'; barra.hidden = true;
-  barra.innerHTML = '<select aria-label="Idioma do texto a traduzir"><option value="en">Inglês</option><option value="ja">Japonês</option><option value="ko">Coreano</option><option value="zh">Chinês</option></select><span role="status"></span><button type="button" aria-label="Fechar a tradução">✕</button>';
+  barra.innerHTML = '<select aria-label="Idioma do texto a traduzir"><option value="en">Inglês</option><option value="ja">Japonês</option><option value="ko">Coreano</option><option value="zh">Chinês</option></select><span role="status"></span><button type="button" data-a="diag" aria-label="Diagnóstico">ⓘ</button><button type="button" data-a="fechar" aria-label="Fechar a tradução">✕</button>';
   document.body.appendChild(barra);
   var escolha = barra.querySelector('select'), aviso = barra.querySelector('span'); escolha.value = idioma;
+
+  /* ---------- diagnóstico: o que aconteceu em cada etapa, para conferir no aparelho (sem texto das obras) ---------- */
+  var passos = [], zero = Date.now();
+  function passo(x) { passos.push((Date.now() - zero) + ' ms  ' + x); if (passos.length > 60) passos.shift(); }
+  var rolagem = { quadros: 0, lentos: 0, travados: 0, pior: 0, tarefas: 0, piorTarefa: 0 }, ultimoQuadro = 0, ultimaRolagem = 0;
+  function quadro(agora) {
+    var d = agora - ultimoQuadro; ultimoQuadro = agora;
+    rolagem.quadros++; if (d > 34) rolagem.lentos++; if (d > 100) rolagem.travados++; if (d > rolagem.pior) rolagem.pior = d;
+    if (Date.now() - ultimaRolagem < 200) global.requestAnimationFrame(quadro); else ultimoQuadro = 0;
+  }
+  global.addEventListener('scroll', function () {
+    ultimaRolagem = Date.now();
+    if (!ultimoQuadro) { ultimoQuadro = performance.now(); global.requestAnimationFrame(quadro); }
+  }, { passive: true });
+  try {
+    new PerformanceObserver(function (l) { l.getEntries().forEach(function (e) { rolagem.tarefas++; if (e.duration > rolagem.piorTarefa) rolagem.piorTarefa = e.duration; }); }).observe({ entryTypes: ['longtask'] });
+  } catch (_) {}
+  function comPrazo(promessa, ms) {
+    return new Promise(function (ok, falha) {
+      var t = setTimeout(function () { falha(new Error('Sem resposta do Android em ' + ms / 1000 + ' s')); }, ms);
+      promessa.then(function (v) { clearTimeout(t); ok(v); }, function (e) { clearTimeout(t); falha(e); });
+    });
+  }
+  async function diagnostico() {
+    var nativoDiz;
+    try { var e = await comPrazo(nativo.estado(), 3000); nativoDiz = 'etapa atual: ' + e.etapa + '\n' + e.trilha; }
+    catch (erro) { nativoDiz = 'o Android não respondeu ao pedido de estado: ' + (erro && erro.message); }
+    var imgs = [].slice.call(principal.querySelectorAll('figure img:not(.patch)')), prontas = imgs.filter(function (i) { return i.complete && i.naturalWidth; });
+    var mp = prontas.map(function (i) { return i.naturalWidth * i.naturalHeight / 1e6; });
+    var camada = principal.querySelector('.tela-svg rect'), r = camada && camada.getBoundingClientRect();
+    var texto = ['DIAGNÓSTICO diag-1  ' + new Date().toLocaleString('pt-BR'), navigator.userAgent, '', '--- leitor (JavaScript) ---', passos.join('\n'), '', '--- Android (Java) ---', nativoDiz, '',
+      '--- na tela ---', 'caixas desenhadas: ' + principal.querySelectorAll('.tela-svg rect').length + (r ? '; 1ª em x=' + Math.round(r.x) + ' y=' + Math.round(r.y) + ' ' + Math.round(r.width) + 'x' + Math.round(r.height) : ''), '',
+      '--- rolagem (desde que o capítulo abriu) ---', 'quadros ' + rolagem.quadros + '; acima de 34 ms: ' + rolagem.lentos + '; acima de 100 ms: ' + rolagem.travados + '; pior ' + Math.round(rolagem.pior) + ' ms',
+      'tarefas longas ' + rolagem.tarefas + '; pior ' + Math.round(rolagem.piorTarefa) + ' ms',
+      'imagens ' + prontas.length + '/' + imgs.length + ' carregadas; soma ' + Math.round(mp.reduce(function (a, b) { return a + b; }, 0)) + ' MP; maior ' + (mp.length ? Math.max.apply(null, mp).toFixed(1) : 0) + ' MP',
+      'carregamento: ' + JSON.stringify(global.__imagens || 'leitor-app antigo')].join('\n');
+    var antigo = document.getElementById('tela-diag'); if (antigo) antigo.remove();
+    var p = document.createElement('div'); p.id = 'tela-diag';
+    p.innerHTML = '<textarea readonly></textarea><button type="button">Copiar</button><button type="button">Fechar</button>';
+    var area = p.querySelector('textarea'), botoes = p.querySelectorAll('button'); area.value = texto;
+    botoes[0].addEventListener('click', function () { area.select(); document.execCommand('copy'); botoes[0].textContent = 'Copiado'; });
+    botoes[1].addEventListener('click', function () { p.remove(); });
+    document.body.appendChild(p);
+  }
 
   function limpar() { geracao++; [].forEach.call(principal.querySelectorAll('.tela-svg'), function (n) { n.remove(); }); }
   function original() { return document.body.classList.contains('original'); }
@@ -78,12 +122,21 @@
   async function traduzirTela() {
     barra.hidden = false; botao.setAttribute('aria-pressed', 'true');
     if (ocupado) return;
-    limpar(); ocupado = true; var g = geracao, inicio = Date.now(); aviso.textContent = 'Traduzindo…';
+    limpar(); ocupado = true; var g = geracao, inicio = Date.now(), relogio = 0; aviso.textContent = 'Traduzindo…';
+    passos = []; zero = inicio; passo('toque no botão');
     try {
       var foto = fotografar();
       if (!foto.trechos.length) { aviso.textContent = 'A página ainda está carregando'; return; }
-      var dados = await paraBase64(foto.tela); foto.tela.width = foto.tela.height = 0;
-      var r = await nativo.traduzir({ imagem: dados, origem: idioma });
+      passo('foto ' + foto.tela.width + 'x' + foto.tela.height + ' de ' + foto.trechos.length + ' página(s)');
+      var dados = await comPrazo(paraBase64(foto.tela), 20000); foto.tela.width = foto.tela.height = 0;
+      passo('JPEG pronto, ' + Math.round(dados.length / 1024) + ' KB; chamando o Android');
+      relogio = setInterval(function () {                     // a etapa real do Android na barra, com o tempo
+        comPrazo(nativo.estado(), 3000).then(function (e) { if (relogio && g === geracao) aviso.textContent = e.etapa + ' (' + Math.round((Date.now() - inicio) / 1000) + ' s)'; },
+          function () { if (relogio && g === geracao) aviso.textContent = 'Android não responde (' + Math.round((Date.now() - inicio) / 1000) + ' s)'; });
+      }, 1000);
+      var r = await comPrazo(nativo.traduzir({ imagem: dados, origem: idioma }), 300000);
+      clearInterval(relogio); relogio = 0;
+      passo('resposta: ' + r.lidos + ' bloco(s) lidos, ' + (r.blocos || []).length + ' traduzido(s)');
       if (g !== geracao) return;
       var porPagina = new Map(), s = foto.s, n = 0;
       (r.blocos || []).forEach(function (b) {
@@ -91,11 +144,13 @@
         p.texto = b.texto; if (!porPagina.has(p.t)) porPagina.set(p.t, []); porPagina.get(p.t).push(p);
       });
       porPagina.forEach(function (blocos, t) { n += desenhar(t, blocos); });
+      passo('desenhados: ' + n);
       var tempo = ((Date.now() - inicio) / 1000).toFixed(1).replace('.', ',') + ' s';
       aviso.textContent = n ? n + ' trecho(s) em ' + tempo : r.blocos && r.blocos.length ? 'Nada novo: já coberto pela tradução' : r.lidos ? 'Li o texto, mas nada a traduzir' : 'Nenhum texto lido aqui';
     } catch (e) {
+      passo('ERRO: ' + ((e && e.message) || e));
       if (g === geracao) aviso.textContent = (e && e.message) || 'Não consegui traduzir.';
-    } finally { ocupado = false; }
+    } finally { clearInterval(relogio); relogio = 0; if (g === geracao) ocupado = false; }
   }
 
   function el(tag, attrs) { var n = document.createElementNS(SVG, tag); Object.keys(attrs).forEach(function (k) { n.setAttribute(k, attrs[k]); }); return n; }
@@ -122,8 +177,9 @@
   }
 
   botao.addEventListener('click', traduzirTela);
-  barra.querySelector('button').addEventListener('click', function () {
-    limpar(); barra.hidden = true; botao.setAttribute('aria-pressed', 'false'); nativo.liberar().catch(function () {});
+  barra.querySelector('[data-a=diag]').addEventListener('click', diagnostico);
+  barra.querySelector('[data-a=fechar]').addEventListener('click', function () {
+    limpar(); ocupado = false; barra.hidden = true; botao.setAttribute('aria-pressed', 'false'); nativo.liberar().catch(function () {});
   });
   escolha.addEventListener('change', function () {
     idioma = escolha.value; try { localStorage.setItem('baixador.tela.idioma', idioma); } catch (_) {}

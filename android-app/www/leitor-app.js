@@ -156,6 +156,8 @@
   }
   /* O nativo grava a imagem num arquivo e o WebView lê de lá: base64 pela ponte + laço byte a byte travava a rolagem a cada página. */
   async function imagemDoNotebook(caminho) {
+    var inicio = Date.now(), m = window.__imagens || (window.__imagens = { porArquivo: 0, porPonte: 0, msTotal: 0, msPior: 0 });
+    function medir(via) { var d = Date.now() - inicio; m[via]++; m.msTotal += d; if (d > m.msPior) m.msPior = d; }
     var C = capacitor(), S = C && C.Plugins && C.Plugins.SalvarZip, c = cfg();
     if (S && S.baixarParaCache && C.convertFileSrc && c) {
       var arquivo = null;
@@ -164,11 +166,11 @@
         arquivo = d.caminho;
         var f = await nativoFetch(C.convertFileSrc('file://' + arquivo));
         if (!f.ok) throw new Error('HTTP ' + f.status);
-        return await f.blob();
+        var blob = await f.blob(); medir('porArquivo'); return blob;
       } catch (e) { if (!(e && e.code === 'UNIMPLEMENTED')) throw e; }
       finally { if (arquivo) S.apagarCache({ caminho: arquivo }).catch(function () {}); }
     }
-    var r = await doNotebook(caminho, 60000); if (!r.ok) throw new Error('HTTP ' + r.status); return r.blob();
+    var r = await doNotebook(caminho, 60000); if (!r.ok) throw new Error('HTTP ' + r.status); medir('porPonte'); return r.blob();
   }
   function rodarFila() {
     while (ativos < MAX && fila.length) {

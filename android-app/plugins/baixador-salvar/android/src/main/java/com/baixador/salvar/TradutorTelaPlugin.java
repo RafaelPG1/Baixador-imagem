@@ -13,6 +13,8 @@ import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import com.google.android.gms.tasks.Task;
 import com.google.android.gms.tasks.Tasks;
+import com.google.mlkit.common.model.RemoteModelManager;
+import com.google.mlkit.nl.translate.TranslateRemoteModel;
 import com.google.mlkit.nl.translate.TranslateLanguage;
 import com.google.mlkit.nl.translate.Translation;
 import com.google.mlkit.nl.translate.Translator;
@@ -44,6 +46,24 @@ public class TradutorTelaPlugin extends Plugin {
     private TextRecognizer leitor;
     private Translator tradutor;
     private boolean modeloPronto;
+    /* Diagnóstico: por onde o pedido passou (só etapas, contagens e tempos; nunca o texto da obra). */
+    private final StringBuffer trilha = new StringBuffer();
+    private volatile String etapa = "parado";
+    private volatile long desde = System.currentTimeMillis();
+
+    private void marcar(String nova) {
+        etapa = nova;
+        if (trilha.length() < 4000) trilha.append(System.currentTimeMillis() - desde).append(" ms  ").append(nova).append('\n');
+    }
+
+    /** Responde mesmo com a fila presa: mostra em que etapa o pedido parou. */
+    @PluginMethod
+    public void estado(final PluginCall call) {
+        JSObject r = new JSObject();
+        r.put("etapa", etapa);
+        r.put("trilha", trilha.toString());
+        call.resolve(r);
+    }
 
     @PluginMethod
     public void traduzir(final PluginCall call) {
@@ -53,16 +73,21 @@ public class TradutorTelaPlugin extends Plugin {
             call.reject("Pedido de tradução inválido.");
             return;
         }
+        marcar("Java recebeu o pedido (" + imagem.length() / 1024 + " KB)");
         fila.execute(() -> {
+            trilha.setLength(0);
+            desde = System.currentTimeMillis();
             Bitmap bitmap = null;
-            String etapa = "preparar";
             try {
+                marcar("abrir a imagem");
                 byte[] bytes = Base64.decode(imagem, Base64.DEFAULT);
                 bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
-                if (bitmap == null) { call.reject("Não consegui ler a imagem."); return; }
+                if (bitmap == null) { marcar("imagem inválida"); call.reject("Não consegui ler a imagem."); return; }
+                marcar("iniciar o OCR, imagem " + bitmap.getWidth() + "x" + bitmap.getHeight());
                 preparar(de);
-                etapa = "ler o texto";
+                marcar("OCR lendo");
                 Text lido = Tasks.await(leitor.process(InputImage.fromBitmap(bitmap, 0)), 60, TimeUnit.SECONDS);
+                marcar("OCR leu " + lido.getTextBlocks().size() + " bloco(s), " + lido.getText().length() + " caracteres");
                 List<JSObject> achados = new ArrayList<>();
                 List<Task<String>> traducoes = new ArrayList<>();   // todos de uma vez: mais rápido que um por um
                 for (Text.TextBlock bloco : lido.getTextBlocks()) {
@@ -72,11 +97,15 @@ public class TradutorTelaPlugin extends Plugin {
                     String texto = TextoTela.juntar(linhas, de);
                     if (r == null || texto.isEmpty()) continue;
                     if (!modeloPronto) {                                       // baixa o modelo do idioma só na 1ª vez
-                        etapa = "baixar o idioma (precisa de internet na 1ª vez)";
+                        marcar("conferir os idiomas no aparelho");
+                        StringBuilder tem = new StringBuilder();
+                        for (TranslateRemoteModel m : Tasks.await(RemoteModelManager.getInstance().getDownloadedModels(TranslateRemoteModel.class), 15, TimeUnit.SECONDS)) tem.append(m.getLanguage()).append(' ');
+                        marcar("idiomas no aparelho: " + (tem.length() == 0 ? "nenhum" : tem.toString()));
+                        marcar("baixar o idioma (precisa de internet na 1ª vez)");
                         Tasks.await(tradutor.downloadModelIfNeeded(), 180, TimeUnit.SECONDS);
                         modeloPronto = true;
+                        marcar("idioma pronto");
                     }
-                    etapa = "traduzir";
                     JSObject b = new JSObject();
                     b.put("x", r.left);
                     b.put("y", r.top);
@@ -85,7 +114,11 @@ public class TradutorTelaPlugin extends Plugin {
                     achados.add(b);
                     traducoes.add(tradutor.translate(texto));
                 }
+                marcar("enviar " + traducoes.size() + " texto(s) ao tradutor");
                 if (!traducoes.isEmpty()) Tasks.await(Tasks.whenAll(traducoes), 30, TimeUnit.SECONDS);
+                int devolvidos = 0;
+                for (Task<String> t : traducoes) devolvidos += t.getResult().length();
+                marcar("tradutor devolveu " + devolvidos + " caracteres");
                 JSArray blocos = new JSArray();
                 for (int i = 0; i < achados.size(); i++) {
                     achados.get(i).put("texto", traducoes.get(i).getResult());
@@ -94,10 +127,13 @@ public class TradutorTelaPlugin extends Plugin {
                 JSObject resposta = new JSObject();
                 resposta.put("blocos", blocos);
                 resposta.put("lidos", lido.getTextBlocks().size());
+                marcar("resposta enviada ao leitor");
                 call.resolve(resposta);
             } catch (Throwable e) {                                             // Error também (biblioteca nativa ausente), senão a tela fica em "Traduzindo…"
                 Throwable causa = e.getCause() != null ? e.getCause() : e;   // a mensagem do ML Kit diz o motivo, não traz o texto da obra
-                call.reject("Falhou ao " + etapa + ": " + causa.getClass().getSimpleName() + " " + causa.getMessage());
+                String onde = etapa, erro = causa.getClass().getSimpleName() + " " + causa.getMessage();
+                marcar("FALHA em '" + onde + "': " + erro);
+                call.reject("Falhou em '" + onde + "': " + erro);
             } finally {
                 if (bitmap != null) bitmap.recycle();
             }
