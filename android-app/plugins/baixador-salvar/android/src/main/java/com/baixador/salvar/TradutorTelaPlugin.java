@@ -29,6 +29,7 @@ import com.google.mlkit.vision.text.korean.KoreanTextRecognizerOptions;
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -60,7 +61,7 @@ public class TradutorTelaPlugin extends Plugin {
     @PluginMethod
     public void estado(final PluginCall call) {
         JSObject r = new JSObject();
-        r.put("versao", "diag-2");
+        r.put("versao", "diag-3");
         r.put("etapa", etapa);
         r.put("trilha", trilha.toString());
         call.resolve(r);
@@ -90,13 +91,37 @@ public class TradutorTelaPlugin extends Plugin {
                 Text lido = Tasks.await(leitor.process(InputImage.fromBitmap(bitmap, 0)), 60, TimeUnit.SECONDS);
                 marcar("OCR leu " + lido.getTextBlocks().size() + " bloco(s), " + lido.getText().length() + " caracteres");
                 List<JSObject> achados = new ArrayList<>();
+                List<String> originais = new ArrayList<>();
                 List<Task<String>> traducoes = new ArrayList<>();   // todos de uma vez: mais rápido que um por um
-                for (Text.TextBlock bloco : lido.getTextBlocks()) {
-                    Rect r = bloco.getBoundingBox();
+                List<Text.TextBlock> ordem = new ArrayList<>();
+                for (Text.TextBlock bloco : lido.getTextBlocks()) if (bloco.getBoundingBox() != null) ordem.add(bloco);
+                Collections.sort(ordem, (a, b) -> a.getBoundingBox().top - b.getBoundingBox().top);
+                int[][] caixas = new int[ordem.size()][];
+                for (int i = 0; i < caixas.length; i++) {
+                    Rect r = ordem.get(i).getBoundingBox();
+                    List<Integer> alturas = new ArrayList<>();
+                    for (Text.Line linha : ordem.get(i).getLines()) if (linha.getBoundingBox() != null) alturas.add(linha.getBoundingBox().height());
+                    Collections.sort(alturas);
+                    caixas[i] = new int[] {r.left, r.top, r.width(), r.height(), alturas.isEmpty() ? r.height() : alturas.get(alturas.size() / 2)};
+                }
+                int[] grupo = TextoTela.agrupar(caixas);
+                for (int g = 0; g < ordem.size(); g++) {
                     List<String> linhas = new ArrayList<>();
-                    for (Text.Line linha : bloco.getLines()) linhas.add(linha.getText());
+                    JSArray retangulos = new JSArray();
+                    Rect r = null;
+                    for (int i = g; i < ordem.size(); i++) {
+                        if (grupo[i] != g) continue;
+                        if (r == null) r = new Rect(ordem.get(i).getBoundingBox());
+                        else r.union(ordem.get(i).getBoundingBox());
+                        for (Text.Line linha : ordem.get(i).getLines()) {
+                            linhas.add(linha.getText());
+                            Rect l = linha.getBoundingBox();
+                            if (l != null) retangulos.put(new JSArray().put(l.left).put(l.top).put(l.width()).put(l.height()));
+                        }
+                    }
+                    if (r == null) continue;                                  // bloco já juntado a um anterior
                     String texto = TextoTela.juntar(linhas, de);
-                    if (r == null || texto.isEmpty()) continue;
+                    if (texto.isEmpty() || retangulos.length() == 0) continue;
                     if (!modeloPronto) {                                       // baixa o modelo do idioma só na 1ª vez
                         marcar("conferir os idiomas no aparelho");
                         StringBuilder tem = new StringBuilder();
@@ -112,6 +137,9 @@ public class TradutorTelaPlugin extends Plugin {
                     b.put("y", r.top);
                     b.put("w", r.width());
                     b.put("h", r.height());
+                    b.put("linhas", retangulos);
+                    b.put("caixaAlta", TextoTela.caixaAlta(linhas));
+                    originais.add(texto);
                     achados.add(b);
                     traducoes.add(tradutor.translate(texto));
                 }
@@ -122,6 +150,8 @@ public class TradutorTelaPlugin extends Plugin {
                 marcar("tradutor devolveu " + devolvidos + " caracteres");
                 JSArray blocos = new JSArray();
                 for (int i = 0; i < achados.size(); i++) {
+                    // devolvido igual (ruído do OCR no desenho, nome, onomatopeia): não há o que redesenhar, fica o original
+                    if (traducoes.get(i).getResult().equalsIgnoreCase(originais.get(i))) continue;
                     achados.get(i).put("texto", traducoes.get(i).getResult());
                     blocos.put(achados.get(i));
                 }

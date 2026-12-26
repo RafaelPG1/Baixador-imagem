@@ -1,6 +1,6 @@
 const { test } = require('node:test');
 const assert = require('node:assert');
-const { naPagina, coberto, ponte } = require('../www/tela.js');
+const { naPagina, coberto, ponte, apagarLetras } = require('../www/tela.js');
 
 test('bloco lido na tela vai para a página certa, em pixels da imagem', () => {
   const trechos = [{ topo: 0, base: 300, esq: 0, cima: -500, escala: 2 }, { topo: 300, base: 800, esq: 0, cima: 300, escala: 2 }];
@@ -21,4 +21,32 @@ test('no quadro do app a ponte da página de fora vence a do quadro (o Android i
   const fora = {}, dentro = {};
   assert.strictEqual(ponte({ parent: com(fora), ...com(dentro) }, 'TradutorTela'), fora);
   assert.strictEqual(ponte({ parent: {}, ...com(dentro) }, 'TradutorTela'), dentro);
+});
+
+/* página de mentira: fundo branco, contorno de balão (linha preta) e "letras" (traços) numa linha de texto */
+function pagina(extra) {
+  const W = 200, H = 100, d = new Uint8ClampedArray(W * H * 4).fill(255);
+  const preto = (x0, y0, x1, y1) => { for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) d.set([0, 0, 0, 255], (y * W + x) * 4); };
+  preto(0, 10, 200, 13);                                              // contorno, atravessa a região
+  for (let x = 45; x < 150; x += 12) preto(x, 40, x + 4, 62);          // letras
+  if (extra) extra(preto);
+  return { d, W, H };
+}
+const linha = [{ x: 40, y: 38, w: 115, h: 26 }];
+
+test('apaga só as letras: o contorno do balão fica intacto', () => {
+  const p = pagina(), r = apagarLetras(p.d, p.W, p.H, linha);
+  assert.ok(r.patch, r.motivo);
+  const alfa = (x, y) => r.patch[(y * p.W + x) * 4 + 3];
+  assert.strictEqual(alfa(46, 50), 255);
+  for (let x = 0; x < p.W; x++) assert.strictEqual(alfa(x, 11), 0);
+  assert.strictEqual(alfa(10, 80), 0);
+});
+
+test('letra encostada no desenho ou fundo com textura: recusa em vez de estragar', () => {
+  const encostada = pagina((preto) => preto(47, 10, 49, 50));          // risco liga a letra ao contorno
+  assert.match(apagarLetras(encostada.d, encostada.W, encostada.H, linha).motivo, /encostada/);
+  const textura = pagina();
+  for (let i = 0; i < textura.W * textura.H; i++) if (i % 3 === 0 && textura.d[i * 4] === 255) textura.d.set([225, 225, 225, 255], i * 4);
+  assert.match(apagarLetras(textura.d, textura.W, textura.H, linha).motivo, /textura/);
 });

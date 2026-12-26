@@ -25,6 +25,32 @@ final class TextoTela {
         return origem.equals("en") ? semCaixaAlta(texto) : texto;
     }
 
+    static boolean caixaAlta(List<String> linhas) {
+        String t = String.join(" ", linhas);
+        return t.equals(t.toUpperCase(Locale.ROOT)) && !t.equals(t.toLowerCase(Locale.ROOT));
+    }
+
+    /**
+     * O OCR às vezes parte um balão em dois blocos (1ª linha num, o resto no outro), o que traduz mal e desenha um por cima do outro.
+     * Junta blocos empilhados e próximos com letra do mesmo tamanho. caixas = {x, y, w, h, alturaDaLinha}, de cima para baixo.
+     * Devolve o número do grupo de cada bloco.
+     */
+    static int[] agrupar(int[][] caixas) {
+        int[] grupo = new int[caixas.length];
+        for (int i = 0; i < caixas.length; i++) {
+            grupo[i] = i;
+            int[] b = caixas[i];
+            for (int j = 0; j < i; j++) {
+                int[] a = caixas[j];
+                int sobra = Math.min(a[0] + a[2], b[0] + b[2]) - Math.max(a[0], b[0]);
+                int vao = b[1] - (a[1] + a[3]);
+                int menor = Math.min(a[4], b[4]), maior = Math.max(a[4], b[4]);
+                if (sobra * 2 >= Math.min(a[2], b[2]) && vao < menor * 0.8 && vao > -menor && maior * 100 <= menor * 135) { grupo[i] = grupo[j]; break; }
+            }
+        }
+        return grupo;
+    }
+
     /** Balão em CAIXA ALTA traduz mal no modelo local: volta para caixa de frase. */
     static String semCaixaAlta(String texto) {
         if (!texto.equals(texto.toUpperCase(Locale.ROOT))) return texto;
