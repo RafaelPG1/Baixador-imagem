@@ -25,7 +25,7 @@
   /* Importação do texto traduzido (colar ou TXT): vale para a biblioteca inteira, então serve à janela de uma obra e à de várias. */
   function criarImportacao(obraNome, chaveRasc, aoMudar) {
     /* ---- 3. importar */
-    const sImp = h('section', 'webia-sec'); sImp.append(h('h4', '', '3. Importar a tradução'));
+    const sImp = h('section', 'webia-sec'); sImp.append(h('h4', '', 'Importar a tradução'));
     const area = h('textarea', 'webia-area'); area.rows = 6; area.placeholder = 'Cole aqui a tradução que a IA devolveu (várias partes podem ser coladas juntas ou em vezes diferentes)…'; area.spellcheck = false;
     area.setAttribute('aria-label', 'Texto traduzido');
     const arq = h('input'); arq.type = 'file'; arq.multiple = true; arq.accept = '.txt,text/plain'; arq.hidden = true;
@@ -108,24 +108,71 @@
     return sImp;
   }
 
+  /* Exportação, a mesma para uma obra e para várias: o que entra (por obra), copiar/baixar, e o resto recolhido.
+     `pedido()` = corpo do pedido; `porObra()` = [[obra, nº de capítulos marcados]]; `fora()` = prontos que não estão marcados. */
+  function painelExportar({caminho, caminhoZip, grupo, pedido, porObra, fora, incluir, assinatura}) {
+    const sec = h('section', 'webia-sec webia-exp');
+    const marca = (tipo, texto, marcado) => { const i = h('input'); i.type = tipo; i.checked = !!marcado; const l = h('label', 'marcar'); l.append(i, ' ' + texto); return [i, l]; };
+    const [cbIntro, lIntro] = marca('checkbox', 'Incluir as instruções para a IA', true);
+    const [cbPend, lPend] = marca('checkbox', 'Só as falas ainda sem tradução');
+    const [rUm, lUm] = marca('radio', 'Um arquivo', true), [rVarios, lVarios] = marca('radio', 'Dividir em arquivos de até');
+    rUm.name = rVarios.name = grupo;
+    const limite = h('input'); limite.type = 'number'; limite.min = '2000'; limite.max = '100000'; limite.step = '1000'; limite.setAttribute('aria-label', 'Caracteres por arquivo');
+    lVarios.append(' ', limite, ' caracteres');
+    const opcoes = h('details', 'webia-mais'); opcoes.append(h('summary', '', 'Opções'), lIntro, lPend, lUm, lVarios);
+    const resumo = h('div', 'webia-resumo'); resumo.setAttribute('role', 'status');
+    const resultado = h('div', 'webia-resultado');
+    sec.append(resumo, resultado, opcoes);
+    const corpo = () => ({...pedido(), introducao: cbIntro.checked, somente_pendentes: cbPend.checked, dividir: rVarios.checked, limite: Number(limite.value) || 12000});
+    const copiarArq = async (a) => aviso((await copiar(a.conteudo)) ? `“${a.nome}” copiado. Cole na IA.` : 'Não consegui copiar; abra “Ver o texto” e use Ctrl+C, ou baixe o arquivo.');
+    let assin = null, verTexto = false, vez = 0;
+    function cabecalho(arqs) {
+      const obras = porObra(), caps = obras.reduce((n, [, q]) => n + q, 0), falas = arqs.reduce((n, a) => n + a.textos, 0), resto = fora();
+      const linhas = [h('strong', '', caps ? `${caps} capítulo${caps === 1 ? '' : 's'} de ${obras.length} obra${obras.length === 1 ? '' : 's'}${falas ? ` · ${falas} falas` : ''}` : 'Nenhum capítulo marcado')];
+      obras.forEach(([nome, q]) => linhas.push(h('span', 'nota', `${nome}: ${q} capítulo${q === 1 ? '' : 's'}`)));
+      if (resto) { const p = h('span', 'nota aviso', `${resto} capítulo${resto === 1 ? ' pronto está' : 's prontos estão'} fora da seleção. `); p.append(btn('Incluir', 'pequeno', incluir)); linhas.push(p); }
+      resumo.replaceChildren(...linhas);
+    }
+    async function gerar() {
+      const ped = corpo(), chave = JSON.stringify(ped) + '|' + (assinatura ? assinatura(ped) : '') + '|' + fora();
+      if (chave === assin) return;                                       // nada mudou: não refaz (e não pisca)
+      assin = chave; const meu = ++vez;
+      if (!ped.rels.length) { cabecalho([]); resultado.replaceChildren(); return; }
+      let r; try { r = await chamar(caminho, ped); } catch (e) { if (meu === vez) { assin = null; cabecalho([]); resultado.replaceChildren(h('p', 'nota erro', e.message)); } return; }
+      if (meu !== vez) return;                                           // a seleção mudou enquanto o pedido ia: vale o mais novo
+      const arqs = r.arquivos; cabecalho(arqs); resultado.replaceChildren();
+      arqs.forEach((a) => {
+        const linha = h('div', 'webia-arq');
+        if (arqs.length > 1) linha.append(h('span', 'nome', a.nome), h('span', 'nota num', `${a.capitulos} cap. · ${a.textos} falas`));
+        linha.append(btn(arqs.length === 1 ? 'Copiar textos' : 'Copiar', arqs.length === 1 ? 'principal webia-copiar' : 'principal pequeno', () => copiarArq(a)), btn(arqs.length === 1 ? 'Baixar .txt' : 'Baixar', arqs.length === 1 ? '' : 'pequeno', () => baixarTexto(a.nome, a.conteudo)));
+        resultado.append(linha);
+      });
+      if (arqs.length > 1) resultado.append(btn('Baixar todos (ZIP)', '', async () => { try { await baixarServidor(corpo(), caminhoZip); } catch (e) { aviso(e.message); } }));
+      const det = h('details', 'webia-mais'); det.open = verTexto; det.addEventListener('toggle', () => { verTexto = det.open; });
+      det.append(h('summary', '', 'Ver o texto'), ...arqs.map((a) => { const t = h('textarea', 'webia-area webia-previa'); t.readOnly = true; t.rows = 10; t.value = a.conteudo; t.spellcheck = false; t.setAttribute('aria-label', 'Conteúdo de ' + a.nome); return t; }));
+      resultado.append(det);
+    }
+    [cbIntro, cbPend, rUm, rVarios, limite].forEach((i) => i.addEventListener('change', gerar));
+    return {sec, gerar, limite};
+  }
+
   function abrir(obra, preselecionados = new Set(), abaInicial = 0) {
+
     if (dlg) dlg.remove();
     dlg = h('dialog', 'webia'); dlg.setAttribute('aria-label', 'Tradução com IA na web');
     const estado = new Map(); let linhas = [];                           // só os capítulos que ainda precisam de tradução (vêm do servidor)                                            // rel → {textos, importados, completo}
     const marcados = new Set(), jaVistos = new Set();
     preselecionados.forEach((r) => marcados.add(r));
-    let gerados = [];                                                    // arquivos exportados (para copiar/baixar)
-
     const cab = h('div', 'webia-cab'); cab.append(h('h3', '', `IA na web — ${obra.nome}`));
     const fechar = btn('✕', 'webia-x', () => dlg.close()); fechar.setAttribute('aria-label', 'Fechar'); cab.append(fechar);
-    const nota = h('p', 'nota', 'Você copia os textos, traduz no ChatGPT, Gemini ou Claude e cola o resultado aqui. Este programa não envia nada para a internet.');
+    const nota = h('p', 'nota', 'Copie os textos, traduza na IA (ChatGPT, Gemini ou Claude) e cole a resposta em Importar.');
 
     /* ---- 1. capítulos */
-    const sCaps = h('section', 'webia-sec'); sCaps.append(h('h4', '', '1. Escolher capítulos e preparar os textos'));
+    const sCaps = h('section', 'webia-sec'); sCaps.append(h('h4', '', 'Capítulos'));
     const lista = h('div', 'webia-lista'); lista.setAttribute('role', 'group'); lista.setAttribute('aria-label', 'Capítulos');
     const resumoSel = h('span', 'nota num'), preparo = h('p', 'nota');
     const acoesCaps = h('div', 'webia-linha');
-    const btnTodos = btn('Selecionar todos', 'pequeno', () => { const sel = linhas.filter((c) => !jaImportado(c.rel)); const todos = sel.length === marcados.size; marcados.clear(); if (!todos) sel.forEach((c) => marcados.add(c.rel)); desenharLista(); });
+    const btnTodos = btn('Selecionar todos', 'pequeno', () => { const sel = linhas.filter((c) => !jaImportado(c.rel)); const todos = sel.length === marcados.size; marcados.clear(); if (!todos) sel.forEach((c) => marcados.add(c.rel)); desenharLista(); exp.gerar(); });
     let carregou = false, ocupado = false; const emFila = new Set();                   // preparação em andamento: não deixa pedir de novo
     const novos = () => [...marcados].filter((r) => !estado.get(r)?.textos && !emFila.has(r));
     const jaImportado = (r) => !!estado.get(r)?.completo;                  // todos os textos já voltaram da IA: só falta aplicar nas imagens; não é mais "pendente" de escolher nem de preparar
@@ -144,7 +191,7 @@
       lista.replaceChildren(...linhas.slice().reverse().map((c) => {
         const e = estado.get(c.rel), l = h('label', 'webia-cap');
         const i = h('input'); i.type = 'checkbox'; i.checked = marcados.has(c.rel) && !jaImportado(c.rel); i.disabled = jaImportado(c.rel);
-        i.addEventListener('change', () => { if (i.checked) marcados.add(c.rel); else marcados.delete(c.rel); resumo(); });
+        i.addEventListener('change', () => { if (i.checked) marcados.add(c.rel); else marcados.delete(c.rel); resumo(); exp.gerar(); });
         // "traduzido" só existe na Biblioteca, quando a tradução já está aplicada e dá para ler. Aqui a lista é de capítulos que ainda NÃO estão prontos:
         // o que chegou da IA são "textos recebidos"; enquanto o programa limpa os balões e coloca o texto, o capítulo está "carregando".
         const carregando = emFila.has(c.rel);
@@ -159,10 +206,11 @@
       lista.scrollTop = topo; resumo();
     }
     function resumo() {
-      const prontos = [...marcados].filter((r) => estado.get(r)?.textos && !jaImportado(r)).length;
-      resumoSel.textContent = `${marcados.size} selecionado(s) · ${prontos} com textos prontos`;
-      btnPreparar.disabled = !novos().length;       // com preparação em andamento, capítulos da mesma obra entram nela (o servidor bloqueia outra obra) gerar.disabled = !prontos; resumoSel.title = '';
+      resumoSel.textContent = `${marcados.size} marcado${marcados.size === 1 ? '' : 's'}`;
+      btnPreparar.hidden = !linhas.some((c) => !estado.get(c.rel)?.textos);
+      btnPreparar.disabled = !novos().length;       // com preparação em andamento, capítulos da mesma obra entram nela
     }
+    const comTextos = () => linhas.filter((c) => estado.get(c.rel)?.textos && !jaImportado(c.rel)).map((c) => c.rel);
     async function atualizar() {
       try {
         const t = await ler('/api/traducao/estado', '&log=0'), a = (t.itens || []).find((i) => i.estado === 'traduzindo');
@@ -173,48 +221,16 @@
         const r = await chamar('/api/web/capitulos', {obra: obra.nome});
         const primeira = !carregou; estado.clear(); linhas = r.capitulos; carregou = true; [...marcados].forEach((m) => { if (!r.capitulos.some((c) => c.rel === m)) marcados.delete(m); });
         r.capitulos.forEach((c) => { estado.set(c.rel, c); if (c.completo) marcados.delete(c.rel); else if (c.textos && !jaVistos.has(c.rel)) { jaVistos.add(c.rel); if (primeira) marcados.add(c.rel); } });   // marca sozinho só o que já estava preparado ao abrir; o que fica pronto depois, você marca (não entra no pedido sem querer). Importado por completo nunca volta a ser selecionado
-        limite.value = limite.value || r.limite_padrao; desenharLista(); gerarAgora();
+        exp.limite.value = exp.limite.value || r.limite_padrao; desenharLista(); exp.gerar();
       } catch (e) { /* janela fechada ou servidor ocupado: tenta na próxima */ }
     }
 
-    /* ---- 2. exportar */
-    const sExp = h('section', 'webia-sec'); sExp.append(h('h4', '', '2. Exportar os textos'));
-    const cbIntro = h('input'); cbIntro.type = 'checkbox'; cbIntro.checked = true;
-    const lIntro = h('label', 'marcar'); lIntro.append(cbIntro, ' Incluir introdução com instruções para a IA (PT-BR, manter identificadores, não resumir…)');
-    const cbPend = h('input'); cbPend.type = 'checkbox';
-    const lPend = h('label', 'marcar'); lPend.append(cbPend, ' Só as falas pendentes (sem tradução importada ainda)');
-    const rUm = h('input'); rUm.type = 'radio'; rUm.name = 'webia-modo'; rUm.checked = true;
-    const rVarios = h('input'); rVarios.type = 'radio'; rVarios.name = 'webia-modo';
-    const lUm = h('label', 'marcar'); lUm.append(rUm, ' Um único arquivo');
-    const limite = h('input'); limite.type = 'number'; limite.min = '2000'; limite.max = '100000'; limite.step = '1000'; limite.setAttribute('aria-label', 'Caracteres por arquivo');
-    const lVarios = h('label', 'marcar'); lVarios.append(rVarios, ' Vários arquivos, de até ', limite, ' caracteres');
-    const modo = h('div', 'webia-linha'); modo.append(lUm, lVarios);
-    const resultado = h('div', 'webia-resultado');
-    const pedido = () => ({obra: obra.nome, rels: [...marcados].filter((r) => estado.get(r)?.textos && !jaImportado(r)), introducao: cbIntro.checked, dividir: rVarios.checked, limite: Number(limite.value) || 12000, somente_pendentes: cbPend.checked});
-    let assin = '';                                                      // o que já está mostrado: evita refazer (e piscar) a cada consulta
-    async function gerarAgora(forcar) {
-      const ped = pedido(), chave = JSON.stringify(ped) + '|' + ped.rels.map((r) => estado.get(r)?.textos).join(',');
-      if (!forcar && chave === assin) return;
-      assin = chave;
-      if (!ped.rels.length) { gerados = []; resultado.replaceChildren(h('p', 'nota', 'Marque capítulos com textos preparados para ver aqui o conteúdo que vai para a IA.')); return; }
-      let r; try { r = await chamar('/api/web/exportar', ped); } catch (e) { aviso(e.message); return; }
-      gerados = r.arquivos; resultado.replaceChildren();
-      gerados.forEach((a, k) => {
-        const caixa = h('div', 'webia-arq');
-        const prev = h('textarea', 'webia-area webia-previa'); prev.readOnly = true; prev.rows = gerados.length === 1 ? 12 : 6; prev.value = a.conteudo; prev.spellcheck = false;
-        prev.setAttribute('aria-label', 'Conteúdo de ' + a.nome);
-        const topo = h('div', 'webia-linha');
-        topo.append(h('span', 'nome', a.nome), h('span', 'nota num', `${a.textos} texto(s) · ${a.capitulos} capítulo(s) · ${a.caracteres.toLocaleString('pt-BR')} caracteres`));
-        const copia = btn(gerados.length === 1 ? 'Copiar conteúdo completo' : 'Copiar', 'principal pequeno', async () => { aviso((await copiar(a.conteudo)) ? `“${a.nome}” copiado. Cole na IA.` : 'Não consegui copiar; selecione o texto e use Ctrl+C, ou baixe o arquivo.'); });
-        topo.append(copia, btn('Baixar', 'pequeno', () => baixarTexto(a.nome, a.conteudo)));
-        caixa.append(topo, prev); resultado.append(caixa);
-      });
-      if (gerados.length > 1) resultado.append(btn('Baixar todos organizados (ZIP)', '', async () => { try { await baixarServidor(pedido()); } catch (e) { aviso(e.message); } }));
-    }
-    const gerar = btn('Atualizar conteúdo', 'pequeno', () => gerarAgora(true));
-    [cbIntro, cbPend, rUm, rVarios, limite].forEach((i) => i.addEventListener('change', () => gerarAgora()));
-    sExp.append(lIntro, lPend, modo, h('div', 'webia-linha').appendChild(gerar).parentNode, resultado);
-    sExp.append(h('p', 'nota', 'Cada linha leva um identificador único [código:fala] que liga a tradução à imagem e à posição. Não mude os identificadores.'));
+    const incluidos = () => comTextos().filter((r) => marcados.has(r));
+    const exp = painelExportar({caminho: '/api/web/exportar', caminhoZip: '/api/web/baixar', grupo: 'webia-modo',
+      pedido: () => ({obra: obra.nome, rels: incluidos()}), porObra: () => (incluidos().length ? [[obra.nome, incluidos().length]] : []),
+      fora: () => comTextos().length - incluidos().length, incluir: () => { comTextos().forEach((r) => marcados.add(r)); desenharLista(); exp.gerar(); },
+      assinatura: (p) => p.rels.map((r) => estado.get(r)?.textos).join(',')});
+    const sUm = h('div'); sUm.append(sCaps, exp.sec);
 
     const sImp = criarImportacao(obra.nome, 'webia-rascunho:' + obra.nome, () => atualizar());
 
@@ -239,9 +255,9 @@
       areaRev, h('div', 'webia-linha').appendChild(btn('Verificar (não grava)', '', () => enviarRev(false))).parentNode, saidaRev);
     sRev.querySelector('.webia-linha').append(btn('Aplicar revisão', 'principal', () => enviarRev(true)));
 
-    const abas = h('div', 'webia-abas'), corpo = h('div', 'webia-corpo'), secoes = [sCaps, sExp, sImp, sGlo, sRev];
+    const abas = h('div', 'webia-abas'), corpo = h('div', 'webia-corpo'), secoes = [sUm, sImp, sGlo, sRev];
     abas.setAttribute('role', 'tablist');
-    const botoes = ['Capítulos', 'Exportar', 'Importar', 'Glossário', 'Revisão'].map((t, k) => { const b = h('button', 'webia-aba', t); b.type = 'button'; b.setAttribute('role', 'tab'); b.addEventListener('click', () => ir(k)); return b; });
+    const botoes = ['Exportar', 'Importar', 'Glossário', 'Revisão'].map((t, k) => { const b = h('button', 'webia-aba', t); b.type = 'button'; b.setAttribute('role', 'tab'); b.addEventListener('click', () => ir(k)); return b; });
     function ir(k) { secoes.forEach((x, i) => { x.hidden = i !== k; botoes[i].classList.toggle('ativa', i === k); botoes[i].setAttribute('aria-selected', String(i === k)); }); corpo.scrollTop = 0; }
     abas.append(...botoes); corpo.append(nota, ...secoes); ir(abaInicial);
     dlg.append(cab, abas, corpo);
@@ -255,88 +271,61 @@
     if (dlg) dlg.remove();
     clearInterval(timer);
     dlg = h('dialog', 'webia'); dlg.setAttribute('aria-label', 'Exportar várias obras para a IA na web');
-    let obras = [], gerados = [], assin = '';
+    let obras = [], primeira = true;
     const marcados = new Set();
-    const cab = h('div', 'webia-cab'); cab.append(h('h3', '', 'IA na web — várias obras'));
+    const cab = h('div', 'webia-cab'); cab.append(h('h3', '', 'Exportar várias obras'));
     const fechar = btn('✕', 'webia-x', () => dlg.close()); fechar.setAttribute('aria-label', 'Fechar'); cab.append(fechar);
-    const nota = h('p', 'nota', 'Marque as obras (ou capítulos) com textos já preparados, copie tudo de uma vez, traduza na IA e cole o resultado na aba Importar. Cada capítulo leva um cabeçalho com a obra e o capítulo; as falas mantêm o identificador [código:fala], que leva cada tradução de volta ao capítulo certo.');
+    const nota = h('p', 'nota', 'Marque o que vai junto, copie, traduza na IA e cole a resposta em Importar. Cada capítulo leva o nome da obra.');
 
-    const sSel = h('section', 'webia-sec'); sSel.append(h('h4', '', '1. Escolher obras e capítulos'));
+    const sSel = h('section', 'webia-sec'); sSel.append(h('h4', '', 'Obras e capítulos'));
     const lista = h('div', 'webia-lista'); lista.setAttribute('role', 'group'); lista.setAttribute('aria-label', 'Obras com textos preparados');
-    const resumoSel = h('span', 'nota num');
     const todosRels = () => obras.flatMap((o) => o.capitulos.map((c) => c.rel));
     const acoes = h('div', 'webia-linha');
-    acoes.append(btn('Selecionar tudo', 'pequeno', () => { const t = todosRels(); const todos = t.length === marcados.size; marcados.clear(); if (!todos) t.forEach((r) => marcados.add(r)); desenhar(); gerarAgora(); }), resumoSel);
+    acoes.append(btn('Selecionar tudo', 'pequeno', () => { const t = todosRels(); const todos = t.length === marcados.size; marcados.clear(); if (!todos) t.forEach((r) => marcados.add(r)); desenhar(); exp.gerar(); }));
     sSel.append(lista, acoes);
 
     function desenhar() {
       const topo = lista.scrollTop;
-      if (!obras.length) { lista.replaceChildren(h('p', 'nota vazio', 'Nenhuma obra com textos preparados. Prepare os textos na Biblioteca (Traduzir → IA na web) e volte aqui.')); resumo(); return; }
+      if (!obras.length) { lista.replaceChildren(h('p', 'nota vazio', 'Nenhuma obra com textos preparados. Na Biblioteca, use Traduzir com o motor “IA na web”.')); return; }
       lista.replaceChildren(...obras.map((o) => {
         const grupo = h('div', 'webia-obra');
         const rels = o.capitulos.map((c) => c.rel), nMarc = rels.filter((r) => marcados.has(r)).length;
         const cabO = h('label', 'webia-cap webia-obra-cab'), cx = h('input'); cx.type = 'checkbox'; cx.checked = nMarc === rels.length; cx.indeterminate = nMarc > 0 && nMarc < rels.length;
-        cx.addEventListener('change', () => { rels.forEach((r) => cx.checked ? marcados.add(r) : marcados.delete(r)); desenhar(); gerarAgora(); });
-        cabO.append(cx, h('strong', 'nome', o.obra), h('span', 'est', `${o.capitulos.length} capítulo(s)`));
+        cx.addEventListener('change', () => { rels.forEach((r) => cx.checked ? marcados.add(r) : marcados.delete(r)); desenhar(); exp.gerar(); });
+        cabO.append(cx, h('strong', 'nome', o.obra), h('span', 'est', `${nMarc} de ${o.capitulos.length} capítulo(s)`));
         grupo.append(cabO);
         o.capitulos.forEach((c) => {
           const l = h('label', 'webia-cap webia-cap-filho'), i = h('input'); i.type = 'checkbox'; i.checked = marcados.has(c.rel);
-          i.addEventListener('change', () => { if (i.checked) marcados.add(c.rel); else marcados.delete(c.rel); desenhar(); gerarAgora(); });
+          i.addEventListener('change', () => { if (i.checked) marcados.add(c.rel); else marcados.delete(c.rel); desenhar(); exp.gerar(); });
           l.append(i, h('span', 'nome', c.numero != null && c.numero !== '' ? 'Cap. ' + c.numero : c.rotulo), h('span', 'est ativo', c.importados ? `${c.importados}/${c.textos} textos recebidos` : `${c.textos} textos`));
           grupo.append(l);
         });
         return grupo;
       }));
-      lista.scrollTop = topo; resumo();
+      lista.scrollTop = topo;
     }
-    function resumo() { const o = obras.filter((g) => g.capitulos.some((c) => marcados.has(c.rel))).length; resumoSel.textContent = `${marcados.size} capítulo(s) · ${o} obra(s) selecionada(s)`; }
     async function atualizar() {
       try {
         const r = await chamar('/api/web/obras-preparadas', {});
         obras = r.obras; const existentes = new Set(todosRels()); [...marcados].forEach((m) => { if (!existentes.has(m)) marcados.delete(m); });
-        if (!limite.value) limite.value = r.limite_padrao;
-        desenhar(); gerarAgora();
+        if (!exp.limite.value) exp.limite.value = r.limite_padrao;
+        if (primeira) { primeira = false; todosRels().forEach((m) => marcados.add(m)); }   // abre com tudo que já está pronto; o que ficar pronto depois, você inclui
+        desenhar(); exp.gerar();
       } catch (_) { /* tenta na próxima */ }
     }
 
-    const sExp = h('section', 'webia-sec'); sExp.append(h('h4', '', '2. Exportar tudo junto'));
-    const cbIntro = h('input'); cbIntro.type = 'checkbox'; cbIntro.checked = true;
-    const lIntro = h('label', 'marcar'); lIntro.append(cbIntro, ' Incluir introdução com instruções para a IA (inclui o glossário de cada obra)');
-    const cbPend = h('input'); cbPend.type = 'checkbox';
-    const lPend = h('label', 'marcar'); lPend.append(cbPend, ' Só as falas pendentes (sem tradução importada ainda)');
-    const rUm = h('input'); rUm.type = 'radio'; rUm.name = 'webia-modo-varias'; rUm.checked = true;
-    const rVarios = h('input'); rVarios.type = 'radio'; rVarios.name = 'webia-modo-varias';
-    const lUm = h('label', 'marcar'); lUm.append(rUm, ' Um único arquivo');
-    const limite = h('input'); limite.type = 'number'; limite.min = '2000'; limite.max = '100000'; limite.step = '1000'; limite.setAttribute('aria-label', 'Caracteres por arquivo');
-    const lVarios = h('label', 'marcar'); lVarios.append(rVarios, ' Vários arquivos, de até ', limite, ' caracteres');
-    const modo = h('div', 'webia-linha'); modo.append(lUm, lVarios);
-    const resultado = h('div', 'webia-resultado');
-    const pedido = () => ({rels: [...marcados], introducao: cbIntro.checked, dividir: rVarios.checked, limite: Number(limite.value) || 12000, somente_pendentes: cbPend.checked});
-    async function gerarAgora(forcar) {
-      const ped = pedido(), chave = JSON.stringify(ped);
-      if (!forcar && chave === assin) return;
-      assin = chave;
-      if (!ped.rels.length) { gerados = []; resultado.replaceChildren(h('p', 'nota', 'Marque capítulos para ver aqui o conteúdo que vai para a IA.')); return; }
-      let r; try { r = await chamar('/api/web/exportar-varias', ped); } catch (e) { gerados = []; resultado.replaceChildren(h('p', 'nota erro', e.message)); return; }
-      gerados = r.arquivos; resultado.replaceChildren();
-      gerados.forEach((a) => {
-        const caixa = h('div', 'webia-arq');
-        const prev = h('textarea', 'webia-area webia-previa'); prev.readOnly = true; prev.rows = gerados.length === 1 ? 12 : 6; prev.value = a.conteudo; prev.spellcheck = false; prev.setAttribute('aria-label', 'Conteúdo de ' + a.nome);
-        const topoA = h('div', 'webia-linha');
-        topoA.append(h('span', 'nome', a.nome), h('span', 'nota num', `${a.obras} obra(s) · ${a.capitulos} capítulo(s) · ${a.textos} texto(s) · ${a.caracteres.toLocaleString('pt-BR')} caracteres`));
-        topoA.append(btn(gerados.length === 1 ? 'Copiar tudo' : 'Copiar', 'principal pequeno', async () => { aviso((await copiar(a.conteudo)) ? `“${a.nome}” copiado. Cole na IA.` : 'Não consegui copiar; selecione o texto e use Ctrl+C, ou baixe o arquivo.'); }), btn('Baixar', 'pequeno', () => baixarTexto(a.nome, a.conteudo)));
-        caixa.append(topoA, prev); resultado.append(caixa);
-      });
-      if (gerados.length > 1) resultado.append(btn('Baixar todos organizados (ZIP)', '', async () => { try { await baixarServidor(pedido(), '/api/web/baixar-varias'); } catch (e) { aviso(e.message); } }));
-    }
-    [cbIntro, cbPend, rUm, rVarios, limite].forEach((i) => i.addEventListener('change', () => gerarAgora()));
-    sExp.append(lIntro, lPend, modo, resultado);
+    const exp = painelExportar({caminho: '/api/web/exportar-varias', caminhoZip: '/api/web/baixar-varias', grupo: 'webia-modo-varias',
+      pedido: () => ({rels: todosRels().filter((r) => marcados.has(r))}),
+      porObra: () => obras.map((o) => [o.obra, o.capitulos.filter((c) => marcados.has(c.rel)).length]).filter(([, n]) => n),
+      fora: () => todosRels().filter((r) => !marcados.has(r)).length, incluir: () => { todosRels().forEach((r) => marcados.add(r)); desenhar(); exp.gerar(); },
+      assinatura: () => todosRels().join(',')});
+    const sUm = h('div'); sUm.append(sSel, exp.sec);
 
     const sImp = criarImportacao('', 'webia-rascunho:varias', () => atualizar());
 
-    const abas = h('div', 'webia-abas'), corpo = h('div', 'webia-corpo'), secoes = [sSel, sExp, sImp];
+    const abas = h('div', 'webia-abas'), corpo = h('div', 'webia-corpo'), secoes = [sUm, sImp];
     abas.setAttribute('role', 'tablist');
-    const botoes = ['Obras', 'Exportar', 'Importar'].map((t, k) => { const b = h('button', 'webia-aba', t); b.type = 'button'; b.setAttribute('role', 'tab'); b.addEventListener('click', () => ir(k)); return b; });
+    const botoes = ['Exportar', 'Importar'].map((t, k) => { const b = h('button', 'webia-aba', t); b.type = 'button'; b.setAttribute('role', 'tab'); b.addEventListener('click', () => ir(k)); return b; });
     function ir(k) { secoes.forEach((x, i) => { x.hidden = i !== k; botoes[i].classList.toggle('ativa', i === k); botoes[i].setAttribute('aria-selected', String(i === k)); }); corpo.scrollTop = 0; }
     abas.append(...botoes); corpo.append(nota, ...secoes); ir(0);
     dlg.append(cab, abas, corpo);

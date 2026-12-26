@@ -8,9 +8,15 @@ from __future__ import annotations
 
 import threading
 import time
+import unicodedata
 from typing import Any, Callable, Dict, List, Optional
 
 from baixador.navegador.manual import ESTADOS_ATIVOS
+
+
+def _ordem(obra: Dict[str, Any]) -> str:
+    """Alfabética sem acento: a mesma ordem da lista da aba Atualizações (a da biblioteca é por data e muda a cada download)."""
+    return "".join(c for c in unicodedata.normalize("NFKD", obra["nome"]) if not unicodedata.combining(c)).casefold()
 
 
 class AtualizacaoGeral:
@@ -46,7 +52,7 @@ class AtualizacaoGeral:
         with self._lock:
             if self._estado["rodando"]:
                 return "Já há uma atualização geral em andamento."
-            all_ = self._listar_obras()
+            all_ = sorted(self._listar_obras(), key=_ordem)
             obras = [o for o in all_ if o.get("ultima_url") and (nomes is None or o["nome"] in nomes)]
             sem_endereco = [o["nome"] for o in all_ if not o.get("ultima_url") and (nomes is None or o["nome"] in nomes)]
             if not obras:

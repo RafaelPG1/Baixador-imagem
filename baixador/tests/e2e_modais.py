@@ -27,14 +27,14 @@ with sync_playwright() as p:
     pg.screenshot(path="/tmp/claude-0/modais-obra.png")
     # --- exclusão seletiva de capítulos (já existia na web): modal, cancelar preserva, confirmar remove só os marcados
     antes=caps(); ok("3 capítulos", len(antes)==3, str(antes))
-    pg.click('[aria-controls="bib-obra-mais"]'); pg.locator("#bib-obra-mais").get_by_text("Excluir capítulos").click(); pg.wait_for_timeout(500)
+    pg.click(".bib-selecionar"); pg.wait_for_timeout(500)
     itens=pg.locator(".cap-item"); itens.nth(0).click(); itens.nth(2).click(); pg.wait_for_timeout(300)
-    pg.locator(".bib-selecao").get_by_role("button", name="Excluir 2").click(); pg.wait_for_timeout(500)
+    pg.locator(".bib-selecao").get_by_role("button", name="Excluir capítulos (2)").click(); pg.wait_for_timeout(500)
     ok("modal de confirmação (não nativo)", mod().count()==1 and "Excluir capítulos" in mod().inner_text() and not nativos)
     pg.screenshot(path="/tmp/claude-0/modais-confirmar.png")
     mod().get_by_role("button", name="Cancelar").click(); pg.wait_for_timeout(500)
     ok("cancelar não apaga nada", caps()==antes)
-    pg.locator(".bib-selecao").get_by_role("button", name="Excluir 2").click(); pg.wait_for_timeout(400)
+    pg.locator(".bib-selecao").get_by_role("button", name="Excluir capítulos (2)").click(); pg.wait_for_timeout(400)
     mod().get_by_role("button", name="Excluir").click(); pg.wait_for_timeout(1500)
     resto=caps(); ok("só os 2 marcados saíram; o outro ficou", len(resto)==1 and resto[0] in antes, str(resto))
     # --- renomear: modal com campo
@@ -43,7 +43,7 @@ with sync_playwright() as p:
     mod().locator("input").fill("Obra Nova"); pg.keyboard.press("Enter"); pg.wait_for_timeout(1500)
     ok("renomeou", (raiz/"Obra Nova").is_dir() and not (raiz/"Obra Aberta").exists())
     # --- área privada: modal de senha
-    pg.click("#bib-mais-btn"); pg.click("#privado-btn"); pg.wait_for_timeout(400)
+    pg.evaluate("history.back()"); pg.wait_for_timeout(700); pg.click("#bib-mais-btn"); pg.click("#privado-btn"); pg.wait_for_timeout(400)
     ok("modal de senha com campo de senha", mod().locator('input[type=password]').count()==1)
     pg.screenshot(path="/tmp/claude-0/modais-senha.png")
     mod().locator("input").fill("errada"); pg.keyboard.press("Enter"); pg.wait_for_timeout(700)

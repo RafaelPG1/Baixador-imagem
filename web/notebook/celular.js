@@ -25,7 +25,8 @@ function aplicarCelular(e) {
   $('cel-nome-erro').hidden = !(e.ligado && !comNome && e.nome_erro); $('cel-nome-erro').textContent = e.nome_erro || '';
   $('cel-app-copiar').disabled = !temApp; $('cel-copiar').disabled = !temLocal;
   $('cel-cartao-app').classList.toggle('ativo', !!e.ligado && temApp); $('cel-cartao-site').classList.toggle('ativo', !!e.ligado && temLocal);
-  $('cel-app-msg').textContent = e.tailscale && !e.ligado ? 'Ligue o acesso do celular (botão acima) para gerar o QR.' : '';
+  $('cel-app-msg').textContent = '';
+  $('cel-ligado').hidden = !e.ligado;                               // desligado não há QR: caixas vazias só ocupavam a tela
   $('cel-ligar').hidden = e.ligado; $('cel-desligar').hidden = !e.ligado;
   $('cel-sem-rede').hidden = !(e.ligado && !temApp && !temLocal);
   $('cel-lembrar').checked = !!e.ligar_ao_abrir;

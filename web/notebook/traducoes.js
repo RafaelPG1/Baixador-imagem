@@ -19,7 +19,7 @@
         x.addEventListener('click', async () => { await acao('/api/traducao/cancelar-item', {rel: i.rel}, (r) => (r.onde === 'fila' ? 'Capítulo tirado da fila.' : 'Cancelando este capítulo…')); sondar(); });
         li.append(x);
       }
-      if (i.rel && i.estado === 'aguardando') {
+      if (i.rel && i.estado === 'aguardando' && !daObra.agrupado) {          // no cartão da obra há um botão só
         const x = document.createElement('button'); x.type = 'button'; x.className = 'btn pequeno principal'; x.textContent = 'Exportar / importar';
         x.title = 'Abre o texto pronto para a IA e a área para colar a tradução';
         x.addEventListener('click', () => { const f = typeof achar === 'function' ? achar(i.rel) : null; if (f) WebIA.abrir(f.obra, new Set([i.rel])); else aviso('Abra a obra na Biblioteca → Mais ações → Glossário e revisão.'); });
@@ -45,31 +45,43 @@
     return li;
   }
 
-  const SELO_OBRA = {executando: 'ativo', concluido: 'ok', erro: 'erro', ocioso: ''};
+  /* Contagem tirada da própria lista (o que se vê): o número do motor não inclui quem espera a IA, e dava "0/2" com 3 capítulos. */
+  const contar = (itens) => itens.reduce((n, i) => { const k = {pronto: 'prontos', aguardando: 'exportar', fila: 'fila', traduzindo: 'fila', falhou: 'problema', cancelado: 'problema', interrompido: 'problema'}[i.estado]; if (k) n[k]++; return n; }, {prontos: 0, exportar: 0, fila: 0, problema: 0});
+  const porNome = (a, b) => a.nome.localeCompare(b.nome, 'pt-BR', {numeric: true});
+
   /* cartão de uma obra: identificação, situação, progresso e controles só dela */
   function cartaoObra(o, itensDaObra) {
     const ativa = o.estado === 'executando', li = document.createElement('li'); li.className = 'tr-obra'; li.dataset.obra = o.obra;
+    itensDaObra = itensDaObra.slice().sort(porNome); itensDaObra.agrupado = true;
+    const n = contar(itensDaObra), total = itensDaObra.length;
     const cab = document.createElement('div'); cab.className = 'tr-obra-cab';
     const nome = document.createElement('strong'); nome.className = 'nome'; nome.textContent = o.obra; nome.title = o.obra;
     const parados = itensDaObra.filter((i) => ['interrompido', 'cancelado', 'falhou'].includes(i.estado) && i.rel).length;
     const traduzindo = itensDaObra.some((i) => i.estado === 'traduzindo');
-    const chip = document.createElement('span'); chip.className = 'au-selo ' + (parados && !ativa ? 'aviso' : SELO_OBRA[o.estado] || '');
-    chip.textContent = ativa ? (o.cancelando ? 'Cancelando…' : traduzindo ? 'Traduzindo' : 'Aguardando vaga') : parados ? `Parada (${parados})` : o.estado === 'concluido' ? 'Concluída' : o.estado === 'erro' ? 'Erro' : 'Ociosa';
-    const pct = o.estado === 'concluido' ? 100 : o.total ? Math.floor(Math.min(o.feitas, o.total) / o.total * 100) : 0;
+    const chip = document.createElement('span');
+    const [classe, texto] = ativa ? ['ativo', o.cancelando ? 'Cancelando…' : traduzindo ? (o.modo === 'web' || o.modo === 'google' ? 'Preparando' : 'Traduzindo') : 'Aguardando vaga']
+      : o.estado === 'erro' ? ['erro', 'Erro'] : parados ? ['aviso', 'Parada'] : n.exportar ? ['aviso', o.modo === 'google' ? 'Aguardando o Google' : 'Pronta para exportar'] : n.prontos ? ['ok', 'Concluída'] : ['', 'Ociosa'];
+    chip.className = 'au-selo ' + classe; chip.textContent = texto;
+    const pct = ativa ? (o.total ? Math.floor(Math.min(o.feitas, o.total) / o.total * 100) : 0) : total ? Math.floor(n.prontos / total * 100) : 0;                  // parada: só conta o que já dá para ler
     const num = document.createElement('span'); num.className = 'nota num';
-    num.textContent = `${pct}% · ${o.prontos}/${o.capitulos} capítulo(s)` + (ativa && o.eta != null ? ` · faltam ~${hms(o.eta)}` : '');
-    cab.append(nome, chip, num);
+    num.textContent = [`${total} capítulo${total === 1 ? '' : 's'}`, n.prontos && `${n.prontos} traduzido${n.prontos === 1 ? '' : 's'}`, n.exportar && `${n.exportar} para exportar`, n.fila && `${n.fila} em preparo`, n.problema && `${n.problema} parado${n.problema === 1 ? '' : 's'}`, ativa && o.eta != null && `faltam ~${hms(o.eta)}`].filter(Boolean).join(' · ');
+    cab.append(nome, chip);
     const botoes = document.createElement('span'); botoes.className = 'tr-obra-acoes';
     const botao = (rot, titulo, fn, principal) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'btn pequeno' + (principal ? ' principal' : ''); b.textContent = rot; b.title = titulo; b.addEventListener('click', fn); botoes.append(b); };
+    const espera = itensDaObra.filter((i) => i.rel && i.estado === 'aguardando');
+    if (espera.length) botao(`Exportar / importar (${espera.length})`, 'Abre os textos prontos desta obra e a área para colar a tradução', () => {
+      const f = typeof achar === 'function' ? achar(espera[0].rel) : null;
+      if (f) WebIA.abrir(f.obra, new Set(espera.map((i) => i.rel))); else aviso('Abra a obra na Biblioteca → Mais ações → Glossário e revisão.');
+    }, true);
     if (ativa) botao(o.cancelando ? 'Cancelando…' : 'Cancelar obra', `Cancela só a tradução de “${o.obra}”; as outras obras continuam`, async () => { await acao('/api/traducao/cancelar', {obra: o.obra}, () => 'Cancelando só esta obra…'); sondar(); });
-    if (!ativa && parados) botao('Retomar obra', `Volta à fila só os capítulos parados de “${o.obra}”`, async () => { try { await chamar('/api/traducao/retomar-paradas', {obra: o.obra}); document.dispatchEvent(new CustomEvent('traducao-iniciada')); } catch (x) { aviso(x.message); } sondar(); }, true);
+    if (!ativa && parados) botao('Retomar obra', `Volta à fila só os capítulos parados de “${o.obra}”`, async () => { try { await chamar('/api/traducao/retomar-paradas', {obra: o.obra}); document.dispatchEvent(new CustomEvent('traducao-iniciada')); } catch (x) { aviso(x.message); } sondar(); }, !espera.length);
     cab.append(botoes);
-    const barra = document.createElement('div'); barra.className = 'au-progresso tr-barra' + (o.estado === 'concluido' ? ' ok' : o.estado === 'erro' ? ' erro' : '');
+    const barra = document.createElement('div'); barra.className = 'au-progresso tr-barra' + (o.estado === 'erro' ? ' erro' : !ativa && pct === 100 ? ' ok' : '');
     barra.setAttribute('role', 'progressbar'); barra.setAttribute('aria-label', 'Andamento de ' + o.obra); barra.setAttribute('aria-valuenow', String(pct));
     const dentro = document.createElement('div'); dentro.className = 'tr-barra-in'; dentro.style.width = pct + '%'; barra.append(dentro);
     const lista = document.createElement('ul'); lista.className = 'tr-obra-itens';
     lista.append(...itensDaObra.map((i) => linhaItem(i, ativa, itensDaObra)));
-    li.append(cab, barra);
+    li.append(cab, num, barra);
     if (o.erro && o.estado === 'erro') { const x = document.createElement('p'); x.className = 'nota erro'; x.textContent = o.erro; li.append(x); }
     li.append(lista);
     return li;
@@ -95,6 +107,9 @@
     chip.className = 'au-selo ' + (ativo ? 'ativo' : e.estado === 'concluido' ? 'ok' : e.estado === 'erro' ? (e.erro === 'Tradução cancelada.' ? 'aviso' : 'erro') : '');
     if (travada || (!ativo && retomaveis)) chip.className = 'au-selo aviso';
     chip.textContent = travada ? `Parada (sem andamento há ${Math.round(e.sem_andamento / 60)} min)` : !ativo && retomaveis ? `Parada (${retomaveis} capítulo${retomaveis > 1 ? 's' : ''} para retomar)` : ativo ? (e.cancelando ? 'Cancelando…' : 'Em andamento') : e.estado === 'concluido' ? 'Concluída' : e.estado === 'erro' ? (e.erro === 'Tradução cancelada.' ? 'Cancelada' : 'Com erro') : 'Nenhuma tradução';
+    const nEsp = contar(itens).exportar;
+    $('tr-exportar-varias').hidden = new Set(itens.filter((i) => i.rel && i.estado === 'aguardando').map((i) => i.rel.split('/')[0])).size < 2;   // com uma obra só, o botão do cartão basta
+    $('tr-exportar-varias').textContent = `Exportar várias obras (${nEsp} capítulos)`;
     if (!algo) return;
     const dep = e.dependencias || {pronto: true};
     $('tr-aviso').hidden = !!dep.pronto; $('tr-aviso').textContent = dep.mensagem || '';
@@ -105,24 +120,29 @@
     const total = e.total || 0, feitas = Math.min(e.feitas || 0, total || e.feitas || 0);
     const pct = e.estado === 'concluido' ? 100 : total ? Math.floor(feitas / total * 100) : 0;
     $('tr-atual').textContent = ativo ? (atual ? `Traduzindo agora: ${atual.nome}${atual.etapa ? ' — ' + atual.etapa : ''}` : 'Preparando…')
-      : e.estado === 'concluido' ? (e.resumo && e.resumo.aguardando && !e.resumo.capitulos ? 'Textos prontos para a IA web.' : 'Tradução concluída.') : e.estado === 'erro' ? (e.erro === 'Tradução cancelada.' ? 'Tradução cancelada.' : 'A tradução parou.') : '';
+      : e.estado === 'concluido' ? (e.resumo && e.resumo.aguardando && !e.resumo.capitulos ? 'Textos preparados.' : 'Tradução concluída.') : e.estado === 'erro' ? (e.erro === 'Tradução cancelada.' ? 'Tradução cancelada.' : 'A tradução parou.') : '';
     const barra = $('tr-barra'); barra.setAttribute('aria-valuenow', String(pct));
     barra.className = 'au-progresso tr-barra' + (e.estado === 'concluido' ? ' ok' : e.estado === 'erro' && e.erro !== 'Tradução cancelada.' ? ' erro' : '');
     $('tr-barra-in').style.width = pct + '%';
     const fim = e.fim || e.agora, dec = Math.max(0, fim - e.inicio);
-    const partes = [`${pct}%`, `${e.prontos}/${e.capitulos} capítulo(s) prontos para ler`, `decorrido ${hms(dec)}`];
+    const n = contar(itens);
+    const partes = [`${pct}%`, `${n.prontos} de ${itens.length} capítulo(s) traduzido(s)`, n.exportar && `${n.exportar} para exportar`, ativo && e.inicio && `decorrido ${hms(dec)}`].filter(Boolean);   // sem início conhecido não há tempo decorrido
     if (ativo && e.eta != null) partes.push(`faltam cerca de ${hms(e.eta)} (estimativa pelos capítulos anteriores)`);      // histórico real; não é horário garantido
-    else if (ativo && feitas > 0 && total > feitas) partes.push(`faltam cerca de ${hms(dec * (total - feitas) / feitas)} (estimativa)`);
+    else if (ativo && e.inicio && feitas > 0 && total > feitas) partes.push(`faltam cerca de ${hms(dec * (total - feitas) / feitas)} (estimativa)`);
     const parados = itens.filter((i) => i.estado === 'interrompido').length;
     if (parados && !ativo) partes.push(`${parados} capítulo(s) interrompido(s) quando o programa foi fechado: retome ou remova abaixo`);
     $('tr-numeros').textContent = partes.join(' · ');
 
     const ul = $('tr-fila');
-    const grupos = (e.obras || []).map((o) => [o, itens.filter((i) => i.faixa === o.faixa)]).filter(([, l]) => l.length);
+    // capítulos preparados em outra sessão vêm do disco sem faixa: entram no cartão da obra deles (ou num cartão só deles)
+    const obraDe = (i) => i.obra || (i.rel || '').split('/')[0];
+    const obras = (e.obras || []).slice();
+    itens.forEach((i) => { if (i.rel && !obras.some((o) => (i.faixa ? o.faixa === i.faixa : o.obra === obraDe(i)))) obras.push({obra: obraDe(i), estado: 'ocioso'}); });
+    const grupos = e.obras ? obras.map((o) => [o, itens.filter((i) => (i.faixa ? i.faixa === o.faixa : obraDe(i) === o.obra))]).filter(([, l]) => l.length) : [];
     ul.className = 'tr-fila' + (grupos.length ? ' tr-obras' : '');
     ul.replaceChildren(...(grupos.length ? grupos.map(([o, l]) => cartaoObra(o, l)) : itens.map((i) => linhaItem(i, ativo, itens))));   // sem `obras` (servidor antigo): lista simples como antes
     const r = e.resumo;
-    $('tr-resumo').textContent = r ? `Resultado: ${r.falas} fala(s) em ${r.capitulos} capítulo(s)` + (r.revisar ? ` · ${r.revisar} a revisar` : '') + (r.erros ? ` · ${r.erros} com erro` : '') + (r.falhas && r.falhas.length ? ` · ${r.falhas.length} capítulo(s) com falha` : '') + (r.aguardando ? ` · ${r.aguardando} capítulo(s) com textos prontos para a IA web: use “Exportar / importar” na lista abaixo.` : '.') : '';
+    $('tr-resumo').textContent = r ? `Resultado: ${r.falas} fala(s) em ${r.capitulos} capítulo(s)` + (r.revisar ? ` · ${r.revisar} a revisar` : '') + (r.erros ? ` · ${r.erros} com erro` : '') + (r.falhas && r.falhas.length ? ` · ${r.falhas.length} capítulo(s) com falha` : '') + '.' : '';
     if (e.log && e.log.length) { anexarLog($('tr-log'), e.log); cursorLog = e.log_total; }
   }
 

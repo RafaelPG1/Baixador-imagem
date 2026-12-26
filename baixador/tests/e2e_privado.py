@@ -38,7 +38,7 @@ with sync_playwright() as p:
     pg.evaluate("abrirObra('Obra Secreta')"); pg.wait_for_timeout(700)
     pg.click('[aria-controls="bib-obra-mais"]'); pg.locator("#bib-obra-mais").get_by_text("Tornar pública").click(); pg.wait_for_timeout(1200)
     ok("tornar pública remove a marca", not (raiz/"Obra Secreta"/".privado").exists())
-    pg.click("#bib-mais-btn"); pg.click("#privado-btn"); pg.wait_for_timeout(1200)
+    pg.evaluate("history.back()"); pg.wait_for_timeout(700); pg.click("#bib-mais-btn"); pg.click("#privado-btn"); pg.wait_for_timeout(1200)
     ok("pública continua visível com o modo fechado", "Obra Secreta" in txt())
     ok("sem erros de JS", not erros, str(erros)); b.close()
 print("RESUMO",sum(1 for x in res if x),"/",len(res)); os._exit(0 if all(res) else 1)

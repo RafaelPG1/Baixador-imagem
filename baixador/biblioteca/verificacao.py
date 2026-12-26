@@ -454,17 +454,25 @@ def verificar(raiz: Path, so: Optional[List[str]] = None, forcar: bool = False, 
         _EXECUCAO.release()
 
 
+def _url_da_pagina(o: Dict[str, Any], reg: Dict[str, Any]) -> str:
+    """Página da obra no site: a do registros.json, a do obra.json ou a deduzida do último capítulo. "" se não há."""
+    if reg.get("site") and reg.get("obra"):
+        return str(reg["site"]) + str(reg["obra"])
+    return o.get("url") or capa.url_da_obra(o.get("ultima_url", "")) or ""
+
+
 def painel(raiz: Path) -> Dict[str, Any]:
     """O que a tela mostra: obras da biblioteca com o último resultado, filtrado pelo que a biblioteca tem AGORA (baixou? some da lista)."""
     d = ler()
     desligadas, removidas = set(d["config"]["desligadas"]), set(d["config"]["removidas"])
     saida = []
+    registros = _ler_registros(raiz)
     for o in acervo.listar(Path(raiz))["obras"]:
         if o["nome"] in removidas:
             continue
         r = d["obras"].get(o["nome"], {})
         tem = _numeros_da_biblioteca(o)
-        saida.append({"nome": o["nome"], "ligada": o["nome"] not in desligadas, "status": r.get("status", "nunca"), "t": r.get("t", 0), "erro": r.get("erro", ""),
+        saida.append({"nome": o["nome"], "url": _url_da_pagina(o, registros.get(o["nome"]) or {}), "ligada": o["nome"] not in desligadas, "status": r.get("status", "nunca"), "t": r.get("t", 0), "erro": r.get("erro", ""),
                       "novos": [c for c in r.get("novos", []) if c["numero"] not in tem], "fora": [c for c in r.get("fora", []) if c["numero"] not in tem],
                       "fora_total": max(0, r.get("fora_total", 0) - len([c for c in r.get("fora", []) if c["numero"] in tem])),
                       "total_site": r.get("total_site", 0), "ultimo_site": r.get("ultimo_site"), "primeira": r.get("primeira", False)})

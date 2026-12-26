@@ -33,13 +33,22 @@ function linhaCapitulo(obra, c) {
   return l;
 }
 
+/* só vai até a obra no site, sem baixar nada */
+function linkDaObra(o) {
+  if (!seguro(o.url)) return null;
+  const a = el('a', 'au-link au-abrir'); a.innerHTML = SVG_LINK; a.append(el('span', null, 'Abrir obra'));
+  a.href = o.url; a.target = '_blank'; a.rel = 'noopener noreferrer'; a.setAttribute('aria-label', 'Abrir a página de ' + o.nome + ' no site');
+  return a;
+}
+
 function cartaoNovos(o) {
   const c = el('article', 'au-novo'); c.dataset.cor = corDaObra(o.nome);
   const cab = el('div', 'au-novo-cab'), quem = el('div', 'au-quem');
   quem.append(el('strong', null, o.nome), el('span', 'suave', 'capítulos novos · verificada em ' + dataHora(o.t)));
   const baixar = botaoPequeno('Baixar', () => levarParaBaixar(o), 'btn pequeno principal');
   baixar.title = 'Vai para “Baixar imagens” em “Baixar tudo automaticamente”, igual ao Atualizar da Biblioteca: parte do último capítulo salvo e baixa todos os novos.';
-  cab.append(miniatura(o.nome), quem, baixar,
+  const link = linkDaObra(o);
+  cab.append(miniatura(o.nome), quem, baixar, ...(link ? [link] : []),
              botaoPequeno('Dispensar aviso', async () => { try { await chamar('/api/verificacao/dispensar', {obra: o.nome}); carregarAtualizacoes(); } catch (e) { aviso(e.message); } }));
   const lista = el('div', 'au-caps'); o.novos.forEach((n) => lista.append(linhaCapitulo(o.nome, n)));
   c.append(cab, lista);
@@ -78,7 +87,11 @@ function linhaObra(o) {
   if (e.erro) selo.title = e.erro;
   const meta = e.hora ? dataHora(e.hora) : '';
   const info = el('div', 'au-info'); info.append(selo); if (meta) info.append(el('span', 'suave', meta));
-  l.append(miniatura(o.nome), Object.assign(el('strong', 'au-nome', o.nome), {title: o.nome}), cx, info, botaoPequeno('Atualizar só esta', () => iniciarAtualizacao([o.nome])));
+  const acoes = el('div', 'au-acoes'), link = linkDaObra(o);
+  if (link) acoes.append(link);
+  const atualizar = botaoPequeno('Atualizar', () => iniciarAtualizacao([o.nome])); atualizar.setAttribute('aria-label', 'Atualizar só ' + o.nome);
+  acoes.append(atualizar);
+  l.append(miniatura(o.nome), Object.assign(el('strong', 'au-nome', o.nome), {title: o.nome}), cx, info, acoes);
   if (e.erro) l.append(el('p', 'au-erro-txt', e.erro));
   return l;
 }
@@ -87,20 +100,21 @@ function linhaObra(o) {
 let atObrasAss = '';
 function desenharObras() {
   if (!atDados) return;
-  const ass = JSON.stringify(atDados.obras.map((o) => { const e = estadoDaObra(o), b = obraDaBiblioteca(o.nome); return [o.nome, o.ligada, e.rotulo, e.hora, e.erro, b ? b.capa_v || 1 : 0]; }));
+  const obras = [...atDados.obras].sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));   // a mesma ordem da fila do servidor
+  const ass = JSON.stringify(obras.map((o) => { const e = estadoDaObra(o), b = obraDaBiblioteca(o.nome); return [o.nome, o.url, o.ligada, e.rotulo, e.hora, e.erro, b ? b.capa_v || 1 : 0]; }));
   if (ass === atObrasAss) return;
   atObrasAss = ass;
   $('at-qtd').textContent = `(${atDados.obras.filter((o) => o.ligada).length} de ${atDados.obras.length} ligadas)`;
-  $('at-obras').replaceChildren(...atDados.obras.map(linhaObra));
+  $('at-obras').replaceChildren(...obras.map(linhaObra));
 }
 
 function notificar(d) {                                  // avisa uma vez por verificação com novidades (toast sempre; aviso do navegador se a pessoa permitiu)
   const ultima = d.historico[0];
-  let visto = Number(localStorage.getItem('at-visto'));
-  if (!visto) { visto = Date.now(); localStorage.setItem('at-visto', String(visto)); }
+  let visto = Number(lerPref('at-visto'));                  // cookie: a porta do servidor muda a cada abertura e o localStorage se perdia
+  if (!visto) { visto = Date.now(); gravarPref('at-visto', String(visto)); }
   const novas = d.historico.filter((h) => h.t > visto && h.novos > 0);
   if (!novas.length) return;
-  localStorage.setItem('at-visto', String(ultima.t));
+  gravarPref('at-visto', String(ultima.t));
   const nomes = [...new Set(novas.flatMap((h) => h.obras.map((o) => o.nome)))];
   const texto = `Capítulos novos em: ${nomes.slice(0, 3).join(', ')}${nomes.length > 3 ? '…' : ''}`;
   aviso(texto);
@@ -114,7 +128,7 @@ function desenharAtualizacoes(d) {
   const rodando = !!(d.andamento && d.andamento.rodando);
   $('at-verificar').disabled = rodando; $('at-verificar').classList.toggle('rodando', rodando);
   $('at-cancelar').hidden = !rodando; if (!rodando) $('at-cancelar').disabled = false;
-  $('at-verificar-txt').textContent = rodando ? 'Verificando…' : 'Atualizar todas agora';
+  $('at-verificar-txt').textContent = rodando ? 'Verificando…' : 'Atualizar todas';
   const pct = rodando && d.andamento.total ? Math.round((d.andamento.feitas || 0) / d.andamento.total * 100) : 0;
   $('at-progresso').hidden = !rodando; $('at-prog-barra').style.width = Math.max(4, pct) + '%'; $('at-estado').classList.toggle('rodando', rodando);
   $('at-estado').textContent = rodando ? `Verificando ${d.andamento.feitas || 0} de ${d.andamento.total || 0}${d.andamento.obra ? ': ' + d.andamento.obra : ''}` : `Última atualização: ${dataHora(d.ultima)}`;
@@ -249,12 +263,12 @@ $('at-cancelar').addEventListener('click', async () => {
 });
 $('at-periodica').addEventListener('change', async () => { try { await chamar('/api/verificacao/config', {periodica: $('at-periodica').checked}); aviso($('at-periodica').checked ? 'Verificação periódica ligada.' : 'Verificação periódica desligada.'); } catch (e) { aviso(e.message); } });
 $('at-intervalo').addEventListener('change', async () => { try { await chamar('/api/verificacao/config', {intervalo_h: Number($('at-intervalo').value)}); } catch (e) { aviso(e.message); } });
-$('at-notificar').checked = localStorage.getItem('at-notificar') === '1' && 'Notification' in window && Notification.permission === 'granted';
+$('at-notificar').checked = lerPref('at-notificar') === '1' && 'Notification' in window && Notification.permission === 'granted';
 $('at-notificar').addEventListener('change', async () => {
   if ($('at-notificar').checked && 'Notification' in window && Notification.permission !== 'granted') {
     if (await Notification.requestPermission() !== 'granted') { $('at-notificar').checked = false; aviso('O navegador não permitiu avisos.'); }
   }
-  localStorage.setItem('at-notificar', $('at-notificar').checked ? '1' : '0');
+  gravarPref('at-notificar', $('at-notificar').checked ? '1' : '');
 });
 document.addEventListener('pagina', (ev) => { if (ev.detail === 'atualizacoes') carregarAtualizacoes(); });
 carregarAtualizacoes();

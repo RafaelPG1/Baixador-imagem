@@ -254,8 +254,6 @@ figure.mini .abaixo { display: block; width: 100%; border: 0; border-top: 1px so
 .bib-traduzir { display: inline-flex; align-items: center; justify-content: center; gap: 8px; font-weight: 700; color: var(--acento); border-color: var(--acento); background: color-mix(in srgb, var(--acento) 12%, var(--painel)); }
 .bib-traduzir:hover:not(:disabled) { background: color-mix(in srgb, var(--acento) 20%, var(--painel)); }
 .bib-traduzir .ic { width: 18px; height: 18px; }
-.bib-traduzir .bib-seta { width: 14px; height: 14px; opacity: .7; }
-.bib-ficha .bib-popover-largo { width: min(380px, calc(100vw - 32px)); right: auto; transform-origin: top left; }
 .bib-sel-topo, .bib-sel-acoes { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; width: 100%; }
 .bib-sel-topo strong { margin-right: auto; }
 .bib-selo { min-width: 22px; padding: 1px 7px; border-radius: 999px; background: var(--acento); color: var(--acento-texto); font-size: .78rem; line-height: 1.5; text-align: center; }
@@ -334,7 +332,7 @@ figure.mini .abaixo { display: block; width: 100%; border: 0; border-top: 1px so
 
 /* página da obra: ficha à esquerda (fixa), capítulos à direita */
 /* desktop: a ficha (capa e botões) rola com a página; só a lista de capítulos tem rolagem própria e fica fixa na tela */
-.bib-obra { --bib-topo: 128px; display: grid; grid-template-columns: 264px minmax(0, 1fr); gap: 28px 36px; align-items: start; padding-top: 4px; }
+.bib-obra { --bib-topo: 76px; display: grid; grid-template-columns: 264px minmax(0, 1fr); gap: 28px 36px; align-items: start; padding-top: 4px; }
 .bib-ficha { --cor: var(--l0); display: grid; align-content: start; gap: 14px; padding-bottom: 24px; }
 .bib-ficha[data-cor="1"], .bib-lista[data-cor="1"] { --cor: var(--l1); } .bib-ficha[data-cor="2"], .bib-lista[data-cor="2"] { --cor: var(--l2); }
 .bib-ficha[data-cor="3"], .bib-lista[data-cor="3"] { --cor: var(--l3); } .bib-ficha[data-cor="4"], .bib-lista[data-cor="4"] { --cor: var(--l4); }
@@ -350,7 +348,11 @@ figure.mini .abaixo { display: block; width: 100%; border: 0; border-top: 1px so
 .bib-ficha .bib-menu { display: grid; }
 .bib-ficha #bib-tr-menu { grid-column: 1 / -1; }
 .bib-ficha .bib-menu > .btn { width: 100%; }
-.bib-ficha .bib-popover { left: 0; right: 0; min-width: 0; }
+.bib-ficha { position: relative; z-index: 2; }                 /* o menu da ficha passa por cima da lista de capítulos */
+.bib-ficha:has(#bib-tr-painel:not([hidden])) { z-index: 50; }
+.bib-ficha .bib-popover { left: auto; right: 0; width: max-content; min-width: 230px; transform-origin: top right; }
+/* "Traduzir": janela no meio da tela; não abre para baixo nem aumenta a página */
+#bib-tr-painel { position: fixed; inset: 0; margin: auto; width: min(400px, calc(100vw - 32px)); height: fit-content; max-height: calc(100% - 32px); overflow-y: auto; z-index: 60; transform-origin: center; box-shadow: 0 0 0 100vmax rgb(0 0 0 / .55); }
 .bib-progresso { display: grid; gap: 6px; width: 100%; }
 .bib-progresso .capa-trilho { height: 6px; }
 .bib-lista { --cor: var(--l0); min-width: 0; position: sticky; top: var(--bib-topo); display: flex; flex-direction: column;
@@ -442,7 +444,7 @@ figure.mini .abaixo { display: block; width: 100%; border: 0; border-top: 1px so
 .webia-cab { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 10px 10px 10px 18px; border-bottom: 1px solid var(--borda); }
 .webia-cab h3 { margin: 0; font-size: 1.05rem; overflow-wrap: anywhere; }
 .webia-x { flex: none; width: 44px; height: 44px; padding: 0; font-size: 1.2rem; border-radius: 50%; }
-.webia-abas { display: grid; grid-template-columns: repeat(3, 1fr); border-bottom: 1px solid var(--borda); }
+.webia-abas { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; border-bottom: 1px solid var(--borda); }
 .webia-aba { min-height: 48px; font: inherit; font-weight: 600; color: var(--suave); background: none; border: 0; border-bottom: 3px solid transparent; cursor: pointer; touch-action: manipulation; }
 .webia-aba.ativa { color: var(--texto); border-bottom-color: var(--ok); }
 .webia-corpo { flex: 1; min-height: 0; overflow: auto; padding: 14px 18px 22px; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
@@ -478,10 +480,10 @@ figure.mini .abaixo { display: block; width: 100%; border: 0; border-top: 1px so
 
 /* ---- Leitura pelo celular ---- */
 .cel { display: grid; gap: 22px; padding-top: 8px; max-width: 980px; margin-inline: auto; }
-.cel-topo { display: grid; grid-template-columns: 1fr; justify-items: center; text-align: center; gap: 18px; padding-bottom: 22px; border-bottom: 1px solid var(--borda); }
-.cel-titulo h2 { margin: 0 0 6px; font-size: 1.75rem; letter-spacing: -.02em; line-height: 1.15; }
-.cel-titulo p { margin: 0 auto; color: var(--suave); max-width: 52ch; line-height: 1.5; }
-.cel-controle { display: grid; gap: 12px; justify-items: center; }
+.cel-topo { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px 28px; padding: 18px 22px; border: 1px solid var(--borda); border-radius: 18px; background: var(--painel); }
+.cel-titulo h2 { margin: 0 0 6px; font-size: 1.45rem; letter-spacing: -.02em; line-height: 1.15; }
+.cel-titulo p { margin: 0; color: var(--suave); max-width: 52ch; line-height: 1.5; }
+.cel-controle { display: grid; gap: 10px; justify-items: end; }
 .cel-estado { display: flex; align-items: center; gap: 10px; font-size: .95rem; }
 .cel-led { width: 10px; height: 10px; border-radius: 50%; background: var(--suave); opacity: .55; box-shadow: 0 0 0 4px transparent; transition: box-shadow .3s ease, background .3s ease; }
 .cel-controle[data-ligado="1"] .cel-led { background: var(--ok); opacity: 1; box-shadow: 0 0 0 4px var(--fundo-ok); }
@@ -519,9 +521,9 @@ figure.mini .abaixo { display: block; width: 100%; border: 0; border-top: 1px so
 .cel-config summary span { color: var(--suave); font-size: .85rem; }
 .cel-config[open] summary { border-bottom: 1px solid var(--borda); margin-bottom: 14px; }
 .cel-config .passos { padding-bottom: 14px; }
-.cel-seguranca { display: flex; justify-content: center; text-align: center; align-items: center; gap: 16px; flex-wrap: wrap; }
-.cel-seguranca .nota { margin: 0; max-width: 62ch; }
-@media (max-width: 760px) { .cel-cartoes { grid-template-columns: 1fr; } .cel-cartao { padding: 20px; } }
+.cel-seguranca { display: flex; justify-content: flex-end; }
+.cel-config .nota { padding-bottom: 14px; margin: 0; }
+@media (max-width: 760px) { .cel-cartoes { grid-template-columns: 1fr; } .cel-cartao { padding: 20px; } .cel-controle { justify-items: start; } }
 .linha-limite { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .linha-limite input[type=number] { width: 84px; }
 
@@ -554,12 +556,12 @@ figure.mini .abaixo { display: block; width: 100%; border: 0; border-top: 1px so
 .au-ic { width: 18px; height: 18px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 
 /* painel de controle */
-.au-painel { display: grid; gap: 16px; padding: 22px; border: 1px solid var(--borda); border-radius: 18px;
+.au-painel { display: grid; gap: 14px; padding: 18px 22px; border: 1px solid var(--borda); border-radius: 18px;
   background: linear-gradient(155deg, color-mix(in srgb, var(--acento) 10%, var(--painel)), var(--painel) 60%); }
 .au-topo { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px 28px; }
-.au-titulo { display: grid; gap: 4px; max-width: 58ch; }
+.au-titulo { display: grid; gap: 4px; min-width: 0; }
+.au-botoes { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .au-titulo h2 { font-size: 1.45rem; letter-spacing: -.015em; }
-.au-titulo p { font-size: .9rem; }
 .au-verificar { display: inline-flex; align-items: center; justify-content: center; gap: 10px; padding: 0 26px;
   box-shadow: 0 8px 20px color-mix(in srgb, var(--acento) 32%, transparent); transition: transform .16s cubic-bezier(.2, .8, .2, 1), box-shadow .16s, filter .16s; }
 .au-verificar:hover:not(:disabled) { transform: translateY(-2px); box-shadow: 0 12px 26px color-mix(in srgb, var(--acento) 42%, transparent); }
@@ -568,8 +570,6 @@ figure.mini .abaixo { display: block; width: 100%; border: 0; border-top: 1px so
 .au-verificar.rodando { opacity: 1; } .au-verificar.rodando .au-ic { animation: au-gira 1s linear infinite; }
 @keyframes au-gira { to { transform: rotate(360deg); } }
 
-.au-status { display: grid; gap: 10px; }
-.au-linha-estado { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; min-height: 32px; }
 .au-cancelar { border-color: color-mix(in srgb, var(--erro) 55%, var(--borda)); color: var(--erro); background: transparent; }
 .au-cancelar:hover:not(:disabled) { background: color-mix(in srgb, var(--erro) 14%, transparent); }
 .au-cancelar:disabled { opacity: .55; cursor: wait; }
@@ -589,8 +589,6 @@ figure.mini .abaixo { display: block; width: 100%; border: 0; border-top: 1px so
 .au-intervalo { display: inline-flex; align-items: center; gap: 8px; color: var(--suave); transition: opacity .15s; }
 .au-intervalo select { width: auto; min-height: 32px; padding: 2px 8px; font-size: .88rem; }
 .au-opcao:not(:has(#at-periodica:checked)) .au-intervalo { opacity: .5; }
-.au-info-nota { display: flex; align-items: flex-start; gap: 10px; font-size: .84rem; color: var(--suave); }
-.au-info-nota .au-ic { margin-top: 2px; width: 16px; height: 16px; }
 
 /* interruptor (checkbox) */
 .au-sw { appearance: none; -webkit-appearance: none; flex: none; position: relative; width: 38px; height: 22px; min-height: 0; margin: 0; padding: 0; cursor: pointer;
@@ -640,14 +638,16 @@ figure.mini .abaixo { display: block; width: 100%; border: 0; border-top: 1px so
 
 /* obras verificadas */
 .au-grade { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 12px; margin-top: 14px; }
-.au-item { position: relative; display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; grid-template-areas: "capa nome sw" "capa info botao"; grid-template-rows: minmax(2.6em, auto) minmax(34px, auto); align-items: center; gap: 8px 14px;
+.au-item { position: relative; display: grid; grid-template-columns: 44px minmax(0, 1fr) auto; grid-template-areas: "capa nome sw" "capa info info" "acoes acoes acoes"; grid-template-rows: minmax(2.6em, auto) minmax(34px, auto); align-items: center; gap: 8px 14px;
   padding: 12px 14px 12px 18px; overflow: hidden; border: 1px solid var(--borda); border-radius: 14px; background: var(--painel);
   transition: transform .16s cubic-bezier(.2, .8, .2, 1), border-color .16s, box-shadow .16s, opacity .16s; }
 .au-item::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: var(--cor); }
 .au-item:hover { transform: translateY(-2px); border-color: color-mix(in srgb, var(--cor) 60%, var(--borda)); box-shadow: 0 10px 26px rgb(0 0 0 / .2); }
 .au-item .au-capa { grid-area: capa; align-self: center; }
 .au-item .au-nome { grid-area: nome; align-self: start; font-size: .95rem; line-height: 1.3; overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
-.au-item > .au-sw { grid-area: sw; align-self: start; justify-self: end; } .au-item .au-info { grid-area: info; align-self: center; } .au-item > .btn { grid-area: botao; align-self: center; justify-self: end; white-space: nowrap; }
+.au-item > .au-sw { grid-area: sw; align-self: start; justify-self: end; } .au-item .au-info { grid-area: info; align-self: center; }
+.au-acoes { grid-area: acoes; align-self: end; display: flex; align-items: center; justify-content: flex-end; gap: 14px; padding-top: 8px; border-top: 1px solid var(--borda); }
+.au-acoes .au-abrir { margin-right: auto; } .au-abrir { min-height: 32px; }
 .au-info { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; font-size: .78rem; min-width: 0; }
 .au-erro-txt { grid-column: 1 / -1; font-size: .82rem; color: var(--erro); }
 .au-item.desligada { opacity: .5; } .au-item.desligada:hover { opacity: .85; }
@@ -795,3 +795,13 @@ figure.mini .abaixo { display: block; width: 100%; border: 0; border-top: 1px so
 @keyframes res-entra { from { opacity: 0; transform: translateY(12px); } }
 @media (max-width: 720px) { .bx-entrada { grid-template-columns: 1fr; } .bx-meta { grid-template-columns: 1fr; } }
 @media (prefers-reduced-motion: reduce) { #resultado { animation: none; } }
+
+/* exportação para a IA: resumo, copiar, e o resto recolhido */
+.webia-resumo { display: grid; gap: 4px; justify-items: start; }
+.webia-resumo .aviso { color: var(--aviso); }
+.webia-copiar { flex: 1 1 220px; }
+.webia-resultado { display: grid; gap: 8px; }
+.webia-mais > summary { cursor: pointer; min-height: 36px; line-height: 36px; color: var(--suave); font-weight: 600; }
+.webia-mais > .marcar { display: flex; flex-wrap: wrap; }
+.webia-mais > textarea { margin-bottom: 8px; }
+.tr-obra > .nota.num { display: block; margin: 0 0 8px; }

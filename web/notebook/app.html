@@ -64,6 +64,7 @@
           <span class="suave">capítulos</span>
         </div>
         <label class="marcar" id="linha-traduzir" hidden title="A tradução começa quando os downloads terminarem, com o motor escolhido na Biblioteca ou na aba Traduções."><input type="checkbox" id="traduzir-auto"> Traduzir ao terminar</label>
+        <label class="marcar" id="opcao-atualizar" hidden title="Parte do último capítulo salvo da obra do campo “Obra”, pula o que já está na biblioteca e baixa só os mais recentes. Se a obra ainda não existe, começa pelo endereço informado."><input type="checkbox" id="atualizar-auto"> Atualizar obra (só capítulos novos)</label>
       </div>
     </div>
 
@@ -83,6 +84,15 @@
           </label>
           <label class="campo"><span>Pasta de destino <small>(a Biblioteca mostra a pasta padrão)</small></span>
             <input type="text" id="pasta" spellcheck="false">
+          </label>
+          <label class="campo">Busca de imagens
+            <select id="modo-busca">
+              <option value="rapido" selected>Rápida e adaptativa (recomendada)</option>
+              <option value="carregamento">Cuidadosa: desce devagar e espera o “carregando” sumir</option>
+            </select>
+          </label>
+          <label class="campo"><span>Desistir após <small>(segundos sem novidade)</small></span>
+            <input type="number" id="espera" min="5" max="300" value="30">
           </label>
         </div>
         <label class="marcar"><input type="checkbox" id="bloquear-abas" checked> Fechar sozinho abas novas que o site abrir (anúncios)</label>
@@ -141,7 +151,7 @@
     </div>
     <div class="bib-acoes">
     <div class="bib-menu" id="bib-tr-menu">
-      <button type="button" id="bib-tr-btn" class="btn bib-traduzir" aria-expanded="false" aria-controls="bib-tr-painel"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 8 6 6"/><path d="m4 14 6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="m22 22-5-10-5 10"/><path d="M14 18h6"/></svg><span>Traduzir</span><span id="bib-tr-n" class="bib-selo num" hidden></span><svg class="ic bib-seta" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+      <button type="button" id="bib-tr-btn" class="btn bib-traduzir" aria-expanded="false" aria-controls="bib-tr-painel"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 8 6 6"/><path d="m4 14 6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="m22 22-5-10-5 10"/><path d="M14 18h6"/></svg><span>Traduzir</span><span id="bib-tr-n" class="bib-selo num" hidden></span></button>
       <div id="bib-tr-painel" class="bib-popover bib-popover-largo" hidden>
         <fieldset class="trad-grupo"><legend>Motor de tradução</legend>
           <div id="bib-motor" class="trad-motores" role="radiogroup" aria-label="Motor de tradução"></div>
@@ -195,38 +205,34 @@
 <section id="pg-atualizacoes" class="pagina au" role="tabpanel" aria-labelledby="aba-atualizacoes" hidden>
   <header class="au-painel">
     <div class="au-topo">
-      <div class="au-titulo"><h2>Atualizações</h2><p class="suave">“Atualizar todas agora” faz, obra por obra, o mesmo que o botão Atualizar da Biblioteca: parte do último capítulo salvo, aperta em “próximo” e baixa só os novos (usa os ajustes da aba Baixar imagens).</p></div>
-      <button type="button" id="at-verificar" class="btn principal grande au-verificar"><svg class="au-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg><span id="at-verificar-txt">Atualizar todas agora</span></button>
-    </div>
-    <div class="au-status">
-      <div class="au-linha-estado">
-        <p class="au-estado" id="at-estado" role="status"></p>
-        <button type="button" id="at-cancelar" class="btn pequeno au-cancelar" hidden title="Para agora, fecha o navegador que a verificação abriu e mantém o que já foi verificado. Nada é baixado nem apagado.">Cancelar verificação</button>
+      <div class="au-titulo"><h2>Atualizações</h2><p class="au-estado" id="at-estado" role="status"></p></div>
+      <div class="au-botoes">
+        <button type="button" id="at-cancelar" class="btn au-cancelar" hidden title="Para agora, fecha o navegador que a verificação abriu e mantém o que já foi verificado. Nada é baixado nem apagado.">Cancelar</button>
+        <button type="button" id="at-verificar" class="btn principal grande au-verificar" title="Obra por obra, em ordem alfabética: parte do último capítulo salvo e baixa só os novos (usa os ajustes da aba Baixar imagens)."><svg class="au-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg><span id="at-verificar-txt">Atualizar todas</span></button>
       </div>
-      <div class="au-progresso" id="at-progresso" hidden><i id="at-prog-barra"></i></div>
     </div>
+    <div class="au-progresso" id="at-progresso" hidden><i id="at-prog-barra"></i></div>
     <div class="au-opcoes">
-      <div class="au-opcao">
-        <label class="au-troca"><input type="checkbox" id="at-periodica" class="au-sw"><span>Verificar periodicamente</span></label>
+      <div class="au-opcao" title="Só roda enquanto o programa estiver aberto.">
+        <label class="au-troca"><input type="checkbox" id="at-periodica" class="au-sw"><span>Verificar sozinho</span></label>
         <label class="au-intervalo">a cada <select id="at-intervalo" aria-label="Intervalo da verificação periódica"><option value="1">1 hora</option><option value="3">3 horas</option><option value="6">6 horas</option><option value="12">12 horas</option><option value="24">24 horas</option></select></label>
       </div>
-      <label class="au-opcao au-troca"><input type="checkbox" id="at-notificar" class="au-sw"><span>Avisar no navegador quando houver novos</span></label>
+      <label class="au-opcao au-troca"><input type="checkbox" id="at-notificar" class="au-sw"><span>Avisar no navegador</span></label>
     </div>
-    <p class="au-info-nota"><svg class="au-ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg><span>A verificação periódica só roda enquanto o programa estiver aberto. Parte do último capítulo baixado e segue o botão de próximo capítulo do próprio site.</span></p>
   </header>
   <div id="at-geral" class="au-res" role="region" aria-label="Resultado da atualização" hidden></div>
   <div id="at-novos" class="au-novos"></div>
-  <div id="at-vazio" class="au-vazio" hidden><svg class="au-ic au-grande" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg><strong>Nenhum capítulo novo</strong><span>Use “Atualizar todas agora” para procurar e baixar. As obras sem novidades continuam listadas abaixo.</span></div>
-  <details class="au-bloco" id="at-det-obras" open><summary><strong>Obras verificadas</strong> <span class="suave" id="at-qtd"></span><button type="button" id="at-gerenciar" class="btn pequeno" title="Parar de acompanhar obras que terminaram (ou voltar a acompanhá-las). Nenhum capítulo é apagado.">Gerenciar acompanhamento</button><svg class="au-ic au-seta" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary><div id="at-obras" class="au-grade"></div></details>
+  <div id="at-vazio" class="au-vazio" hidden><svg class="au-ic au-grande" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg><strong>Nenhum capítulo novo</strong><span>Use “Atualizar todas” para procurar e baixar.</span></div>
+  <details class="au-bloco" id="at-det-obras" open><summary><strong>Suas obras</strong> <span class="suave" id="at-qtd"></span><button type="button" id="at-gerenciar" class="btn pequeno" title="Parar de acompanhar obras que terminaram (ou voltar a acompanhá-las). Nenhum capítulo é apagado.">Gerenciar</button><svg class="au-ic au-seta" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary><div id="at-obras" class="au-grade"></div></details>
   <details class="au-bloco"><summary><strong>Histórico de verificações</strong><button type="button" id="at-limpar-hist" class="btn pequeno perigo" hidden title="Apaga só a lista do histórico. Configurações, resultados atuais e capítulos novos continuam.">Limpar histórico</button><svg class="au-ic au-seta" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary><div id="at-hist" class="au-tempo"></div></details>
 </section>
 
 <section id="pg-traducoes" class="pagina au tr" role="tabpanel" aria-labelledby="aba-traducoes" hidden>
   <header class="au-painel">
     <div class="au-topo">
-      <div class="au-titulo"><h2>Traduções <span id="tr-chip" class="au-selo">Nenhuma tradução</span></h2><p class="suave">Acompanhe o que está sendo traduzido agora. Para começar uma tradução, use a Biblioteca ou a opção automática da aba Baixar.</p></div>
+      <div class="au-titulo"><h2>Traduções <span id="tr-chip" class="au-selo">Nenhuma tradução</span></h2><p class="suave">Para começar, use “Traduzir” na Biblioteca.</p></div>
       <div class="pi-acoes">
-        <button type="button" id="tr-exportar-varias" class="btn" title="Reúne os textos preparados de várias obras em uma única exportação para colar de uma vez na IA da web. A exportação de uma obra só continua na Biblioteca.">Exportar várias obras (IA na web)</button>
+        <button type="button" id="tr-exportar-varias" class="btn" hidden title="Junta os textos preparados de várias obras numa exportação só">Exportar várias obras</button>
         <button type="button" id="tr-retomar" class="btn principal" hidden title="Põe de volta na fila o que parou (interrompido, cancelado, com erro ou travado) e continua de onde parou. O que já está traduzido não é tocado nem repetido.">Retomar traduções</button>
         <button type="button" id="tr-recomecar" class="btn" hidden title="Descarta só os restos da tentativa interrompida e começa esses capítulos de novo. Traduções já concluídas continuam como estão.">Limpar interrupção e recomeçar</button>
         <button type="button" id="tr-cancelar" class="btn perigo" hidden>Cancelar tradução</button>
@@ -245,11 +251,11 @@
       <label class="nota" id="tr-modo-campo">Modo da tradução local: <select id="tr-modo" aria-label="Modo da tradução local"></select></label>
       <label class="marcar" id="tr-fundo-campo" title="Comportamento da tradução, não do leitor: o texto traduzido é escrito sobre uma faixa colorida que esconde o que sobrar do texto original."><input type="checkbox" id="tr-fundo" checked> Fundo colorido atrás do texto traduzido (vale para todas as traduções ao abrir o leitor)</label>
       <label class="marcar" id="tr-google-campo" hidden title="Só as falas que o detector marcou como suspeitas (severidade alta) passam pela revisão; o resto do texto do Google não é tocado. Precisa do Ollama e do modelo local; sem eles a revisão é pulada."><input type="checkbox" id="tr-google-ia"> Revisar com IA local só as falas suspeitas do Google (opcional, mais lento)</label>
-      <p id="tr-motor-nota" class="nota">Vale para as próximas traduções; a que está em andamento termina com o motor com que começou, e nada troca de motor sozinho. O TranslateGemma roda no Ollama, neste computador (baixe com ollama pull translategemma:4b). Os motores de nuvem recebem só o texto extraído, nunca a imagem. Por enquanto só inglês para português.</p>
+      <p id="tr-motor-nota" class="nota">Vale para as próximas traduções; a que está em andamento termina com o motor com que começou, e nada troca de motor sozinho. O TranslateGemma roda no Ollama, neste computador (baixe com ollama pull translategemma:4b). Os motores de nuvem recebem só o texto extraído, nunca a imagem.</p>
       <div class="acoes"><button type="button" id="tr-hy-verificar" class="btn">Verificar o motor escolhido</button><span id="tr-hy-status" class="nota" role="status"></span></div>
     </div>
   </details>
-  <div id="tr-vazio" class="au-vazio"><svg class="au-ic au-grande" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 8 6 0M9 4v4M6.5 8c.6 3 3 5.2 6 6.5M12 8c-.7 3.2-3.3 5.8-7 7"/><path d="m13 20 4-9 4 9M14.4 17h5.2"/></svg><strong>Nenhuma tradução em andamento</strong><span>Na Biblioteca, use “Traduzir tudo que falta” ou o botão de um capítulo. Na aba Baixar, ligue “Traduzir automaticamente após concluir os downloads”.</span></div>
+  <div id="tr-vazio" class="au-vazio"><svg class="au-ic au-grande" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 8 6 0M9 4v4M6.5 8c.6 3 3 5.2 6 6.5M12 8c-.7 3.2-3.3 5.8-7 7"/><path d="m13 20 4-9 4 9M14.4 17h5.2"/></svg><strong>Nenhuma tradução em andamento</strong><span>Na Biblioteca, use “Traduzir”. Na aba Baixar imagens, marque “Traduzir ao terminar”.</span></div>
   <div id="tr-painel" class="au-novos" hidden>
     <div class="tr-andamento">
       <p id="tr-atual" class="tr-atual" role="status"></p>
@@ -271,7 +277,7 @@
     <header class="cel-topo">
       <div class="cel-titulo">
         <h2>Leitura pelo celular</h2>
-        <p>Leia a biblioteca no celular. Ele só lê: nada é baixado, editado ou apagado por lá.</p>
+        <p>O celular só lê: nada é baixado, editado ou apagado por lá.</p>
       </div>
       <div class="cel-controle" id="cel-controle" data-ligado="0">
         <div class="cel-estado"><span class="cel-led" aria-hidden="true"></span><strong id="cel-estado-txt">Acesso desligado</strong></div>
@@ -293,7 +299,7 @@
         <div class="cel-corpo" id="cel-app-ok">
           <h3>Aplicativo Android</h3>
           <p class="cel-sub">De qualquer lugar, pelo Tailscale</p>
-          <p class="nota" id="cel-app-dica">No app, toque em Conectar e aponte a câmera para o QR (ou cole o código). O Tailscale precisa estar ligado no celular.</p>
+          <p class="nota" id="cel-app-dica">No app, toque em Conectar e leia o QR. Deixe o Tailscale ligado no celular.</p>
           <div class="cel-url"><code class="num" id="cel-app-url"></code><button type="button" id="cel-app-copiar" class="btn pequeno">Copiar código</button></div>
         </div>
       </article>
@@ -304,10 +310,10 @@
         <div class="cel-corpo" id="cel-local">
           <h3>Site no navegador</h3>
           <p class="cel-sub">Só no Wi-Fi de casa</p>
-          <p class="nota" id="cel-site-dica">O celular precisa estar no mesmo Wi-Fi do notebook. Não precisa de app nem de Tailscale. O nome do endereço não muda quando o IP do notebook muda.</p>
+          <p class="nota" id="cel-site-dica">Aponte a câmera para o QR. Não precisa de app.</p>
           <div class="cel-url"><code class="num" id="cel-url"></code><button type="button" id="cel-copiar" class="btn pequeno">Copiar endereço</button></div>
           <div class="cel-url" id="cel-ip-linha" hidden><code class="num" id="cel-url-ip"></code><button type="button" id="cel-copiar-ip" class="btn pequeno">Copiar por IP</button></div>
-          <p class="nota" id="cel-nome-dica" hidden>Se o celular não abrir o endereço com nome (alguns Androids antigos não resolvem “.local”), use o endereço por IP acima.</p>
+          <p class="nota" id="cel-nome-dica" hidden>Não abriu? Use o endereço por IP.</p>
           <p class="nota" id="cel-nome-erro" role="status" hidden></p>
         </div>
       </article>
@@ -324,10 +330,10 @@
             <button type="button" id="cel-ts-salvar" class="btn pequeno">Salvar</button>
             <button type="button" id="cel-ts-detectar" class="btn pequeno">Detectar</button></div></li>
         </ol>
+        <p class="nota">No Windows, na primeira vez, o firewall pergunta se o Python pode receber conexões: permita em “Redes privadas”.</p>
         <p id="cel-app-msg" class="msg" role="alert"></p>
       </details>
       <div class="cel-seguranca">
-        <p class="nota">No Windows, na primeira vez, o firewall pergunta se o Python pode receber conexões: permita em “Redes privadas”.</p>
         <button type="button" id="cel-trocar" class="btn pequeno perigo" title="Gera outra chave. O QR antigo e os celulares já autorizados deixam de funcionar">Trocar chave</button>
       </div>
     </div>

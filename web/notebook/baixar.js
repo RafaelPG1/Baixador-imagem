@@ -1,39 +1,12 @@
 /* Aba "Baixar imagens": abrir o site, procurar, escolher e baixar (manual ou automático). */
-let modo = 'auto', pastaEditada = false;
-const MODO_BUSCA = 'rapido', ESPERA_S = 30;     // busca rápida e adaptativa; desiste após 30 s sem novidade
+let modo = document.querySelector('input[name=modo]:checked').value, pastaEditada = false;
 let estadoManual = 'ocioso', salvandoManual = false, automaticoAtivo = false, ultimoAviso = '';
-let rodandoAuto = false, linhaFinal = '';
 
 function mensagem(texto, ok = false) {
   $('mensagem').textContent = texto || '';
   $('mensagem').className = 'msg' + (ok ? ' ok' : '');
   $('mensagem-busca').textContent = ok ? '' : (texto || '');
 }
-/* Como o automático terminou, a partir do aviso do programa e da última linha do registro. null = nada a dizer. */
-function classificarFim(aviso, linha, estado) {
-  const r = (tipo, titulo, texto) => ({tipo, titulo, texto});
-  if (/^Cancelado/.test(aviso)) return r('parou', 'Download interrompido', aviso);
-  if (/nesta execução\.?$/.test(aviso)) return r('ok', 'Não há mais capítulos', aviso);
-  if (/^Limite de/.test(aviso)) return r('ok', 'Download concluído', aviso);
-  if (estado === 'fechado' && aviso) return r('parou', 'Download interrompido', 'O navegador foi fechado. ' + aviso.replace(' O navegador continua aberto onde parou.', ''));
-  if (/último capítulo OU um erro/.test(aviso)) return r('atencao', 'Parou: pode ter acabado ou dado erro', aviso);
-  if (aviso) return r('erro', 'O download parou com erro', aviso);
-  const texto = linha.replace(/^.*?(?=Modo automático|Continuação desligada)/, '');
-  if (/^(Modo automático concluído|Continuação desligada)/.test(texto)) return r('ok', 'Download concluído', texto);
-  if (/^Modo automático( parou)?:/.test(texto)) return r('erro', 'O download parou com erro', texto.replace(/^Modo automático( parou)?:\s*/, ''));
-  if (estado === 'fechado') return r('parou', 'Download interrompido', 'O navegador foi fechado antes do fim.');
-  return null;
-}
-const TITULO_PAGINA = document.title;
-function mostrarResultado(res) {
-  if (!res) return;
-  const caixa = $('resultado');
-  caixa.className = res.tipo; caixa.setAttribute('role', res.tipo === 'erro' ? 'alert' : 'status');
-  $('res-titulo').textContent = res.titulo; $('res-texto').textContent = res.texto; caixa.hidden = false;
-  document.title = `${res.tipo === 'ok' ? '✔' : '⚠'} ${res.titulo} · ${TITULO_PAGINA}`;   // aparece na aba mesmo com a janela atrás
-}
-function fecharResultado() { $('resultado').hidden = true; document.title = TITULO_PAGINA; }
-$('res-fechar').addEventListener('click', fecharResultado);
 function nomeDe(url) {
   if (url.startsWith('(')) return 'imagem embutida';
   try {
@@ -60,35 +33,36 @@ function atualizarCaminho() { $('campo-caminho').hidden = $('navegador').value !
 $('navegador').addEventListener('change', atualizarCaminho);
 
 /* ---- modo */
-// "Parar depois de" e "Traduzir ao terminar" só fazem sentido com "Continuar…" ligado.
-function estadoLimite() {
-  const ativo = $('continuar-auto').checked;
-  $('linha-limite').hidden = $('linha-traduzir').hidden = !ativo;
+/* "Atualizar obra": só aparece com "Continuar…" desligada; ligada, bloqueia continuar e traduzir (uma só rotina por vez). */
+function opcaoAtualizar() {
+  const ligado = $('atualizar-auto').checked, continuar = $('continuar-auto').checked;
+  $('opcao-atualizar').hidden = continuar && !ligado;
+  $('linha-limite').hidden = $('linha-traduzir').hidden = !continuar;
+  $('continuar-auto').disabled = $('traduzir-auto').disabled = ligado;
+  estadoLimite(ligado);
+}
+// "Parar depois de N": só com "Continuar…" ligado; o número só com a caixa marcada. Sem a caixa, não há limite.
+function estadoLimite(bloqueado = $('atualizar-auto').checked) {
+  const ativo = $('continuar-auto').checked && !bloqueado;
   $('limitar-auto').disabled = !ativo;
   $('limite-auto').disabled = !ativo || !$('limitar-auto').checked;
 }
 function aplicarModo() {
   const manual = modo === 'manual';
   $('opcoes-continuar').hidden = manual;
-  estadoLimite();
-  $('iniciar').textContent = manual ? 'Abrir no navegador' : 'Baixar';
-  if (estadoManual === 'ocioso') $('instrucao').textContent = instrucaoOciosa();
+  opcaoAtualizar();
   atualizarBotoes();
 }
 document.querySelectorAll('input[name=modo]').forEach((r) => r.addEventListener('change', () => { modo = r.value; mensagem(''); aplicarModo(); }));
-const instrucaoOciosa = () => (modo === 'manual' ? 'Informe o endereço e clique em “Abrir no navegador”.' : 'Informe o endereço e clique em “Baixar”. O programa abre o navegador, baixa e fecha sozinho.');
 
 function atualizarBotoes() {
   const ativo = ['abrindo', 'aguardando', 'procurando'].includes(estadoManual);
   document.querySelectorAll('input[name=modo]').forEach((r) => { r.disabled = ativo; });
   $('iniciar').disabled = ativo;
   $('fechar-nav').hidden = !ativo;
+  $('procurar').disabled = estadoManual !== 'aguardando' || automaticoAtivo;
   $('cancelar-busca').hidden = estadoManual !== 'procurando';
-  $('cancelar-busca').textContent = automaticoAtivo ? 'Cancelar download' : 'Cancelar busca';
-  // procurar/próximo: modo manual, ou o automático parou e deixou o navegador aberto para você continuar à mão
-  const aMao = !automaticoAtivo && (modo === 'manual' || estadoManual === 'aguardando');
-  $('procurar').hidden = $('proximo-cap').hidden = !aMao;
-  $('procurar').disabled = $('proximo-cap').disabled = estadoManual !== 'aguardando';
+  $('proximo-cap').disabled = estadoManual !== 'aguardando' || automaticoAtivo;
   atualizarSelecao();
 }
 
@@ -98,6 +72,7 @@ const selecionadas = new Set(), vistos = new Set(), elementos = new Map();
 let itensManual = [];
 
 const INSTRUCOES = {
+  ocioso: 'Informe o endereço e clique em “Baixar”. Uma janela do navegador escolhido vai abrir.',
   abrindo: 'Abrindo o navegador…',
   aguardando: 'Navegador aberto. Faça o que for preciso nele (entrar na conta, esperar o conteúdo carregar) e clique em “Procurar imagens na página”. Dá para procurar de novo depois de trocar de página: as novas imagens são somadas à lista.',
   procurando: 'Procurando imagens… Para interromper, use “Cancelar busca”.',
@@ -175,7 +150,6 @@ function sincronizarGaleria(itens) {
   $('lista-falhas').replaceChildren();
   falhas.forEach((f) => { const li = document.createElement('li'); li.textContent = `${f.url} — ${f.erro}`; $('lista-falhas').append(li); });
   $('vazio-manual').hidden = comDados.length > 0;
-  $('secao-imagens').hidden = !itens.length;
   $('contagem-manual').textContent = comDados.length ? `(${comDados.length})` : '';
   $('abrir-pasta-manual').hidden = !comDados.some((i) => i.salva);
   $('abrir-leitor-manual').hidden = $('abrir-pasta-manual').hidden;
@@ -196,6 +170,7 @@ function atualizarSelecao() {
   $('baixar-marcadas').disabled = pendentes.length === 0 || salvandoManual || automaticoAtivo;
   $('limpar-lista').disabled = total === 0 && itensManual.length === 0;
   $('marcar-tudo').disabled = $('marcar-nada').disabled = total === 0;
+  $('secao-imagens').hidden = !(itensManual.length || (modo === 'manual' && navegadorAtivo()));
 }
 
 function aplicarManual(e) {
@@ -203,32 +178,24 @@ function aplicarManual(e) {
     exM = e.execucao; logM = 0; cvM = -1;
     $('log-manual').textContent = ''; $('galeria-manual').replaceChildren();
     elementos.clear(); selecionadas.clear(); vistos.clear(); itensManual = [];
-    linhaFinal = ''; $('secao-imagens').hidden = true;
   }
-  linhaFinal = e.log.filter((l) => /Modo automático (concluído|parou:)|Modo automático: |Continuação desligada:/.test(l) && !/Modo automático: (procurando|parou:? *$)/.test(l)).pop() || linhaFinal;
   anexarLog($('log-manual'), e.log);
   logM = e.log_total;
-  const estadoAnterior = estadoManual;
+  const terminou = automaticoAtivo && !e.automatico && !e.reiniciar;
   estadoManual = e.estado; salvandoManual = e.salvando; automaticoAtivo = !!e.automatico;
+  if (terminou) avisarFim(e);
   if (automaticoAtivo && typeof e.continuar === 'boolean' && $('continuar-auto').checked !== e.continuar) { $('continuar-auto').checked = e.continuar; estadoLimite(); }
   if (automaticoAtivo && typeof e.limite === 'number' && document.activeElement !== $('limite-auto') && document.activeElement !== $('limitar-auto')) {
     $('limitar-auto').checked = e.limite > 0; if (e.limite) $('limite-auto').value = e.limite; estadoLimite();
   }
-  if (automaticoAtivo) {
-    if (!rodandoAuto) { rodandoAuto = true; linhaFinal = ''; ultimoAviso = ''; fecharResultado(); }
-  } else if (rodandoAuto || (e.aviso && e.aviso !== ultimoAviso)) {
-    rodandoAuto = false; ultimoAviso = e.aviso;
-    mostrarResultado(classificarFim(e.aviso || '', linhaFinal, e.estado));
-  }
-  if (e.estado === 'erro' && estadoAnterior !== 'erro' && e.erro) mostrarResultado({tipo: 'erro', titulo: 'Não foi possível continuar', texto: e.erro});
+  if (e.aviso && e.aviso !== ultimoAviso) { ultimoAviso = e.aviso; mensagem(e.aviso); } else if (!e.aviso) ultimoAviso = '';
   if (navegadorAtivo() && e.pagina && e.pagina.url && (e.pagina.titulo !== paginaAtual.titulo || e.pagina.url !== paginaAtual.url)) {
     paginaAtual = e.pagina; urlLida = e.pagina.url; detectarCapitulo(e.pagina.titulo, e.pagina.url);
   }
   if (!navegadorAtivo() && paginaAtual.titulo) paginaAtual = {titulo: '', url: ''};   // sem navegador não há aba: nada da sessão anterior
   if (e.itens !== null) { sincronizarGaleria(e.itens); cvM = e.versao; }
   $('instrucao').textContent = e.estado === 'erro' && e.erro ? e.erro
-    : automaticoAtivo ? 'Baixando. O programa abre, procura, salva e fecha o navegador sozinho; não precisa clicar em nada.'
-    : e.estado === 'ocioso' ? instrucaoOciosa() : INSTRUCOES[e.estado];
+    : (automaticoAtivo ? 'Modo automático em andamento: o programa abre, procura, baixa e fecha o navegador sozinho. Não precisa clicar em nada.' : INSTRUCOES[e.estado]);
   $('estado').className = 'chip ' + (CLASSES[e.estado] || '');
   $('estado').textContent = ROTULOS[e.estado] || e.estado;
   atualizarBotoes();
@@ -237,6 +204,7 @@ function aplicarManual(e) {
 $('marcar-tudo').addEventListener('click', () => { itensManual.forEach((i) => { if (!i.erro && i.bytes > 0 && !i.salva) selecionadas.add(i.id); }); atualizarSelecao(); });
 $('marcar-nada').addEventListener('click', () => { selecionadas.clear(); atualizarSelecao(); });
 $('limpar-lista').addEventListener('click', async () => { try { await chamar('/api/manual/limpar'); selecionadas.clear(); } catch (e) { mensagem(e.message); } });
+$('atualizar-auto').addEventListener('change', opcaoAtualizar);
 const limiteValido = () => { const n = Number($('limite-auto').value); return Number.isInteger(n) && n >= 1 && n <= 300 ? n : 0; };   // 0 = inválido
 const limiteInvalido = () => $('limitar-auto').checked && !limiteValido();
 const limiteAuto = () => ($('limitar-auto').checked ? limiteValido() : 0);                  // 0 = sem limite
@@ -245,12 +213,14 @@ async function enviarContinuar() {
   if ($('continuar-auto').checked && limiteInvalido()) { mensagem('Informe de 1 a 300 capítulos.'); return; }
   try { await chamar('/api/manual/continuar', {ativo: $('continuar-auto').checked, limite: limiteAuto()}); } catch (e) { mensagem(e.message); }
 }
-$('continuar-auto').addEventListener('change', () => { estadoLimite(); enviarContinuar(); });
+$('continuar-auto').addEventListener('change', () => {
+  opcaoAtualizar(); enviarContinuar();
+});
 $('limitar-auto').addEventListener('change', () => { estadoLimite(); enviarContinuar(); });
 $('limite-auto').addEventListener('change', enviarContinuar);
 $('procurar').addEventListener('click', async () => {
   mensagem(''); $('procurar').disabled = true;
-  try { await chamar('/api/manual/procurar', {modo: MODO_BUSCA, espera: ESPERA_S, ignorar_comentarios: $('sem-comentarios').checked}); }
+  try { await chamar('/api/manual/procurar', {modo: $('modo-busca').value, espera: Number($('espera').value || 30), ignorar_comentarios: $('sem-comentarios').checked}); }
   catch (e) { mensagem(e.message); }
   atualizarJa();
 });
@@ -300,14 +270,29 @@ $('baixar-marcadas').addEventListener('click', async () => {
     }
     const r = await chamar('/api/manual/baixar', {indices: ids, pasta, ...dadosCapitulo(), meta: {...dadosCapitulo(), url: paginaAtual.url || ''}});
     ids.forEach((id) => selecionadas.delete(id));
-    mostrarResultado(r.falhas.length
-      ? {tipo: 'erro', titulo: 'Download incompleto', texto: `${r.salvos.length} imagem(ns) salva(s); ${r.falhas.length} não puderam ser salvas (veja o registro).`}
-      : {tipo: 'ok', titulo: 'Download concluído', texto: `${r.salvos.length} imagem(ns) salva(s).`});
-  } catch (e) { mostrarResultado({tipo: 'erro', titulo: 'Erro no download', texto: e.message}); }
+    const resumo = `${r.salvos.length} imagem(ns) salva(s)` + (r.falhas.length ? `; ${r.falhas.length} não puderam ser salvas (veja o registro detalhado).` : '.');
+    mensagem(resumo, r.falhas.length === 0);
+    mostrarResultado(r.falhas.length ? 'atencao' : 'ok', r.falhas.length ? 'Salvo com falhas' : 'Imagens salvas', resumo);
+  } catch (e) { mensagem(e.message); }
   atualizarSelecao();
 });
 $('abrir-leitor-manual').addEventListener('click', async () => { try { await chamar('/api/manual/abrir-leitor'); } catch (e) { mensagem(e.message); } });
 $('abrir-pasta-manual').addEventListener('click', async () => { try { await chamar('/api/manual/abrir-pasta'); } catch (e) { mensagem(e.message); } });
+
+/* ---- quadro com o resultado do download (fica até fechar) */
+function mostrarResultado(tipo, titulo, texto) {
+  $('resultado').className = tipo; $('res-titulo').textContent = titulo; $('res-texto').textContent = texto; $('resultado').hidden = false;
+}
+$('res-fechar').addEventListener('click', () => { $('resultado').hidden = true; });
+// O servidor só diz como o automático terminou pelo aviso (paradas) ou pela última linha do registro (fim normal ou erro).
+function avisarFim(e) {
+  const texto = e.aviso || [...$('log-manual').textContent.split('\n')].reverse().find((l) => /Modo automático (cancelado|parou|concluído)|Modo automático: (?!procurando)|Continuação desligada|Downloads concluídos/.test(l)) || e.erro || '';
+  const [tipo, titulo] = /^Cancelado|automático cancelado/.test(texto) ? ['parou', 'Download cancelado']
+    : /^Parei/.test(texto) ? ['atencao', 'Download parou antes do fim']
+    : e.estado === 'erro' || /parou/.test(texto.split(':')[0]) || /^Modo automático: /.test(texto) ? ['erro', 'Não foi possível baixar']
+    : texto ? ['ok', 'Download concluído'] : ['atencao', 'Download encerrado'];
+  mostrarResultado(tipo, titulo, texto || 'Veja o registro detalhado na aba Baixar imagens.');
+}
 
 /* ---- obra e capítulo: preenchidos pela aba do site (ou pelo link) e corrigíveis à mão */
 const editado = {obra: false, num: false, titulo: false};
@@ -387,8 +372,13 @@ $('url').addEventListener('input', () => {
   window.__atrasoUrl = setTimeout(() => { if (v.length > 8) { urlLida = v; detectarCapitulo('', v); } }, 400);
 });
 
+async function urlParaAtualizar(nome) {
+  nome = (nome || '').trim().toLowerCase();
+  if (!nome) return '';
+  try { const o = ((await ler('/api/biblioteca')).obras || []).find((x) => x.nome.toLowerCase() === nome); return o && o.ultima_url ? o.ultima_url : ''; } catch (_) { return ''; }
+}
 $('formulario').addEventListener('submit', async (ev) => {
-  ev.preventDefault(); mensagem(''); fecharResultado();
+  ev.preventDefault(); mensagem('');
   clearTimeout(window.__atrasoUrl);
   const enviado = normalizarUrl($('url').value);
   if (enviado && enviado !== urlLida && !(navegadorAtivo() && paginaAtual.url === enviado)) {   // link mudou desde a última leitura
@@ -399,10 +389,16 @@ $('formulario').addEventListener('submit', async (ev) => {
     if (modo === 'manual') await chamar('/api/manual/abrir', comum);
     else {
       if (!$('pasta').value.trim()) { mensagem('Informe a pasta de destino.'); $('pasta').focus(); return; }
-      if ($('continuar-auto').checked && limiteInvalido()) { mensagem('Informe de 1 a 300 capítulos para baixar.'); $('limite-auto').focus(); return; }
-      await chamar('/api/manual/automatico', {...comum, limite: limiteAuto(), pasta: $('pasta').value, espera: ESPERA_S, ignorar_comentarios: $('sem-comentarios').checked,
-        continuar: $('continuar-auto').checked, modo_busca: MODO_BUSCA, traduzir: $('traduzir-auto').checked && $('continuar-auto').checked});
-      ultimoAviso = ''; linhaFinal = '';
+      const atualizando = $('atualizar-auto').checked;
+      if (atualizando) {                                   // parte do último capítulo salvo da obra; nada do capítulo digitado é reaproveitado
+        const alvo = await urlParaAtualizar($('obra').value);
+        if (alvo) { Object.assign(comum, {url: alvo, numero: '', titulo: ''}); aviso('Atualizando a obra a partir do último capítulo salvo; o que já existe é pulado.'); }
+        else aviso('Esta obra ainda não está na biblioteca: começando pelo endereço informado.');
+      }
+      if (!atualizando && $('continuar-auto').checked && limiteInvalido()) { mensagem('Informe de 1 a 300 capítulos para baixar.'); $('limite-auto').focus(); return; }
+      await chamar('/api/manual/automatico', {...comum, limite: atualizando ? 0 : limiteAuto(), pasta: $('pasta').value, espera: Number($('espera').value || 30), ignorar_comentarios: $('sem-comentarios').checked,
+        continuar: atualizando || $('continuar-auto').checked, modo_busca: $('modo-busca').value,
+        traduzir: !atualizando && $('traduzir-auto').checked && $('continuar-auto').checked});
     }
     $('iniciar').disabled = true;
   } catch (e) { mensagem(e.message); }
@@ -438,11 +434,11 @@ async function atualizar() {
 const Baixar = {
   configuracaoNavegador: () => ({navegador: $('navegador').value, caminho: $('caminho').value, perfil: $('perfil').value, bloquear_abas: $('bloquear-abas').checked}),
   /* Os ajustes da aba Baixar que valem para qualquer "Atualizar" (uma obra ou todas): o mesmo conjunto, para os dois caminhos nunca divergirem. */
-  parametrosAtualizar: () => ({...Baixar.configuracaoNavegador(), pasta: $('pasta').value, espera: ESPERA_S, ignorar_comentarios: $('sem-comentarios').checked,
-    modo_busca: MODO_BUSCA, traduzir: $('traduzir-auto').checked}),
+  parametrosAtualizar: () => ({...Baixar.configuracaoNavegador(), pasta: $('pasta').value, espera: Number($('espera').value || 30), ignorar_comentarios: $('sem-comentarios').checked,
+    modo_busca: $('modo-busca').value, traduzir: $('traduzir-auto').checked}),
   /* "Atualizar todas": a fila do servidor repete, obra por obra, o mesmo que o botão Atualizar. `nomes` = só estas (ou null = todas as ligadas). */
   async atualizarTodas(nomes) {
-    if (!$('pasta').value.trim()) { aviso('Informe a pasta de destino (em “Ajustes”, aba Baixar imagens) para atualizar.'); return false; }
+    if (!$('pasta').value.trim()) { aviso('Informe a pasta de destino (em “Navegador e destino”, aba Baixar imagens) para atualizar.'); return false; }
     try {
       await chamar('/api/atualizacao-geral/iniciar', {...Baixar.parametrosAtualizar(), ...(nomes ? {obras: nomes} : {})});
       aviso(nomes ? `Atualizando “${nomes.join('”, “')}” pelo mesmo caminho do botão Atualizar.` : 'Atualizando todas as obras, uma por vez, pelo mesmo caminho do botão Atualizar.');
@@ -463,9 +459,9 @@ const Baixar = {
       $('url').value = urlUltimo; paginaAtual = {titulo: '', url: ''}; urlDoCapitulo = ''; urlLida = '';
       editado.obra = editado.num = editado.titulo = false; $('obra').value = nomeObra; $('cap-num').value = ''; $('cap-titulo').value = '';
       const comum = {url: urlUltimo, ...Baixar.configuracaoNavegador(), obra: nomeObra, numero: '', titulo: ''};
-      if (!$('pasta').value.trim()) { aviso('Informe a pasta de destino (em “Ajustes”) para o modo automático.'); return false; }
+      if (!$('pasta').value.trim()) { aviso('Informe a pasta de destino (em “Navegador e destino”) para o modo automático.'); return false; }
       modo = 'auto'; document.querySelector('input[name=modo][value=auto]').checked = true; aplicarModo();   // "Atualizar" sempre usa o automático, qualquer que seja o modo escolhido
-      $('continuar-auto').checked = true; $('limitar-auto').checked = false; estadoLimite();
+      $('atualizar-auto').checked = false; $('continuar-auto').checked = true; $('limitar-auto').checked = false; opcaoAtualizar();
       await chamar('/api/manual/automatico', {...comum, ...Baixar.parametrosAtualizar(), continuar: true, atualizar: true});
       aviso(`Atualizando “${nomeObra}” no modo automático: o último capítulo salvo não é baixado de novo: o programa aperta em “próximo” e baixa só os novos.`);
       atualizarJa();

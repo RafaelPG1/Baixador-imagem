@@ -61,6 +61,18 @@ function fecharMenu(voltarFoco) {
 /* se o painel não cabe embaixo do botão: abre para cima (quando há espaço) ou rola a página só o necessário para ele aparecer inteiro */
 function posicionarPainel(btn, painel) {
   painel.classList.remove('acima');
+  if (painel.id === 'bib-tr-painel') {                   // na obra abre sempre para cima (CSS): limita à altura livre entre o topo e o botão
+    painel.style.maxHeight = painel.style.bottom = '';
+    if (btn.closest('.bib-ficha')) {
+      const topo = document.querySelector('.topo'), zoom = btn.getBoundingClientRect().width / btn.offsetWidth || 1;
+      const teto = Math.max(0, topo ? topo.getBoundingClientRect().bottom : 0);
+      const acima = (btn.getBoundingClientRect().top - teto) / zoom - 16, tela = (window.innerHeight - teto) / zoom - 16;
+      painel.style.maxHeight = tela + 'px';
+      const sobra = painel.offsetHeight - acima;          // não coube acima do botão: desce por cima dele, sem passar da tela
+      if (sobra > 0) painel.style.bottom = `calc(100% + ${8 - sobra}px)`;
+      return;
+    }
+  }
   const r = painel.getBoundingClientRect(); if (r.bottom <= window.innerHeight - 8) return;
   const topo = document.querySelector('.topo'), limite = topo ? topo.getBoundingClientRect().bottom : 0;
   if (btn.getBoundingClientRect().top - 8 - r.height >= limite + 8) { painel.classList.add('acima'); return; }
@@ -348,7 +360,7 @@ function desenharObra(o) {
     }));
   }
   if (o.capitulos.length) pn.append(itemMenu('nome', 'Idioma original…', '', () => IdiomaObra.abrir(o)));
-  if (o.capitulos.length) pn.append(itemMenu('traduzir', 'Glossário e revisão…', '', () => WebIA.abrir(o, new Set(), 3)));
+  if (o.capitulos.length) pn.append(itemMenu('traduzir', 'Glossário e revisão…', '', () => WebIA.abrir(o, new Set(), 2)));
   if (o.pasta) pn.append(itemMenu('nome', o.privada ? 'Tornar pública' : 'Tornar privada', '', async () => {
     if (!o.privada && !await Dialogo.confirmar(`Tornar “${o.nome}” privada?\n\nEla some da biblioteca, da busca, da fila e do celular até você abrir o modo privado (senha no .env).`, {titulo: 'Tornar privada', ok: 'Tornar privada'})) return;
     try { await Privado.marcar(o, !o.privada); if (!o.privada) { escolhido = null; obraAberta = null; history.replaceState(null, '', urlDaObra('')); } } catch (e) { aviso(e.message); }
@@ -394,6 +406,7 @@ function desenhar() {
   if (menuReaberto) menuAberto = null;
   const focoId = document.activeElement && /^bib-(busca-cap|sel-)/.test(document.activeElement.id) ? document.activeElement.id : '';
   document.querySelector('.bib-acoes').prepend($('bib-tr-menu'));
+  document.querySelector('#pg-biblioteca .bib-barra').hidden = !!obra;          // a página da obra é uma tela própria: sem o cabeçalho e o menu da biblioteca
   $('bib-conta').textContent = bib.obras.length ? (obra ? '' : `${bib.obras.length} obra${bib.obras.length === 1 ? '' : 's'}`) : '';
   $('bib-filtro').closest('.bib-busca').hidden = !!obra || !bib.obras.length;
   const vazias = bib.obras.filter((o) => !o.capitulos.length).length;
@@ -462,6 +475,11 @@ function atualizarBotaoTodas() {                                 // o número no
   n.hidden = !total; n.textContent = total;
   b.title = total ? `${total} capítulo${total === 1 ? '' : 's'} sem tradução ${obraAberta ? 'nesta obra' : 'na biblioteca'}. Nada começa antes de você confirmar.` : 'Nada pendente. Aqui também se escolhe o motor de tradução.';
 }
+// o texto do painel muda depois de aberto (e a altura junto): reposiciona na obra, sem perder a rolagem
+function reposicionarTrad() {
+  const p = $('bib-tr-painel'); if (p.hidden || !p.closest('.bib-ficha')) return;
+  const rol = p.scrollTop; posicionarPainel($('bib-tr-btn'), p); p.scrollTop = rol;
+}
 function atualizarPainelTrad() {
   atualizarBotaoTodas();
   const web = motorComTextos(), google = (Motor.atual || {}).motor === 'google', lim = limiteRodada(), lista = pendentesDoEscopo(), n = lista.length, vai = lim ? Math.min(lim, n) : n;
@@ -482,6 +500,7 @@ function atualizarPainelTrad() {
   const b = $('trad-pendentes');
   b.textContent = !n ? 'Nada para traduzir' : google ? `Traduzir ${vai} capítulo${vai === 1 ? '' : 's'} com o Google` : web ? `Preparar ${vai} capítulo${vai === 1 ? '' : 's'} para a IA` : `Traduzir ${vai} capítulo${vai === 1 ? '' : 's'}`;
   b.disabled = !n || b.dataset.rodando === '1';
+  reposicionarTrad();
 }
 function campoLimite() {
   const c = $('bib-limite');
