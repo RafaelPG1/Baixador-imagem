@@ -95,17 +95,32 @@
     g.appendChild(t);
   }
   // O encaixe é da IMAGEM inteira: cada fala se ajusta ao formato do próprio balão e, depois, as falas se afastam para nunca se sobrepor.
+  // Em fatias: o capítulo inteiro de uma vez segurava a tela por ~250 ms (108 páginas). A 1ª fatia sai na hora; as outras, a partir da página à vista.
+  var rodada = 0, fontesNoAjuste = 0;
+  function fontesCarregadas() { var n = 0; if (document.fonts && document.fonts.forEach) document.fonts.forEach(function (f) { if (f.status === 'loaded') n++; }); return n; }
   function ajustarTudo() {
-    larguras = {};
-    var porImagem = [];
-    textos.forEach(function (x) { var k = porImagem.indexOf(x.medidas); if (k < 0) { porImagem.push(x.medidas); k = porImagem.length - 1; } (porImagem[k].itens = porImagem[k].itens || []).push(x); });
-    var referencia = window.LeitorLayout.fonteDeReferencia(textos.map(function (x) { return x.fala; }));   // letra típica do capítulo inteiro
-    porImagem.forEach(function (medidas) {
-      var itens = medidas.itens; delete medidas.itens;
-      var res = window.LeitorLayout.fitPagina(medidorDa({}), itens.map(function (x) { return { medir: medidorDa(x.fala), texto: textoDaFala(x.fala), caixa: x.fala.caixa, fonteMax: x.fala.fonteMax, perfil: x.fala.perfil }; }), medidas, { referencia: referencia });
-      itens.forEach(function (x, i) { escrever(x.g, x.fala, res[i]); });
+    larguras = {}; fontesNoAjuste = fontesCarregadas();
+    var porImagem = [], grupos = new Map();
+    textos.forEach(function (x) {
+      var p = grupos.get(x.medidas);
+      if (!p) { p = { medidas: x.medidas, itens: [], pagina: figuras.indexOf(x.g.ownerSVGElement.parentNode) }; grupos.set(x.medidas, p); porImagem.push(p); }
+      p.itens.push(x);
     });
+    var referencia = window.LeitorLayout.fonteDeReferencia(textos.map(function (x) { return x.fala; }));   // letra típica do capítulo inteiro
+    var esta = ++rodada;
+    (function fatia() {
+      if (esta !== rodada) return;                                    // começou outro ajuste: este para
+      var fim = performance.now() + 12, vista = Math.max(0, paginaAtual - 1);
+      porImagem.sort(function (a, b) { return Math.abs(a.pagina - vista) - Math.abs(b.pagina - vista); });
+      do {
+        var p = porImagem.shift(); if (!p) return;
+        var res = window.LeitorLayout.fitPagina(medidorDa({}), p.itens.map(function (x) { return { medir: medidorDa(x.fala), texto: textoDaFala(x.fala), caixa: x.fala.caixa, fonteMax: x.fala.fonteMax, perfil: x.fala.perfil }; }), p.medidas, { referencia: referencia });
+        p.itens.forEach(function (x, i) { escrever(x.g, x.fala, res[i]); });
+      } while (performance.now() < fim);
+      setTimeout(fatia, 0);
+    })();
   }
+  function reajustarPorFonte() { if (fontesCarregadas() !== fontesNoAjuste) ajustarTudo(); }   // vários avisos da mesma fonte = um ajuste só
   window.ajustarTudo = ajustarTudo;
 
   /* ---------- montagem da página a partir dos dados do capítulo ---------- */
@@ -142,7 +157,7 @@
     document.title = d.titulo;
     window.BAIXADOR_BASE = d.base;
     ajustarTudo();
-    if (document.fonts && document.fonts.load) Object.keys(ESTILOS).forEach(function (k) { document.fonts.load(cssDaFonte(ESTILOS[k])).then(ajustarTudo, function () {}); });
+    if (document.fonts && document.fonts.load) Promise.all(Object.keys(ESTILOS).map(function (k) { return document.fonts.load(cssDaFonte(ESTILOS[k])).catch(function () {}); })).then(reajustarPorFonte);
   }
 
   /* ---------- progresso lateral: um quadradinho por página; clicar leva à página; mostra o número ---------- */
@@ -386,7 +401,7 @@
     aplicarIdioma(original); window.scrollTo(0, y);
     try { localStorage.setItem(CHAVE_IDIOMA, original ? '1' : '0'); } catch (_) {}
   });
-  if (document.fonts) { if (document.fonts.ready) document.fonts.ready.then(ajustarTudo); if (document.fonts.addEventListener) document.fonts.addEventListener('loadingdone', ajustarTudo); }   // a fonte embutida chega depois do 1º cálculo
+  if (document.fonts) { if (document.fonts.ready) document.fonts.ready.then(reajustarPorFonte); if (document.fonts.addEventListener) document.fonts.addEventListener('loadingdone', reajustarPorFonte); }   // a fonte embutida chega depois do 1º cálculo
   var nomeObra = '';                                                 // preenchido quando a biblioteca responde
   function urlObra(nome) { return (tok ? '/?' + qt + '&obra=' : '/?obra=') + encodeURIComponent(nome) + (tok ? '#biblioteca' : ''); }
   livro.addEventListener('click', function () { if (nomeObra) location.href = urlObra(nomeObra); });

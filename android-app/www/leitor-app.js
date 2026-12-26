@@ -46,7 +46,9 @@
   /* HTTP nativo (sem as regras de CORS/rede local do WebView); sem o plugin novo, usa o fetch do WebView. Até 2 tentativas, só para falha de rede. */
   var semNativo = false;
   /* Dentro do quadro do app, a ponte nativa (Capacitor) fica na página de fora: o mesmo HTTP nativo vale aqui. */
-  function capacitor() { try { return window.Capacitor || (window.parent !== window && window.parent.Capacitor) || null; } catch (_) { return null; } }
+  /* A de fora vem PRIMEIRO: o quadro também tem window.Capacitor, mas o Android descarta, sem responder, chamadas que não vêm da página principal. */
+  function capacitor() { try { return (window.parent !== window && window.parent.Capacitor) || window.Capacitor || null; } catch (_) { return window.Capacitor || null; } }
+  window.__leitorApp = 'diag-2';
   async function umaVez(c, caminho, limite) {
     var C = capacitor(), S = !semNativo && C && C.Plugins && C.Plugins.SalvarZip;
     if (S) {

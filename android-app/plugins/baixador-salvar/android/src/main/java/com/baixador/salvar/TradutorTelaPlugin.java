@@ -60,6 +60,7 @@ public class TradutorTelaPlugin extends Plugin {
     @PluginMethod
     public void estado(final PluginCall call) {
         JSObject r = new JSObject();
+        r.put("versao", "diag-2");
         r.put("etapa", etapa);
         r.put("trilha", trilha.toString());
         call.resolve(r);
@@ -73,10 +74,10 @@ public class TradutorTelaPlugin extends Plugin {
             call.reject("Pedido de tradução inválido.");
             return;
         }
+        trilha.setLength(0);
+        desde = System.currentTimeMillis();
         marcar("Java recebeu o pedido (" + imagem.length() / 1024 + " KB)");
         fila.execute(() -> {
-            trilha.setLength(0);
-            desde = System.currentTimeMillis();
             Bitmap bitmap = null;
             try {
                 marcar("abrir a imagem");

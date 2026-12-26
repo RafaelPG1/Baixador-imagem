@@ -20,11 +20,16 @@
       return w > 0 && h > 0 && w * h > 0.25 * Math.min(b.w * b.h, c.width * c.height);
     });
   }
-  if (typeof module !== 'undefined') { module.exports = { naPagina: naPagina, coberto: coberto }; return; }
+  /* O leitor roda num quadro dentro do app. O Capacitor injeta window.Capacitor também no quadro, mas o Android só aceita
+     chamadas da página principal (MessageHandler: "Plugin execution is allowed in Main Frame only") e descarta as outras sem
+     responder. Por isso a ponte da página de FORA vem primeiro (sem quadro, parent é a própria janela). */
+  function ponte(janela, nome) {
+    function de(j) { try { return (j && j.Capacitor && j.Capacitor.Plugins && j.Capacitor.Plugins[nome]) || null; } catch (_) { return null; } }
+    return de(janela.parent) || de(janela);
+  }
+  if (typeof module !== 'undefined') { module.exports = { naPagina: naPagina, coberto: coberto, ponte: ponte }; return; }
 
-  /* o leitor roda num quadro: a ponte com o plugin pode estar só na página de fora */
-  function plugin(j) { try { return (j.Capacitor && j.Capacitor.Plugins && j.Capacitor.Plugins.TradutorTela) || null; } catch (_) { return null; } }
-  var nativo = plugin(global) || plugin(global.parent);
+  var VERSAO = 'diag-2', nativo = ponte(global, 'TradutorTela');
   var coluna = document.getElementById('coluna'), principal = document.getElementById('paginas');
   if (!nativo || !coluna || !principal) return;
 
@@ -50,7 +55,7 @@
   /* ---------- diagnóstico: o que aconteceu em cada etapa, para conferir no aparelho (sem texto das obras) ---------- */
   var passos = [], zero = Date.now();
   function passo(x) { passos.push((Date.now() - zero) + ' ms  ' + x); if (passos.length > 60) passos.shift(); }
-  var rolagem = { quadros: 0, lentos: 0, travados: 0, pior: 0, tarefas: 0, piorTarefa: 0 }, ultimoQuadro = 0, ultimaRolagem = 0;
+  var rolagem = { quadros: 0, lentos: 0, travados: 0, pior: 0, tarefas: 0, piorTarefa: 0, lista: [] }, ultimoQuadro = 0, ultimaRolagem = 0;
   function quadro(agora) {
     var d = agora - ultimoQuadro; ultimoQuadro = agora;
     rolagem.quadros++; if (d > 34) rolagem.lentos++; if (d > 100) rolagem.travados++; if (d > rolagem.pior) rolagem.pior = d;
@@ -61,7 +66,11 @@
     if (!ultimoQuadro) { ultimoQuadro = performance.now(); global.requestAnimationFrame(quadro); }
   }, { passive: true });
   try {
-    new PerformanceObserver(function (l) { l.getEntries().forEach(function (e) { rolagem.tarefas++; if (e.duration > rolagem.piorTarefa) rolagem.piorTarefa = e.duration; }); }).observe({ entryTypes: ['longtask'] });
+    new PerformanceObserver(function (l) { l.getEntries().forEach(function (e) {
+      rolagem.tarefas++; if (e.duration > rolagem.piorTarefa) rolagem.piorTarefa = e.duration;
+      /* quando e se foi rolando: separa o travamento da abertura do travamento da rolagem */
+      rolagem.lista.push(Math.round(e.startTime / 1000) + 's:' + Math.round(e.duration) + 'ms' + (Date.now() - ultimaRolagem < 200 ? ' (rolando)' : '')); if (rolagem.lista.length > 12) rolagem.lista.shift();
+    }); }).observe({ entryTypes: ['longtask'] });
   } catch (_) {}
   function comPrazo(promessa, ms) {
     return new Promise(function (ok, falha) {
@@ -71,17 +80,18 @@
   }
   async function diagnostico() {
     var nativoDiz;
-    try { var e = await comPrazo(nativo.estado(), 3000); nativoDiz = 'etapa atual: ' + e.etapa + '\n' + e.trilha; }
+    try { var e = await comPrazo(nativo.estado(), 3000); nativoDiz = 'versão do APK: ' + (e.versao || 'antiga') + '; etapa atual: ' + e.etapa + '\n' + e.trilha; }
     catch (erro) { nativoDiz = 'o Android não respondeu ao pedido de estado: ' + (erro && erro.message); }
     var imgs = [].slice.call(principal.querySelectorAll('figure img:not(.patch)')), prontas = imgs.filter(function (i) { return i.complete && i.naturalWidth; });
     var mp = prontas.map(function (i) { return i.naturalWidth * i.naturalHeight / 1e6; });
     var camada = principal.querySelector('.tela-svg rect'), r = camada && camada.getBoundingClientRect();
-    var texto = ['DIAGNÓSTICO diag-1  ' + new Date().toLocaleString('pt-BR'), navigator.userAgent, '', '--- leitor (JavaScript) ---', passos.join('\n'), '', '--- Android (Java) ---', nativoDiz, '',
+    var texto = ['DIAGNÓSTICO ' + VERSAO + '  ' + new Date().toLocaleString('pt-BR'), navigator.userAgent,
+      'ponte: ' + (global.parent !== global && ponte({ parent: global.parent }, 'TradutorTela') ? 'página de fora' : 'própria janela') + '; leitor-app ' + (global.__leitorApp || 'antigo'), '', '--- leitor (JavaScript) ---', passos.join('\n'), '', '--- Android (Java) ---', nativoDiz, '',
       '--- na tela ---', 'caixas desenhadas: ' + principal.querySelectorAll('.tela-svg rect').length + (r ? '; 1ª em x=' + Math.round(r.x) + ' y=' + Math.round(r.y) + ' ' + Math.round(r.width) + 'x' + Math.round(r.height) : ''), '',
       '--- rolagem (desde que o capítulo abriu) ---', 'quadros ' + rolagem.quadros + '; acima de 34 ms: ' + rolagem.lentos + '; acima de 100 ms: ' + rolagem.travados + '; pior ' + Math.round(rolagem.pior) + ' ms',
-      'tarefas longas ' + rolagem.tarefas + '; pior ' + Math.round(rolagem.piorTarefa) + ' ms',
+      'tarefas longas ' + rolagem.tarefas + '; pior ' + Math.round(rolagem.piorTarefa) + ' ms', 'últimas (tempo desde a abertura): ' + (rolagem.lista.join(', ') || 'nenhuma'),
       'imagens ' + prontas.length + '/' + imgs.length + ' carregadas; soma ' + Math.round(mp.reduce(function (a, b) { return a + b; }, 0)) + ' MP; maior ' + (mp.length ? Math.max.apply(null, mp).toFixed(1) : 0) + ' MP',
-      'carregamento: ' + JSON.stringify(global.__imagens || 'leitor-app antigo')].join('\n');
+      'imagens do notebook: ' + (global.__imagens ? JSON.stringify(global.__imagens) : 'nenhuma (capítulo baixado)')].join('\n');
     var antigo = document.getElementById('tela-diag'); if (antigo) antigo.remove();
     var p = document.createElement('div'); p.id = 'tela-diag';
     p.innerHTML = '<textarea readonly></textarea><button type="button">Copiar</button><button type="button">Fechar</button>';
@@ -109,16 +119,6 @@
     return { tela: tela, trechos: trechos, s: s };
   }
 
-  /* toBlob comprime fora da linha principal (toDataURL travava a rolagem) */
-  function paraBase64(tela) {
-    return new Promise(function (ok, falha) {
-      tela.toBlob(function (blob) {
-        if (!blob) { falha(new Error('Não consegui preparar a imagem.')); return; }
-        var leitor = new FileReader(); leitor.onload = function () { ok(String(leitor.result).split(',')[1]); }; leitor.onerror = function () { falha(leitor.error); }; leitor.readAsDataURL(blob);
-      }, 'image/jpeg', 0.9);
-    });
-  }
-
   async function traduzirTela() {
     barra.hidden = false; botao.setAttribute('aria-pressed', 'true');
     if (ocupado) return;
@@ -128,8 +128,13 @@
       var foto = fotografar();
       if (!foto.trechos.length) { aviso.textContent = 'A página ainda está carregando'; return; }
       passo('foto ' + foto.tela.width + 'x' + foto.tela.height + ' de ' + foto.trechos.length + ' página(s)');
-      var dados = await comPrazo(paraBase64(foto.tela), 20000); foto.tela.width = foto.tela.height = 0;
-      passo('JPEG pronto, ' + Math.round(dados.length / 1024) + ' KB; chamando o Android');
+      /* toDataURL, não toBlob: o Chromium codifica o toBlob em tempo ocioso e no aparelho isso levou 5,5 s */
+      var dados = foto.tela.toDataURL('image/jpeg', 0.9).split(',')[1]; foto.tela.width = foto.tela.height = 0;
+      if (!dados) throw new Error('Não consegui preparar a imagem.');
+      passo('JPEG pronto, ' + Math.round(dados.length / 1024) + ' KB; testando a ponte com o Android');
+      /* resposta imediata (não passa pela fila do OCR): sem ela a chamada não chega ao Java e esperar não adianta */
+      var ola = await comPrazo(nativo.estado(), 3000).catch(function (e) { throw new Error('A ponte com o Android não responde: ' + e.message); });
+      passo('Android respondeu (versão ' + (ola.versao || 'antiga') + '); enviando a imagem');
       relogio = setInterval(function () {                     // a etapa real do Android na barra, com o tempo
         comPrazo(nativo.estado(), 3000).then(function (e) { if (relogio && g === geracao) aviso.textContent = e.etapa + ' (' + Math.round((Date.now() - inicio) / 1000) + ' s)'; },
           function () { if (relogio && g === geracao) aviso.textContent = 'Android não responde (' + Math.round((Date.now() - inicio) / 1000) + ' s)'; });
