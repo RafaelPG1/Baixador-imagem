@@ -22,6 +22,7 @@ figure .patch { position: absolute; inset: 0; width: 100%; height: 100%; pointer
 
 /* ---- controles flutuantes (escondidos até dar dois cliques na leitura) e barra de progresso lateral */
 body { overflow-x: hidden; }                       /* texto que passa da caixa (tamanho mínimo) nunca cria rolagem para os lados */
+html { touch-action: pan-x pan-y; }        /* dois dedos fora das páginas também não ampliam o navegador */
 main { touch-action: pan-y; }                      /* o navegador só rola na vertical; zoom de dois dedos e arrasto lateral (com zoom) são do leitor.js; sem zoom de toque duplo (esse gesto abre os botões) */
 figure { -webkit-user-select: none; user-select: none; -webkit-tap-highlight-color: transparent; }
 #flutuantes[hidden], #painel-lista[hidden] { display: none; }
@@ -97,17 +98,11 @@ body.original .patch, body.original .tr-svg { visibility: hidden; }
    Com o zoom do navegador reduzido (ex.: 33% para ver as páginas pequenas), tudo encolhe junto. O leitor.js mede o zoom (--ui = 1/devicePixelRatio
    quando < 1) e a INTERFACE compensa com `zoom`: botões, painéis, números, avisos e textos ficam no tamanho normal; as páginas (main) não são
    tocadas e continuam na escala escolhida. Sem zoom reduzido, --ui = 1 e nada muda. Valores em vw/vh dentro da interface são divididos por --ui. */
-#pq-num, #retomado, #progresso, #navcap, #fim, .vazio { zoom: var(--ui, 1); }
+#pq-num, #progresso, #navcap, #fim, .vazio { zoom: var(--ui, 1); }
 /* Botões laterais (.fl: pílula, coluna e painéis): acompanham o zoom do navegador, mas nunca ficam abaixo de 75% do tamanho normal (--ui-bt). */
 .fl { zoom: var(--ui-bt, 1); }
 #painel-lista { width: min(300px, calc((100vw - 96px) / var(--ui-bt, 1))); }
 #painel-lista { max-height: calc(72vh / var(--ui-bt, 1)); }
-#retomado { max-width: calc((100vw - 32px) / var(--ui, 1)); }
-
-/* ---- aviso de leitura retomada */
-#retomado { position: fixed; z-index: 30; left: 50%; bottom: max(16px, env(safe-area-inset-bottom)); transform: translateX(-50%); max-width: calc(100vw - 32px); padding: 10px 14px;
-  border-radius: 10px; color: #e7ebf1; background: rgba(33, 37, 44, .96); border: 1px solid rgba(255,255,255,.14); box-shadow: 0 6px 22px rgba(0,0,0,.4); font-size: .9rem; }
-#retomado button { margin-left: 8px; min-height: 36px; padding: 0 12px; border: 0; border-radius: 8px; background: var(--linha); color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
 
 /* ---- zoom da leitura: dois botões fixos no canto inferior direito, discretos até receberem o ponteiro ou o foco */
 #zoom { position: fixed; z-index: 19; right: max(12px, env(safe-area-inset-right)); bottom: max(12px, env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 6px; zoom: var(--ui-bt, 1);

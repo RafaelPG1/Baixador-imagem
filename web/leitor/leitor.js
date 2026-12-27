@@ -7,8 +7,8 @@
   var metaToken = document.querySelector('meta[name=baixador-token]');
   var tok = metaToken ? metaToken.content : '';                       // só o notebook tem token; o celular usa o cookie da chave
   var qt = tok ? 't=' + encodeURIComponent(tok) : '';
-  // Botões de zoom: só na leitura do notebook (Leitura Web e celular usam a pinça).
-  if (!tok) { var zc = document.getElementById('zoom'); if (zc) zc.remove(); }
+  // Botões de zoom: no notebook e em qualquer computador; no celular (toque) vale a pinça.
+  if (!tok && matchMedia('(pointer: coarse)').matches) { var zc = document.getElementById('zoom'); if (zc) zc.remove(); }
   // Leitura Web/celular: o endereço da barra leva a chave de acesso, para copiar e colar em outra aba ou aparelho da mesma rede funcionar.
   var metaChave = document.querySelector('meta[name=baixador-chave]');
   if (!tok && metaChave && metaChave.content && !params.get('k')) { try { history.replaceState(null, '', location.pathname + location.search + (location.search ? '&' : '?') + 'k=' + encodeURIComponent(metaChave.content)); } catch (e) {} }
@@ -352,11 +352,11 @@
   /* Botões de zoom (+ / −): mesmo mecanismo da pinça, centrado na tela, em passos de 25%, de 25% a 400%. */
   var zMais = $('zoom-mais'), zMenos = $('zoom-menos'), PASSO_ZOOM = 0.25;     // (sem os botões fora do notebook: zMais/zMenos nulos)
   function estadoZoom() { if (!zMais) return; var z = Math.round(zoom * 100); zMais.setAttribute('aria-disabled', String(zoom >= ZOOM_MAX - 0.001)); zMenos.setAttribute('aria-disabled', String(zoom <= ZOOM_MIN + 0.001)); zMais.title = 'Aumentar o zoom (' + z + '%)'; zMenos.title = 'Diminuir o zoom (' + z + '%)'; }
-  function passoZoom(sinal) {
+  function passoZoom(sinal, mx, my) {
     medirBase();
     var alvo = Math.round((zoom + sinal * PASSO_ZOOM) / PASSO_ZOOM) * PASSO_ZOOM;
     alvo = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, alvo));
-    if (alvo !== zoom) aplicarZoom(alvo, largTela() / 2, innerHeight / 2);
+    if (alvo !== zoom) aplicarZoom(alvo, mx === undefined ? largTela() / 2 : mx, my === undefined ? innerHeight / 2 : my);
     estadoZoom();
   }
   if (zMais) { zMais.addEventListener('click', function () { passoZoom(1); }); zMenos.addEventListener('click', function () { passoZoom(-1); }); }
@@ -368,6 +368,26 @@
     var dx = e.shiftKey && !e.deltaX ? e.deltaY : e.deltaX; if (!dx) return;
     e.preventDefault(); deslocar(dx);
   }, { passive: false });
+  /* O zoom do NAVEGADOR (Ctrl + roda, pinça do touchpad, Ctrl + / − / 0) vira o zoom da leitura. O menu do navegador não dá para interceptar. */
+  var rodaZoom = 0;
+  window.addEventListener('wheel', function (e) {
+    if (!e.ctrlKey && !e.metaKey) return;
+    e.preventDefault();
+    rodaZoom += e.deltaY * (e.deltaMode === 1 ? 33 : 1);              // Firefox conta em linhas; o touchpad manda vários pedaços pequenos
+    if (Math.abs(rodaZoom) < 50) return;
+    var sinal = rodaZoom < 0 ? 1 : -1; rodaZoom = 0;
+    if (relCanonico) passoZoom(sinal, e.clientX, e.clientY);
+  }, { passive: false });
+  window.addEventListener('keydown', function (e) {
+    if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+    var sinal = e.key === '+' || e.key === '=' ? 1 : e.key === '-' || e.key === '_' ? -1 : 0;
+    if (!sinal && e.key !== '0') return;
+    e.preventDefault();
+    if (!relCanonico) return;
+    if (sinal) passoZoom(sinal);
+    else if (zoom !== 1) { medirBase(); aplicarZoom(1, largTela() / 2, innerHeight / 2); }
+  });
+  ['gesturestart', 'gesturechange'].forEach(function (ev) { document.addEventListener(ev, function (e) { e.preventDefault(); }, { passive: false }); });   // Safari
   var arrastoMouse = null;
   principal.addEventListener('pointerdown', function (e) { if (e.pointerType === 'mouse' && e.button === 0 && zoom > 1) { arrastoMouse = e.clientX; principal.style.cursor = 'grabbing'; } });
   window.addEventListener('pointermove', function (e) { if (arrastoMouse === null || e.pointerType !== 'mouse') return; deslocar(arrastoMouse - e.clientX); arrastoMouse = e.clientX; });
@@ -505,12 +525,6 @@
 
   var usouRolagem = false;
   ['wheel', 'touchstart', 'keydown'].forEach(function (ev) { window.addEventListener(ev, function () { usouRolagem = true; }, { passive: true, once: true }); });
-  function aviso(texto, acao, rotulo) {
-    var n = document.createElement('div'); n.id = 'retomado'; n.setAttribute('role', 'status');
-    n.append(document.createTextNode(texto + ' '));
-    if (acao) { var b = document.createElement('button'); b.type = 'button'; b.textContent = rotulo; b.addEventListener('click', function () { acao(); n.remove(); }); n.append(b); }
-    document.body.append(n); setTimeout(function () { n.remove(); }, 8000);
-  }
   function irParaPosicao(pos) {
     var fig = figuras[pos.p - 1]; if (!fig) return;
     var r = fig.getBoundingClientRect();
@@ -525,7 +539,6 @@
     principal.addEventListener('load', function () { if (++tentativas < 400) aplicar(); }, true);   // imagens carregando mudam a altura: reajusta até a pessoa rolar
     window.addEventListener('load', aplicar);
     setTimeout(function () { usouRolagem = true; }, 6000);
-    aviso('Retomado na página ' + pos.p + ' de ' + pos.n + '.', function () { usouRolagem = true; window.scrollTo(0, 0); }, 'Começar do início');
   }
   function irParaPaginaPedida() {                                    // ?pagina=N (vem da pesquisa): abre direto na página da fala
     var n = parseInt(params.get('pagina'), 10); if (!(n >= 1) || !figuras[n - 1]) return;

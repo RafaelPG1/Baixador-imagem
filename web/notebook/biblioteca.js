@@ -499,7 +499,7 @@ function atualizarPainelTrad() {
   }
   const b = $('trad-pendentes');
   b.textContent = !n ? 'Nada para traduzir' : google ? `Traduzir ${vai} capítulo${vai === 1 ? '' : 's'} com o Google` : web ? `Preparar ${vai} capítulo${vai === 1 ? '' : 's'} para a IA` : `Traduzir ${vai} capítulo${vai === 1 ? '' : 's'}`;
-  b.disabled = !n || b.dataset.rodando === '1';
+  b.disabled = !n;                                              // outra obra em andamento não bloqueia: cada obra tem a sua fila
   reposicionarTrad();
 }
 function campoLimite() {
@@ -525,7 +525,7 @@ async function sondarTraducao() {
   const dep = e.dependencias || {pronto: true};
   $('trad-aviso').hidden = !!dep.pronto; $('trad-aviso').textContent = dep.mensagem || '';
   const rodando = e.estado === 'executando';
-  $('trad-pendentes').dataset.rodando = rodando ? '1' : ''; atualizarPainelTrad();
+  atualizarPainelTrad();
 
   $('bib-tr-btn').classList.toggle('ativo', rodando);
 
