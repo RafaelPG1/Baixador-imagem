@@ -152,8 +152,7 @@
       principal.appendChild(fig);
     });
     figuras = [].slice.call(principal.querySelectorAll('figure'));
-    var fim = document.createElement('p'); fim.className = 'fim';
-    fim.textContent = 'Fim de “' + d.titulo + '” — ' + d.imagens.length + ' imagem(ns).';
+    var fim = document.createElement('p'); fim.className = 'fim'; fim.textContent = 'Fim do capítulo';   // some quando o cartão com os botões aparece
     $('fim').appendChild(fim);
     document.title = d.titulo;
     window.BAIXADOR_BASE = d.base;
@@ -420,6 +419,15 @@
     if (numero(atual) !== null && ultimo) return { atual: String(atual.numero), total: String(ultimo.numero) };
     return { atual: String(i + 1), total: String(obra.capitulos.length) };
   }
+  var ICONE = { antes: 'M15 6l-6 6 6 6', depois: 'M9 6l6 6-6 6', lista: 'M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01', livro: 'M2 5c3-1 6-1 10 1 4-2 7-2 10-1v14c-3-1-6-1-10 1-4-2-7-2-10-1zM12 6v14' };
+  function nomeCurto(c, prefixo) { return numero(c) !== null ? prefixo + c.numero : (c.rotulo || c.rel); }
+  function botaoFim(texto, antes, depois, destino) {                  // link quando há destino; sem destino é botão (o "desligado" fica apagado)
+    var el = document.createElement(destino ? 'a' : 'button'), t = document.createElement('span');
+    function icone(d) { if (!d) return; var s = elSvg('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }); s.appendChild(elSvg('path', { d: d })); el.appendChild(s); }
+    if (destino) el.href = destino; else { el.type = 'button'; if (texto === 'Último capítulo' || texto === 'Anterior') el.disabled = true; }
+    t.textContent = texto; icone(antes); el.appendChild(t); icone(depois);
+    return el;
+  }
   function desenharObra(obra, i) {
     var pos = posicao(obra, i), el = $('cap-pos'); el.textContent = '';
     var b = document.createElement('b'); b.textContent = pos.atual; var de = document.createElement('i'); de.textContent = '/' + pos.total;
@@ -434,12 +442,16 @@
       else a.href = href(c);
       li.appendChild(a); ul.appendChild(li);
     }
-    var nav = $('navcap'); nav.textContent = '';
-    var voltar = document.createElement('a'); voltar.textContent = '‹ Obra'; voltar.title = 'Voltar para a página da obra'; voltar.href = urlObra(obra.nome);
-    var prox = obra.capitulos[i + 1], seguinte = document.createElement('a');
-    if (prox) { seguinte.textContent = 'Próximo ›'; seguinte.className = 'principal'; seguinte.href = href(prox); seguinte.title = prox.rotulo || ''; }
-    else { seguinte.textContent = 'Último capítulo'; seguinte.setAttribute('aria-disabled', 'true'); }
-    nav.append(voltar, seguinte);
+    var nav = $('navcap'), ant = obra.capitulos[i - 1], prox = obra.capitulos[i + 1]; nav.textContent = '';
+    var rotulo = document.createElement('p'); rotulo.textContent = 'Fim do capítulo' + (numero(obra.capitulos[i]) !== null ? ' ' + obra.capitulos[i].numero : '');
+    var seguinte = botaoFim(prox ? 'Próximo: ' + nomeCurto(prox, 'Capítulo ') : 'Último capítulo', null, prox ? ICONE.depois : null, prox ? href(prox) : null);
+    seguinte.className = 'principal';
+    var capitulos = botaoFim('Capítulos', ICONE.lista);
+    capitulos.addEventListener('click', function (ev) { ev.stopPropagation(); flut.hidden = false; if (painel.hidden) botaoLista.click(); });
+    var linha = document.createElement('div');
+    linha.append(botaoFim(ant ? nomeCurto(ant, 'Cap. ') : 'Anterior', ICONE.antes, null, ant ? href(ant) : null), capitulos, botaoFim('Ver a obra', ICONE.livro, null, urlObra(obra.nome)));
+    nav.append(rotulo, seguinte, linha);
+    $('fim').hidden = true;
     nav.hidden = false;
   }
   function carregarObra() {

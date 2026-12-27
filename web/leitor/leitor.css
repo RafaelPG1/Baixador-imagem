@@ -70,13 +70,26 @@ body.original .patch, body.original .tr-svg { visibility: hidden; }
   font-weight: 700; font-size: .85rem; font-variant-numeric: tabular-nums; color: #e7ebf1; background: rgba(33, 37, 44, .96); border: 1px solid rgba(255,255,255,.14);
   box-shadow: 0 4px 14px rgba(0,0,0,.35); white-space: nowrap; }
 #pq-num[hidden] { display: none; }
-body.numeros .fim { padding: 40px 16px 24px; text-align: center; color: var(--suave); }
-.navcap { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; padding: 0 16px 96px; }
-.navcap a { display: inline-flex; align-items: center; min-height: 44px; padding: 0 14px; border: 1px solid var(--borda); border-radius: 8px;
-  background: transparent; color: var(--texto); font-size: .9rem; font-weight: 600; text-decoration: none; }
-.navcap a:hover { background: var(--painel); }
-.navcap a.principal { background: var(--linha); border-color: transparent; color: #fff; }
-.navcap [aria-disabled=true] { opacity: .45; pointer-events: none; }
+/* ---- fim do capítulo: um cartão com o rótulo, o próximo e três atalhos */
+.fim { margin: 0; padding: 32px 16px; text-align: center; color: var(--suave); }
+.navcap { display: flex; flex-direction: column; gap: 14px; max-width: 610px; margin: 24px auto 96px; padding: 24px 24px 22px; border: 1px solid var(--borda); border-radius: 14px;
+  background: radial-gradient(70% 90% at 50% 0, rgba(47, 111, 220, .28), transparent 75%), #0d1219; width: calc(100% - 32px); }
+.navcap[hidden] { display: none; }
+.navcap p { margin: 0 0 2px; text-align: center; color: var(--suave); font: 700 .68rem/1.4 ui-monospace, "Cascadia Mono", Menlo, monospace; letter-spacing: .2em; text-transform: uppercase; }
+.navcap div { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.navcap a, .navcap button { display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 44px; padding: 0 8px; border: 1px solid var(--borda); border-radius: 8px;
+  background: var(--painel); color: var(--texto); font: inherit; font-size: .82rem; font-weight: 700; text-decoration: none; cursor: pointer; }
+.navcap span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.navcap svg { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.navcap a:hover, .navcap button:hover { border-color: var(--acento); }
+.navcap .principal { min-height: 56px; background: var(--linha); border-color: transparent; color: #fff; font-size: 1rem; box-shadow: 0 8px 24px rgba(47, 111, 220, .35); }
+.navcap a.principal:hover { filter: brightness(1.1); }
+.navcap button:disabled { opacity: .4; pointer-events: none; box-shadow: none; }
+@media (max-width: 480px) {   /* celular: ícone em cima do nome, para os três caberem inteiros */
+  .navcap { padding: 20px 14px 14px; }
+  .navcap div a, .navcap div button { flex-direction: column; gap: 4px; min-height: 58px; padding: 6px 4px; font-size: .76rem; }
+  .navcap span { max-width: 100%; }
+}
 .vazio { padding: 64px 16px; text-align: center; color: var(--suave); }
 @media (prefers-reduced-motion: reduce) { #progresso button::before { transition: none; } }
 
