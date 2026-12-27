@@ -127,8 +127,8 @@
     const copiarArq = async (a) => aviso((await copiar(a.conteudo)) ? `“${a.nome}” copiado. Cole na IA.` : 'Não consegui copiar; abra “Ver o texto” e use Ctrl+C, ou baixe o arquivo.');
     let assin = null, verTexto = false, vez = 0;
     function cabecalho(arqs) {
-      const obras = porObra(), caps = obras.reduce((n, [, q]) => n + q, 0), falas = arqs.reduce((n, a) => n + a.textos, 0), resto = fora();
-      const linhas = [h('strong', '', caps ? `${caps} capítulo${caps === 1 ? '' : 's'} de ${obras.length} obra${obras.length === 1 ? '' : 's'}${falas ? ` · ${falas} falas` : ''}` : 'Nenhum capítulo marcado')];
+      const obras = porObra(), caps = obras.reduce((n, [, q]) => n + q, 0), falas = arqs.reduce((n, a) => n + a.textos, 0), resto = fora(), letras = arqs.reduce((n, a) => n + a.caracteres, 0);
+      const linhas = [h('strong', '', caps ? `${caps} capítulo${caps === 1 ? '' : 's'} de ${obras.length} obra${obras.length === 1 ? '' : 's'}${falas ? ` · ${falas} falas · ${letras.toLocaleString('pt-BR')} caracteres` : ''}` : 'Nenhum capítulo marcado')];
       obras.forEach(([nome, q]) => linhas.push(h('span', 'nota', `${nome}: ${q} capítulo${q === 1 ? '' : 's'}`)));
       if (resto) { const p = h('span', 'nota aviso', `${resto} capítulo${resto === 1 ? ' pronto está' : 's prontos estão'} fora da seleção. `); p.append(btn('Incluir', 'pequeno', incluir)); linhas.push(p); }
       resumo.replaceChildren(...linhas);
@@ -143,7 +143,7 @@
       const arqs = r.arquivos; cabecalho(arqs); resultado.replaceChildren();
       arqs.forEach((a) => {
         const linha = h('div', 'webia-arq');
-        if (arqs.length > 1) linha.append(h('span', 'nome', a.nome), h('span', 'nota num', `${a.capitulos} cap. · ${a.textos} falas`));
+        if (arqs.length > 1) linha.append(h('span', 'nome', a.nome), h('span', 'nota num', `${a.capitulos} cap. · ${a.textos} falas · ${a.caracteres.toLocaleString('pt-BR')} caracteres`));
         linha.append(btn(arqs.length === 1 ? 'Copiar textos' : 'Copiar', arqs.length === 1 ? 'principal webia-copiar' : 'principal pequeno', () => copiarArq(a)), btn(arqs.length === 1 ? 'Baixar .txt' : 'Baixar', arqs.length === 1 ? '' : 'pequeno', () => baixarTexto(a.nome, a.conteudo)));
         resultado.append(linha);
       });
