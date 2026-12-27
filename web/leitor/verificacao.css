@@ -6,7 +6,7 @@
 .v-regiao.v-e-revisar { stroke: #ffb020; fill: rgba(255, 176, 32, .14); }
 .v-regiao.v-e-erro { stroke: #ff5a5a; fill: rgba(255, 90, 90, .16); }
 .v-regiao.v-sel { stroke-width: 4; stroke-dasharray: none; fill: rgba(255, 255, 255, .16); }
-body.v-sem-baloes .v-balao, body.v-sem-regioes .v-regiao { display: none; }
+body.v-sem-baloes .v-balao, body.v-sem-regioes .v-regiao:not(.v-sel) { display: none; }   /* a fala escolhida na lista continua marcada mesmo com os contornos desligados */
 #v-botao, #v-painel, #v-dica { zoom: var(--ui, 1); }   /* mesma compensação do leitor.css: o painel não encolhe com o zoom do navegador */
 #v-botao { position: fixed; z-index: 30; left: 22px; bottom: max(14px, env(safe-area-inset-bottom)); padding: 8px 12px; border-radius: 10px; cursor: pointer;
   border: 1px solid rgba(255,255,255,.2); background: rgba(33, 37, 44, .94); color: #e7ebf1; font: 600 .85rem/1 "Segoe UI", system-ui, sans-serif; }

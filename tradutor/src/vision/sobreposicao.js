@@ -4,7 +4,7 @@
 //
 // Isto NÃO é uma autorização de limpeza: `autorizarLimpeza` continua recusando estas falas ("fora-de-balao"). Aqui só se decide ONDE e COM QUE COR
 // escrever, e quando NÃO escrever (efeito sonoro, leitura suspeita, região absurda).
-import { ehInterjeicao, wordFreq } from '../ocr/lexicon.js';
+import { ehInterjeicao, isWord, wordFreq } from '../ocr/lexicon.js';
 import { analisarLeitura } from './leitura-suspeita.js';
 import { SCORE_BALAO_CONFIRMADO } from './balao-do-modelo.js';
 import { LIMIARES } from './validar-baloes.js';
@@ -19,6 +19,9 @@ const luma = (r, g, b) => (299 * r + 587 * g + 114 * b) / 1000;
 
 // Uma palavra só, fora do vocabulário comum e que não é interjeição ("OUCH", "UGH"): efeito sonoro, não fala.
 export function eEfeitoSonoro(texto) {
+  // gagueira de palavra de verdade ("R-REALLY?", "TH-THAT'S...") é fala; "K-KRAK" continua efeito
+  const gago = /^[^\p{L}]*(\p{L})\p{L}?-(\1[\p{L}'’]+)[^\p{L}]*$/iu.exec(String(texto ?? '').trim());
+  if (gago && (isWord(gago[2].toLowerCase().replace(/’/g, "'")) || wordFreq(gago[2].toLowerCase().replace(/’/g, "'")) >= FREQ_PALAVRA_COMUM)) return false;
   const palavras = String(texto ?? '').split(/\s+/).map((w) => w.replace(/[^\p{L}']/gu, '')).filter(Boolean);
   if (palavras.length !== 1) return false;
   const w = palavras[0];

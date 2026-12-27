@@ -59,6 +59,9 @@ export const mensagemDaExibicao = (forma, motivo) => ({
 
 // Motivos pelos quais uma fala que não é diálogo ou não tem o que mostrar fica sem tradução na imagem.
 export const SEM_EXIBICAO = {
+  'sem-conteudo': 'a tradução está vazia ou igual ao texto lido (revise a leitura)',
+  'leitura-ilegivel': 'o OCR não conseguiu ler este texto (confiança muito baixa)',
+  anuncio: 'é aviso do site de scan, não fala',
   'sem-traducao': 'a fala não tem tradução (erro na tradução)',
   'efeito-sonoro': 'é um efeito sonoro, não uma fala (fica só no tooltip)',
   'texto-da-arte': 'é texto sobre a arte (letreiro ou efeito), não diálogo (fica só no tooltip)',

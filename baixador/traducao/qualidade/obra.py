@@ -44,7 +44,7 @@ def carregar(pasta_obra: Path) -> Dict[str, Any]:
                             and isinstance(t.get("alternativas"), list)]
         dados["estilo"] = d["estilo"].strip()[:400] if isinstance(d.get("estilo"), str) else ""
     try:
-        dados["glossario"] = edicoes.ler_glossario(Path(pasta_obra).parent, Path(pasta_obra).name)
+        dados["glossario"] = edicoes.termos_do_glossario(edicoes.ler_glossario(Path(pasta_obra).parent, Path(pasta_obra).name))
     except Exception:                                                   # sem glossário (ou obra fora da biblioteca): segue sem
         dados["glossario"] = {}
     return dados

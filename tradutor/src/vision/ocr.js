@@ -134,6 +134,9 @@ const modeloDoTexto = (p, ts) => {
 };
 
 // Unidades de leitura de uma página: uma por balão (todas as falas dentro dele, juntas) e uma por texto solto/efeito.
+// Região que também é o texto de OUTRO balão do modelo (o detector solto pega a fala vizinha e a atribui ao balão grande): não é linha desta fala.
+export const deOutroBalao = (texts, q) => texts.some((o) => o !== q && o.baloesModeloId != null && o.baloesModeloId !== q.baloesModeloId && mesmaRegiao(q.bbox, o.bbox));
+
 // Texto cortado pela emenda (continues "next"/"prev") vira uma unidade só, lida numa imagem costurada.
 // `stats.fora` conta os textos soltos/efeitos descartados por estarem fora de qualquer balão (+5 px): arte, não fala.
 export function buildUnits(pages, stats = {}, opcoesProximo = {}) {
@@ -163,7 +166,7 @@ export function buildUnits(pages, stats = {}, opcoesProximo = {}) {
       const partner = next?.texts.filter((q) => q.continues === 'prev' && !inPair.has(`${i + 1}:${q.balloonId}`)).sort((a, b) => overlapX(b.bbox, t.bbox) - overlapX(a.bbox, t.bbox))[0];
       if (partner && overlapX(partner.bbox, t.bbox) > 0) {
         // As outras linhas do MESMO balão do modelo na página de baixo ("COWARD?!" depois de "...KNIFE LIKE A") fazem parte da mesma fala.
-        const irmaos = partner.baloesModeloId == null ? [] : next.texts.filter((q) => q.id !== partner.id && q.baloesModeloId === partner.baloesModeloId && !q.continues && !shared.has(`${i + 1}:${q.id}`) && !inPair.has(`${i + 1}:${q.balloonId}`));
+        const irmaos = partner.baloesModeloId == null ? [] : next.texts.filter((q) => q.id !== partner.id && q.baloesModeloId === partner.baloesModeloId && !q.continues && !deOutroBalao(next.texts, q) && !shared.has(`${i + 1}:${q.id}`) && !inPair.has(`${i + 1}:${q.balloonId}`));
         t.partner = { index: i + 1, text: partner, irmaos };
         shared.add(`${i + 1}:${partner.id}`);
         for (const q of irmaos) shared.add(`${i + 1}:${q.id}`);
@@ -303,6 +306,19 @@ async function cropBalloonPair(unit, pages, load, info = {}) {
   return raw.extract({ left, top, width: Math.min(w, x2 + PAD + 1) - left, height: Math.min(h, y2 + PAD + 1) - top }).png().toBuffer();
 }
 
+// Linhas escuras coladas na base da imagem anterior, na faixa do recorte: continuação de letra. null se não há, ou se passa de 40 px (é desenho).
+export async function sobraAcima(anterior, c, max = 40) {
+  const m = await anterior.metadata();
+  if (c.left + c.width > m.width || m.height <= max) return null;
+  const faixa = { left: c.left, top: m.height - max - 1, width: c.width, height: max + 1 };
+  const g = await anterior.clone().extract(faixa).greyscale().raw().toBuffer();
+  let linhas = 0;
+  while (linhas <= max && g.subarray((max - linhas) * c.width, (max - linhas + 1) * c.width).some((v) => v < 100)) linhas++;
+  if (!linhas || linhas > max) return null;
+  const topo = m.height - linhas;
+  return { linhas, topo, png: await anterior.clone().extract({ left: c.left, top: topo, width: c.width, height: linhas }).png().toBuffer() };
+}
+
 // Recorte da unidade em tons originais (uma região ou duas costuradas pela emenda).
 export async function cropUnit(unit, pages, load, info = {}) {
   const img = await load(unit.pageIndex);
@@ -310,7 +326,13 @@ export async function cropUnit(unit, pages, load, info = {}) {
   if (!unit.join) {
     const c = clampBox(unit.bbox, meta.width, meta.height);
     info.mapa = (cx, cy) => ({ page: unit.page, x: c.left + cx, y: c.top + cy });
-    return img.clone().extract(c).png().toBuffer();
+    const corte = await img.clone().extract(c).png().toBuffer();
+    // Letras com o topo na imagem anterior (poucos pixels, sem texto detectado lá): junta essas linhas para o OCR ler a letra inteira.
+    const sobra = unit.bbox[1] <= 1 && unit.pageIndex > 0 ? await sobraAcima(await load(unit.pageIndex - 1), c) : null;
+    if (!sobra) return corte;
+    info.mapa = (cx, cy) => (cy < sobra.linhas ? { page: pages[unit.pageIndex - 1].number, x: c.left + cx, y: sobra.topo + cy } : { page: unit.page, x: c.left + cx, y: c.top + cy - sobra.linhas });
+    return sharp({ create: { width: c.width, height: sobra.linhas + c.height, channels: 3, background: '#fff' } })
+      .composite([{ input: sobra.png, top: 0, left: 0 }, { input: corte, top: sobra.linhas, left: 0 }]).png().toBuffer();
   }
   if (unit.join.balloon) return cropBalloonPair(unit, pages, load, info);
   const other = await load(unit.joinIndex);
@@ -381,6 +403,11 @@ export async function isolate(png, mode) {
 const realWords = (text = '') => { const w = text.match(/[A-Za-z']{2,}/g) ?? []; return w.length ? w.filter((x) => isWord(x.toLowerCase())).length / w.length : 0; };
 const believable = (r) => r.status === 'ok' || (realWords(r.text) >= 0.6 && (r.text.match(/[A-Za-z]/g) ?? []).length >= 3);
 export const quality = (r) => (r.status === 'ok' ? 1000 : 0) + 600 * realWords(r.text) + 0.3 * (r.confidence ?? 0) - 20 * (r.doubtful?.length ?? 0);
+
+export const segundaLeituraMelhor = (r, alt) => {
+  const letras = (t) => (String(t).match(/[A-Za-z]/g) ?? []).length;
+  return (alt.confidence ?? 0) >= 85 && realWords(alt.text) >= 0.8 && letras(alt.text) >= 4 && letras(alt.text) >= 0.6 * letras(r.text) && (alt.confidence ?? 0) > (r.confidence ?? 0) + 15;
+};
 
 // Balão só de reticências ("......"): o Tesseract não lê pontos. Vários pontos redondos do mesmo tamanho = "." repetido.
 export async function readDots(cv, png) {
@@ -474,6 +501,12 @@ export async function ocrChapter(resultsFile, outDir, { lang = 'en', reader = la
         if (dots) Object.assign(r, { text: dots, status: 'revisar', confidence: 0, doubtful: [dots], engine: 'pontos' });
         else if (alt?.text) Object.assign(r, { text: alt.text, status: 'revisar', confidence: alt.confidence, doubtful: [], engine: paddle.name });
       }
+      // Fala de balão que o Tesseract leu mal (letra colorida, fonte condensada): o segundo OCR costuma ler certo. Só troca quando ele é seguro e
+      // quase todo de palavras reais; continua "revisar", então a limpeza segue exigindo as condições rigorosas.
+      if (lang === 'en' && !triedPaddle && r.status === 'revisar' && ((r.confidence ?? 0) < 75 || realWords(r.text) < 0.7)) {
+        const alt = await paddle?.read(crop);
+        if (alt?.text && segundaLeituraMelhor(r, alt)) { r = { text: alt.text, status: 'revisar', confidence: alt.confidence, doubtful: [], engine: paddle.name }; triedPaddle = true; }
+      }
       const poucas = lang === 'en' ? (r.text.match(/[A-Za-z]/g) ?? []).length <= 3 && realWords(r.text) < 0.6 : (r.text.match(/\p{L}/gu) ?? []).length <= 1;
       if (u.kind === 'free_text' && r.status !== 'ok' && poucas) { r = { text: '', status: 'vazio', confidence: 0, doubtful: [], engine: r.engine }; motivoVazio = 'texto-solto-com-poucas-letras'; } // 'roo', 'ANE': ruído, não texto
       if (u.detOnly && r.status !== 'ok' && !(crer(r) && (r.confidence ?? 0) >= 55)) { r = { text: '', status: 'vazio', confidence: 0, doubtful: [], engine: r.engine }; motivoVazio = 'regiao-so-do-detector-sem-texto-legivel'; } // região do detector sem texto legível: arte, não fala
@@ -524,6 +557,14 @@ export async function ocrChapter(resultsFile, outDir, { lang = 'en', reader = la
     if (!d.livre || d.edited || (gate.foraLista ?? []).filter((q) => q.arquivo === d.file && q.motivo === 'texto-livre:anuncio-ou-creditos').length < 2) continue;
     out.splice(out.indexOf(d), 1);
     gate.foraLista.push({ pagina: d.page, arquivo: d.file, textoId: d.textIds[0], tipo: 'texto-livre', origem: 'modelo', bbox: d.bbox, motivo: 'texto-livre:pagina-de-anuncio', confianca: d.confidence });
+  }
+  // leitura duvidosa sobre o texto que já foi lido junto com a imagem anterior ("ANY RIFT HAS I" por cima de uma manchete cortada): é a mesma fala
+  const costuradas = units.filter((u) => u.join && u.join.bbox);
+  for (const o of out) {
+    if (o.status === 'ok' || o.status === 'vazio') continue;
+    if (!costuradas.some((u) => u.id !== o.id && pages[u.joinIndex]?.file === o.file && mesmaRegiao(o.bbox, u.join.bbox))) continue;
+    Object.assign(o, { bruto: o.text, text: '', ocrText: '', status: 'vazio', doubtful: [], motivoVazio: 'repetida-da-emenda' });
+    delete o.blocos;
   }
   // a mesma fala lida duas vezes (dois candidatos de balão para o mesmo balão): fica a melhor leitura; a outra segue no rastro, sem tradução
   let duplicadas = 0;

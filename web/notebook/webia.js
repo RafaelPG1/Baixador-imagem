@@ -236,7 +236,7 @@
 
     /* ---- 4. glossário da obra */
     const sGlo = h('section', 'webia-sec'); sGlo.append(h('h4', '', 'Glossário da obra'));
-    sGlo.append(h('p', 'nota', 'Um termo por linha, no formato TERMO = tradução. Vale só para esta obra: entra na introdução enviada à IA e é conferido pelo tradutor local.'));
+    sGlo.append(h('p', 'nota', 'Um termo por linha, no formato TERMO = tradução. Para explicar a obra à IA (gênero dos personagens, quem trata quem como), use uma linha __contexto__ = ... Vale só para esta obra: entra na introdução enviada à IA e é conferido pelo tradutor local.'));
     const areaGlo = h('textarea', 'webia-area'); areaGlo.rows = 8; areaGlo.spellcheck = false; areaGlo.setAttribute('aria-label', 'Glossário');
     const doTexto = (t) => Object.fromEntries(t.split('\n').map((l) => l.split('=')).filter((p) => p.length >= 2 && p[0].trim()).map((p) => [p[0].trim(), p.slice(1).join('=').trim()]));
     (async () => { try { const g = await chamar('/api/web/glossario', {obra: obra.nome}); areaGlo.value = Object.entries(g.termos).map(([k, v]) => `${k} = ${v}`).join('\n'); } catch (_) {} })();

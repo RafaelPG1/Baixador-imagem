@@ -60,7 +60,8 @@ def gravar_glossario(raiz: Path, obra: str, termos: Any) -> Dict[str, str]:
         raise ErroBaixador("Glossário inválido.")
     limpo: Dict[str, str] = {}
     for k, v in termos.items():
-        k, v = _linha(k)[:120], _linha(v)[:200]
+        k = _linha(k)[:120]
+        v = _linha(v)[:600 if k == "__contexto__" else 200]
         if not k or not v:
             continue
         if k.casefold() in _RESERVADAS:
@@ -77,11 +78,19 @@ def gravar_glossario(raiz: Path, obra: str, termos: Any) -> Dict[str, str]:
     return limpo
 
 
-def bloco_glossario(termos: Dict[str, str]) -> str:
-    """Texto para a introdução enviada à IA. Vazio se não houver termos."""
-    if not termos:
-        return ""
-    return "Glossário (use SEMPRE estas traduções):\n" + "\n".join(f"- {k} = {v}" for k, v in termos.items()) + "\n\n"
+def termos_do_glossario(termos: Dict[str, str]) -> Dict[str, str]:
+    """Sem as chaves `__x__`: são dados sobre a obra (ex.: `__contexto__`), não termos a traduzir."""
+    return {k: v for k, v in termos.items() if not (k.startswith("__") and k.endswith("__"))}
+
+
+def bloco_glossario(glossario: Dict[str, str], obra: str = "") -> str:
+    """Texto para a introdução enviada à IA: nota de contexto e termos da obra. Vazio se não houver nenhum."""
+    de = f" da obra “{obra}”" if obra else ""
+    nota, termos = str(glossario.get("__contexto__") or "").strip(), termos_do_glossario(glossario)
+    bloco = f"Contexto{de} (só para orientar; não traduza nem repita): {nota}\n\n" if nota else ""
+    if termos:
+        bloco += f"Glossário{de} (use SEMPRE estas traduções):\n" + "\n".join(f"- {k} = {v}" for k, v in termos.items()) + "\n\n"
+    return bloco
 
 
 # --------------------------------------------------------------------------- edição de falas

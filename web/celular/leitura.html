@@ -14,9 +14,13 @@
   .sub { padding: 0 16px 8px; }
   main.bib { padding: 0 16px 48px; }
   main.bib .bib-barra { position: sticky; top: 52px; margin: 0 -16px; padding: 10px 16px; }
-  main.bib .bib-busca { flex: 1 1 100%; order: 5; } main.bib .bib-busca input, main.bib .bib-busca input:focus { width: 100%; min-height: 44px; }
+  main.bib .bib-busca { flex: 1 1 240px; } main.bib .bib-busca input, main.bib .bib-busca input:focus { width: 100%; min-height: 44px; }
   main.bib .bib-barra[hidden] { display: none; }
   .bib-obra { --bib-topo: 76px; }
+  main.bib .capas { grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 18px 12px; padding-top: 12px; }
+  main.bib .capa-nome { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: .85rem; }
+  main.bib .capa-meta { gap: 2px; justify-content: start; } main.bib .capa-meta .capa-sub { margin-top: 0; }
+  @media (max-width: 860px) { main.bib .bib-ficha .obra-hero-capa { grid-row: span 2; } }
   .topo-fim { gap: 8px; }
   .topo-btn { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 12px; border: 1px solid var(--borda); border-radius: 999px; background: var(--painel); color: var(--texto); font: inherit; font-size: .85rem; font-weight: 600; cursor: pointer; }
   .topo-btn[hidden] { display: none; }
@@ -35,16 +39,16 @@
 <body>
 <header class="topo"><div class="topo-in"><div class="marca"><span class="marca-sinal" aria-hidden="true">B</span> Leitura</div>
   <div class="topo-fim">
-    <button id="busca-btn" class="topo-btn" type="button" aria-label="Pesquisar nas traduções"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg><span>Pesquisar</span></button>
+    <button id="busca-btn" class="topo-btn" type="button" aria-label="Pesquisar nas traduções" title="Pesquisar nas traduções"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></button>
     <button id="privado-btn" class="topo-btn" type="button" hidden aria-pressed="false"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg><span>Privado</span></button>
-    <span id="sync" class="chip ok">Atualizado</span><span id="sync-hist" class="sync-hist" role="status"></span></div></div></header>
+    <span id="sync" class="chip" hidden></span><span id="sync-hist" class="sync-hist" role="status"></span></div></div></header>
 <main class="bib">
   <div id="bib-barra" class="bib-barra" hidden>
-    <h2 class="bib-titulo">Biblioteca <span id="bib-conta" class="suave num"></span></h2>
     <label class="bib-busca">
       <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
       <input id="bib-filtro" type="search" placeholder="Buscar obra" aria-label="Buscar obra pelo nome" autocomplete="off" spellcheck="false">
     </label>
+    <label class="bib-chip" id="bib-vazias-campo" hidden><input type="checkbox" id="bib-ocultar-vazias"><span>Ocultar obras sem capítulos</span><span id="bib-vazias-n" class="suave num"></span></label>
   </div>
   <div id="linhas" class="linhas" aria-live="polite"><div class="esqueleto"></div><div class="esqueleto"></div></div>
 </main>

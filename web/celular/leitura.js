@@ -11,7 +11,7 @@ function aviso(t) { const x = $('toast'); x.textContent = t; x.hidden = false; c
 const H = Sincronia.criar(localStorage);                       // histórico local (posição e lido), sincronizado com o notebook
 const enviarSync = (corpo) => fetch('/api/app/sincronia', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(corpo)}).then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))));
 const sincronizar = H.automatico(enviarSync, () => { if (dados.versao) desenhar(); });   // sem botões: ao abrir, ao voltar à página, ao reconectar e a cada 20 s
-H.aoMudarEstado((e) => { const x = $('sync-hist'); if (x) x.textContent = Sincronia.TEXTO_ESTADO[e]; });
+H.aoMudarEstado((e) => { const x = $('sync-hist'); if (x) x.textContent = e === 'aguardando' ? Sincronia.TEXTO_ESTADO[e] : ''; });   // tudo certo não precisa de aviso
 const urlCapa = (o) => `/api/capa?p=${encodeURIComponent(o.pasta)}&v=${o.capa_v}`;
 function urlDaObra(nome) { return nome ? '/?obra=' + encodeURIComponent(nome) : '/'; }
 function abrirObra(nome) { obraAberta = nome; filtroCap = ''; history.pushState(null, '', urlDaObra(nome)); desenhar(); window.scrollTo(0, 0); }
@@ -30,6 +30,7 @@ const ICO = {ler: '<path d="M4 5a2 2 0 0 1 2-2h12v16H6a2 2 0 0 0-2 2z"/><path d=
 const ic = (n) => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${ICO[n]}</svg>`;
 const norm = (t) => (t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const corDe = (o) => String(o.cor == null ? 0 : o.cor);
+let ocultarVazias = lido('ocultar-vazias') === '1';
 let filtro = '', filtroCap = '', maisNovoPrimeiro = lido('ordem') !== 'antigos';
 function numCap(c) { const n = parseFloat(c.numero); return Number.isFinite(n) && String(c.numero).trim() !== '' ? n : null; }
 function agrupar(faltando) {
@@ -43,11 +44,10 @@ function agrupar(faltando) {
 
 function cartaoObra(o) {
   const b = Diagrama.cartao(o, urlCapa, (x) => abrirObra(x.nome));
-  const n = o.capitulos.length, feitas = o.capitulos.filter((c) => c.traduzido).length;
+  const n = o.capitulos.length;
   const meta = el('span', 'capa-meta');
-  const nome = b.querySelector('.capa-nome'); nome.remove();
-  const tr = el('span', 'capa-trilho'); const barra = el('i'); barra.style.width = (n ? Math.round(feitas / n * 100) : 0) + '%'; tr.append(barra);
-  meta.append(nome, el('span', 'capa-sub', `${n} capítulo${n === 1 ? '' : 's'}${feitas ? ' · ' + feitas + ' traduzido' + (feitas === 1 ? '' : 's') : ''}`), tr);
+  const nome = b.querySelector('.capa-nome'); nome.remove(); b.title = o.nome;
+  meta.append(nome, el('span', 'capa-sub', n ? `${n} capítulo${n === 1 ? '' : 's'}` : 'Sem capítulos'));
   b.append(meta);
   return b;
 }
@@ -63,13 +63,13 @@ function desenharObra(o) {
   const inicial = () => capa.append(el('span', 'capa-inicial', (o.nome.trim()[0] || '?').toUpperCase()));
   if (o.capa) { const f = el('img'); f.alt = ''; f.decoding = 'async'; f.src = urlCapa(o); f.addEventListener('error', () => { f.remove(); inicial(); }); capa.append(f); } else inicial();
   const nome = el('h2', 'obra-hero-nome', o.nome); const res = el('p', 'obra-hero-resumo', Diagrama.resumo(o));
-  const feitas = o.capitulos.filter((c) => c.traduzido).length;
-  const prog = el('div', 'bib-progresso'); const tr = el('div', 'capa-trilho'); const barra = el('i'); barra.style.width = (o.capitulos.length ? Math.round(feitas / o.capitulos.length * 100) : 0) + '%'; tr.append(barra); prog.append(tr);
+  const temTraducao = o.capitulos.some((c) => c.traduzido);
   const ler = el('button', 'btn principal'); ler.type = 'button'; ler.innerHTML = ic('ler');
-  ler.append(el('span', '', ultimo && o.capitulos.some((c) => c.rel === ultimo) ? 'Continuar' : 'Ler'));
+  const proximo = o.capitulos.length ? continuar(o) : null;
+  ler.append(el('span', '', ultimo && o.capitulos.some((c) => c.rel === ultimo) ? 'Continuar · ' + (numCap(proximo) === null ? proximo.rotulo : 'Cap. ' + proximo.numero) : 'Ler'));
   ler.addEventListener('click', () => abrir(o, continuar(o)));
   const acoes = el('div', 'obra-hero-acoes'); if (o.capitulos.length) acoes.append(ler);   // sem capítulos (esperando os novos): sem botão de ler
-  hero.append(capa, nome, res, prog, acoes);
+  hero.append(capa, nome, res, acoes);
   ficha.append(volta, hero);
 
   const lista = el('section', 'bib-lista'); lista.dataset.cor = corDe(o);
@@ -77,7 +77,8 @@ function desenharObra(o) {
   const ordem = el('button', 'bib-ordem', maisNovoPrimeiro ? 'Mais novos primeiro' : 'Mais antigos primeiro'); ordem.type = 'button';
   ordem.addEventListener('click', () => { maisNovoPrimeiro = !maisNovoPrimeiro; guardar('ordem', maisNovoPrimeiro ? 'novos' : 'antigos'); desenhar(); });
   let ulRef = null;
-  cab.append(Diagrama.campoBusca(filtroCap, (v) => { filtroCap = v; if (ulRef) Diagrama.filtrar(ulRef, v); }), ordem);
+  if (o.capitulos.length > 15) cab.append(Diagrama.campoBusca(filtroCap, (v) => { filtroCap = v; if (ulRef) Diagrama.filtrar(ulRef, v); }));   // em lista curta a busca só ocupa espaço
+  cab.append(ordem);
   const itens = o.capitulos.map((c, i) => ({tipo: 'cap', c, i, n: numCap(c)}));
   agrupar(o.faltando).forEach((g) => itens.push({tipo: 'falta', g, n: parseFloat(g)}));
   itens.sort((x, y) => (((y.n !== null && x.n !== null) ? y.n - x.n : 0) || ((y.i || 0) - (x.i || 0))) * (maisNovoPrimeiro ? 1 : -1));
@@ -91,10 +92,13 @@ function desenharObra(o) {
     const b = el('button', 'cap-item'); b.type = 'button'; b.dataset.rel = c.rel;
     const l1 = el('span', 'cap-l1'); l1.append(el('span', 'cap-num', temNum ? 'Cap. ' + c.numero : c.rotulo));
     if (c.titulo && temNum) l1.append(el('span', 'cap-sep', '·'), el('span', 'cap-titulo', c.titulo));
-    const l2 = el('span', 'cap-l2'); l2.append(`${c.imagens} imagem${c.imagens === 1 ? '' : 's'} · `, el('span', 'cap-estado ' + (c.traduzido ? (c.incompleta ? 'aviso' : 'ok') : ''), c.traduzido ? (c.incompleta ? `Incompleto · ${c.incompleta} sem tradução` : 'Traduzido') : 'Sem tradução'));
-    if (jaLido(c.rel)) l2.append(' · ', el('span', 'cap-estado lido', 'Lido'));
-    if (ultimo === c.rel && !jaLido(c.rel)) l2.append(' · ', el('span', 'cap-estado ativo', 'Parou aqui'));
-    b.append(l1, l2); b.addEventListener('click', () => abrir(o, c));
+    const marcas = [];                                             // só o que muda a escolha do capítulo
+    if (c.traduzido && c.incompleta) marcas.push(el('span', 'cap-estado aviso', `Incompleto · ${c.incompleta} sem tradução`));
+    else if (!c.traduzido && temTraducao) marcas.push(el('span', 'cap-estado', 'Sem tradução'));
+    if (jaLido(c.rel)) marcas.push(el('span', 'cap-estado lido', 'Lido'));
+    else if (ultimo === c.rel) marcas.push(el('span', 'cap-estado ativo', 'Parou aqui'));
+    const l2 = el('span', 'cap-l2'); marcas.forEach((m, i) => { if (i) l2.append(' · '); l2.append(m); });
+    b.append(l1); if (marcas.length) b.append(l2); b.addEventListener('click', () => abrir(o, c));
     li.append(b); ul.append(li);
   });
   ulRef = ul; if (filtroCap.trim()) Diagrama.filtrar(ul, filtroCap);
@@ -112,7 +116,8 @@ function desenhar() {
   const caixa = $('linhas');
   const rol = rolagens();
   const focoBusca = document.activeElement && document.activeElement.id === 'bib-busca-cap';
-  $('bib-conta').textContent = dados.obras.length && !obra ? `${dados.obras.length} obra${dados.obras.length === 1 ? '' : 's'}` : '';
+  const vazias = dados.obras.filter((o) => !o.capitulos.length).length;
+  $('bib-vazias-campo').hidden = !vazias; $('bib-ocultar-vazias').checked = ocultarVazias; $('bib-vazias-n').textContent = vazias ? `(${vazias})` : '';
   $('bib-barra').hidden = !!obra || !dados.obras.length;
   if (!dados.obras.length) {
     const v = el('div', 'vazio'); v.append(el('strong', '', 'Nada para ler ainda'), el('span', '', 'Quando o notebook baixar um capítulo, ele aparece aqui sozinho.'));
@@ -120,13 +125,14 @@ function desenhar() {
   } else if (obra) {
     caixa.className = 'linhas'; caixa.replaceChildren(desenharObra(obra));
   } else {
-    const visiveis = dados.obras.filter((o) => !filtro || norm(o.nome).includes(norm(filtro)));
+    const visiveis = dados.obras.filter((o) => (!filtro || norm(o.nome).includes(norm(filtro))) && !(ocultarVazias && !o.capitulos.length));
     caixa.className = visiveis.length ? 'capas' : 'linhas';
-    caixa.replaceChildren(...(visiveis.length ? visiveis.map(cartaoObra) : [el('p', 'bib-vazio-filtro', `Nenhuma obra com “${filtro}”.`)]));
+    caixa.replaceChildren(...(visiveis.length ? visiveis.map(cartaoObra) : [el('p', 'bib-vazio-filtro', filtro ? `Nenhuma obra com “${filtro}”.` : 'Todas as obras estão sem capítulos. Desmarque “Ocultar obras sem capítulos”.')]));
   }
   devolverRolagens(rol);
   if (focoBusca) { const i = $('bib-busca-cap'); if (i) { i.focus({preventScroll: true}); i.setSelectionRange(i.value.length, i.value.length); } }
 }
+$('bib-ocultar-vazias').addEventListener('change', () => { ocultarVazias = $('bib-ocultar-vazias').checked; guardar('ocultar-vazias', ocultarVazias ? '1' : ''); desenhar(); });
 $('bib-filtro').addEventListener('input', () => { filtro = $('bib-filtro').value.trim(); desenhar(); });
 
 /* ---- modo privado: este aparelho abre com a senha do notebook (SENHA_PRIVADO); o servidor devolve um cookie só deste aparelho. O notebook aberto não abre o celular. */
@@ -189,7 +195,7 @@ function abrirBusca() {
 }
 $('busca-btn').addEventListener('click', abrirBusca);
 
-function chip(texto, classe) { $('sync').textContent = texto; $('sync').className = 'chip ' + classe; }
+function chip(texto, classe) { $('sync').textContent = texto; $('sync').className = 'chip ' + classe; $('sync').hidden = classe === 'ok'; }   // só aparece quando há problema
 
 async function carregar() {
   const r = await fetch('/api/biblioteca', {cache: 'no-store'});

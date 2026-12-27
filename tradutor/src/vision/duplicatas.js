@@ -47,7 +47,17 @@ export function cobertura(a, b, frouxo = false) {
 
 const letras = (t) => (String(t ?? '').match(/[A-Za-z]/g) ?? []).length;
 
+// Pedaço cortado de outra fala: a caixa pegou desenho junto (fica grande demais para a regra de contenção) e a leitura é só a ponta das palavras
+// ("HY IS ATION" ao lado de "WHY IS THE ... FORMATION"). Exige caixas que se cruzam, 2+ palavras todas dentro das da outra e ao menos uma cortada.
+function pedaco(a, b) {
+  const A = palavras(a.text, 2), B = palavras(b.text, 2);
+  return A.length >= 2 && A.join('').length >= 7 && letras(a.text) < 0.6 * letras(b.text) && inter(a.bbox, b.bbox) > 0
+    && A.every((w) => B.some((v) => v.includes(w))) && A.some((w) => !B.includes(w));
+}
+
 export function mesmaFala(a, b) {
+  if (pedaco(a, b)) return { ab: 1, ba: 0 };
+  if (pedaco(b, a)) return { ab: 0, ba: 1 };
   const menor = area(a.bbox) <= area(b.bbox) ? a : b, maior = menor === a ? b : a;
   if (!area(menor.bbox) || inter(menor.bbox, maior.bbox) / area(menor.bbox) < CONTIDO_MIN) return null;
   const frouxo = inter(menor.bbox, maior.bbox) / area(menor.bbox) >= CONTIDO_FROUXO;

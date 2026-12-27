@@ -65,11 +65,12 @@
   // passar além disso já está sobre o fundo limpo e fica legível pelo halo da mesma cor — nada de placa grande nem de fundo vazando do balão.
   function desenharFundo(g, fala, f, medir) {
     var cor = fala.tarja ? fala.tarja.cor : fala.fundo || (letraClara(fala.tinta) ? FUNDO_ESCURO : FUNDO_CLARO);
-    function faixa(x, y, w, h) {
+    function faixa(x, y, w, h, propria) {
+      var tom = propria || cor;                                       // fundo em degradê: cada linha traz a própria cor
       var folga = Math.max(3, h * 0.18);                              // cobre a serrilha e o contorno das letras; a borda meio transparente disfarça a emenda
-      g.appendChild(elSvg('rect', { x: x - folga, y: y - folga, width: w + 2 * folga, height: h + 2 * folga, rx: folga * 1.8, fill: cor, stroke: cor, 'stroke-opacity': 0.5, 'stroke-width': folga * 0.8 }));
+      g.appendChild(elSvg('rect', { x: x - folga, y: y - folga, width: w + 2 * folga, height: h + 2 * folga, rx: folga * 1.8, fill: tom, stroke: tom, 'stroke-opacity': 0.5, 'stroke-width': folga * 0.8 }));
     }
-    if (fala.tarja) return fala.tarja.linhas.forEach(function (l) { faixa(l[0], l[1], l[2], l[3]); });
+    if (fala.tarja) return fala.tarja.linhas.forEach(function (l) { faixa(l[0], l[1], l[2], l[3], l[4]); });
     var lh = f.size * f.lineHeight, cx = f.caixa[0] + f.caixa[2] / 2, topo = f.caixa[1] + f.caixa[3] / 2 - lh * f.lines.length / 2;
     f.lines.forEach(function (linha, i) { var w = medir(linha, f.size); faixa(cx - w / 2, topo + i * lh + lh * 0.1, w, lh * 0.8); });
   }

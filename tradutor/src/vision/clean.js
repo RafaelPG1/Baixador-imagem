@@ -14,9 +14,10 @@ import { MOTIVOS_DE_LEITURA } from './leitura-suspeita.js';
 import { cobrirTextoLivre, cobrirFundoLiso, pintarCobertura, perfilDaCaixa } from './cobertura.js';
 import { planejarSobreposicao } from './sobreposicao.js';
 import { validarLimpeza } from './validar-limpeza.js';
-import { medirLetras, classificarEstilo, tarjaDoOriginal } from './estilo.js';
+import { medirLetras, classificarEstilo, tarjaDoOriginal, corDaLetra } from './estilo.js';
 import { SEM_EXIBICAO, mensagemDaExibicao, mensagemDaLimpeza } from './motivos.js';
 import { nomesDaObra } from './leitura-contexto.js';
+import { deOutroBalao } from './ocr.js';
 import { TETO_APAGADO, autorizarLimpeza, autorizarLimpezaTextoModelo, autorizarMetadeSeguinte, caixaNoBalao, exigirAutorizacao, modoDeAutorizacao } from './autorizacao.js';
 import { createDetectorDeBaloes } from './baloes-modelo.js';
 import { baloesSemPoligono, validarBaloes } from './validar-baloes.js';
@@ -397,6 +398,16 @@ const temPixel = (patch) => { const u = new Uint32Array(patch.buffer, patch.byte
 
 const upperRatio = (s) => { const l = s.replace(/[^\p{L}]/gu, ''); return l ? [...l].filter((c) => c === c.toUpperCase() && c !== c.toLowerCase()).length / l.length : 0; };
 
+const AVISO_DE_SCAN = /read this (series|chapter)|only at:|read (it )?only (at|on)\b/i;
+export function motivoSemConteudo(source, translation) {
+  const chave = (s) => String(s ?? '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+  if (AVISO_DE_SCAN.test(source ?? '')) return 'anuncio';
+  return !chave(translation) || chave(translation) === chave(source) ? 'sem-conteudo' : null;
+}
+
+// menos da metade das palavras existe: "Wb gin ow wd", não uma fala real lida com pouca confiança
+const semPalavras = (t) => { const w = String(t ?? '').match(/[A-Za-z']{2,}/g) ?? []; return w.filter((x) => isWord(x.toLowerCase())).length < 0.5 * w.length; };
+
 async function readJson(file) { return JSON.parse(await readFile(file, 'utf8')); }
 
 // Balão cortado entre duas imagens: empilha as duas páginas (a de baixo logo depois da de cima, como no leitor), limpa
@@ -476,6 +487,23 @@ export async function cleanChapter({ results3, ocrFile, translationFile, outDir,
     }
     return validacoes.get(pg.file);
   };
+  // Fala cortada entre duas imagens e que NÃO será apagada: a sobreposição precisa das duas metades empilhadas. Só com a caixa da imagem de cima
+  // a tradução era medida num resto de poucos pixels (ficava invisível) ou posta longe do texto. Coordenadas da imagem de cima; o leitor atravessa a emenda.
+  const costurar = async (o, page, pi) => {
+    const next = results.pages[pi + 1], j = o?.joinedWith;
+    if (!j || !o.bbox || next?.number !== j.page) return null;
+    const A = await load(page), B = A && await load(next);
+    if (!B || B.W !== A.W) return null;
+    const alvo = (next.texts ?? []).find((x) => x.id === j.textId);
+    const meio = ([x, y, w, h], [bx, by, bw, bh]) => x + w / 2 >= bx && x + w / 2 <= bx + bw && y + h / 2 >= by && y + h / 2 <= by + bh;
+    const baixo = (next.texts ?? []).filter((x) => x.bbox && (x === alvo || (j.balloonId != null && x.balloonId === j.balloonId)
+      || (alvo?.baloesModeloId != null && x.baloesModeloId === alvo.baloesModeloId && !x.continues && !deOutroBalao(next.texts, x)) || (j.polygon && meio(x.bbox, j.bbox))));
+    if (!baixo.length) return null;
+    const caixas = [o.bbox, ...baixo.map(({ bbox: [x, y, w, h] }) => [x, A.H + y, w, h])];
+    const x0 = Math.min(...caixas.map((b) => b[0])), y0 = Math.min(...caixas.map((b) => b[1]));
+    const bbox = [x0, y0, Math.max(...caixas.map((b) => b[0] + b[2])) - x0, Math.max(...caixas.map((b) => b[1] + b[3])) - y0];
+    return { rgb: Buffer.concat([A.rgb, B.rgb]), W: A.W, H: A.H + B.H, bbox };
+  };
   const patches = new Map(); // arquivo da página → RGBA; a página de baixo de um balão cortado recebe pixels antes da sua vez
   const pages = [];
   for (const [pi, page] of results.pages.entries()) {
@@ -500,7 +528,7 @@ export async function cleanChapter({ results3, ocrFile, translationFile, outDir,
       // ou não tem onde escrever, e então `exibicao.motivo` diz por quê. `reason` (categoria) e `motivo`/`detalhe` (específicos) continuam como o leitor conhecia.
       // Diálogo: balão, narração, texto do modelo e fala separada de balão que se toca. Texto solto (`free_text`) só conta se for uma FRASE lida com segurança
       // (2+ palavras, OCR ok): uma palavra solta sobre a arte é letreiro ou efeito, não fala, e fica no tooltip (exibicao.motivo 'texto-da-arte').
-      const soltoFrase = Boolean(o && o.kind === 'free_text' && o.separadaDoBalao == null && o.status === 'ok' && (String(o.text ?? '').match(/\p{L}{2,}/gu) ?? []).length >= 2);
+      const soltoFrase = Boolean(o && o.kind === 'free_text' && o.separadaDoBalao == null && (o.status === 'ok' || (o.joinedWith && o.confidence >= 90)) && (String(o.text ?? '').match(/\p{L}{2,}/gu) ?? []).length >= 2);
       const ehDialogo = Boolean(o && (['balloon', 'narration', 'model_text'].includes(o.kind) || o.separadaDoBalao != null || soltoFrase));
       const recusar = async (reason, motivo, detalhe, balloon = null) => {
         let f = flag;
@@ -513,21 +541,22 @@ export async function cleanChapter({ results3, ocrFile, translationFile, outDir,
         const base = { id: t.id, reason, ...(motivo ? { motivo } : {}), ...(detalhe ? { detalhe } : {}), limpeza };
         let semExibicao = ehDialogo ? null : 'texto-da-arte';
         if (ehDialogo) {
-          const A = await load(page);
+          const par = await costurar(o, page, pi);
+          const A = par ?? await load(page);
           // Fala costurada enche o recipiente: se o polígono clássico junta balões ligados e há outra fala dentro dele, vale só o balão do modelo desta.
           const dividido = Boolean(balloon && o.joinedWith && falas.some((q) => {
             const b = q.id !== t.id && ocrById.get(q.id)?.bbox, [bx, by, bw, bh] = balloon.bbox;
             return b && b[0] + b[2] / 2 >= bx && b[0] + b[2] / 2 <= bx + bw && b[1] + b[3] / 2 >= by && b[1] + b[3] / 2 <= by + bh;
           }));
-          const plano = A ? planejarSobreposicao({ unidade: o, pagina: page, rgb: A.rgb, W: A.W, H: A.H, recipiente: balloon && !dividido ? { bbox: balloon.bbox, score: 1 } : null, incluirEfeitos: efeitosNaImagem || MOTIVOS_DA_CONFERENCIA.has(motivo) }) : { ok: false, motivo: 'regiao-invalida' };
+          const plano = A ? planejarSobreposicao({ unidade: par ? { ...o, bbox: par.bbox, balaoModelo: null } : o, pagina: page, rgb: A.rgb, W: A.W, H: A.H, recipiente: balloon && !dividido && !par ? { bbox: balloon.bbox, score: 1 } : null, incluirEfeitos: efeitosNaImagem || MOTIVOS_DA_CONFERENCIA.has(motivo) }) : { ok: false, motivo: 'regiao-invalida' };
           if (plano.ok) {
             if ((plano.suspeita || soltoFrase) && f === 'ok') { f = 'revisar'; stats.flagged++; } // frase solta sobre a arte: confira se é fala
             // texto sem balão: tira o original da frente (cobertura.js, só no patch; o botão "original" do leitor mostra de volta) e escreve no tamanho da letra
-            const cob = o.livre && o.bbox ? cobrirTextoLivre({ rgb: A.rgb, W: A.W, H: A.H, bbox: o.bbox, texto: o.text }) : { ok: false };
+            const cob = !par && o.livre && o.bbox ? cobrirTextoLivre({ rgb: A.rgb, W: A.W, H: A.H, bbox: o.bbox, texto: o.text }) : { ok: false };
             // balão ou caixa de fundo liso: cobre o original e centraliza pelo formato do fundo
             // só quando a recusa é de COMO apagar (contorno, área, balões ligados); dúvida sobre a leitura ou sobre ser fala mantém o original
             // texto lido nas duas imagens fica de fora: a cobertura só alcança esta metade e o resto do inglês continuaria na outra
-            const soMecanica = new Set((o.blocos ?? []).map((b) => b.page)).size < 2 && !o.livre && o.bbox && f === 'ok' && o.status === 'ok' && !plano.suspeita && !MOTIVOS_DE_LEITURA.has(motivo) && motivo !== 'fundo-nao-liso' && motivo !== 'emenda-visivel' // fundo que não é liso: cor chapada deixaria um bloco visível
+            const soMecanica = !par && new Set((o.blocos ?? []).map((b) => b.page)).size < 2 && !o.livre && o.bbox && f === 'ok' && o.status === 'ok' && !plano.suspeita && !MOTIVOS_DE_LEITURA.has(motivo) && motivo !== 'fundo-nao-liso' && motivo !== 'emenda-visivel' // fundo que não é liso: cor chapada deixaria um bloco visível
               && ((reason === 'duvida' && ['balloon', 'narration'].includes(o.kind)) || o.separadaDoBalao != null);
             // imagem vizinha só interessa se o texto está perto da emenda
             const perto = soMecanica && (o.bbox[1] < 60 || A.H - o.bbox[1] - o.bbox[3] < 60);
@@ -535,6 +564,10 @@ export async function cleanChapter({ results3, ocrFile, translationFile, outDir,
             const depois = perto ? (results.pages[pi + 1] ? await load(results.pages[pi + 1]) ?? undefined : null) : undefined;
             const liso = soMecanica ? cobrirFundoLiso({ rgb: A.rgb, W: A.W, H: A.H, bbox: o.bbox, texto: o.text, confianca: o.confidence, antes, depois }) : { ok: false };
             let { box, fontMax } = plano, perfil = [], exibicaoLivre = null;
+            { // a letra não passa muito do tamanho da original: maior, ela invade a fala vizinha e o inglês ao lado
+              const alturas = medirLetras({ rgb: A.rgb, W: A.W, H: A.H, bbox: par?.bbox ?? o.bbox, texto: o.text })?.linhas.map((l) => l[3]).sort((x, y) => x - y);
+              if (alturas?.length) fontMax = Math.min(fontMax, Math.round(Math.max(16, 1.3 * alturas[alturas.length >> 1])));
+            }
             if (liso.ok) {
               pintarCobertura(patches.get(page.file) ?? patches.set(page.file, new Uint8Array(A.W * A.H * 4)).get(page.file), A.W, liso);
               ({ box, perfil } = formatoDoFundo({ rgb: A.rgb, W: A.W, H: A.H, bbox: o.bbox, cobertura: liso, limite: balloon?.bbox }));
@@ -565,6 +598,13 @@ export async function cleanChapter({ results3, ocrFile, translationFile, outDir,
       if (t.status === 'erro' || !t.translation) {
         stats.tooltip++;
         out.units.push({ id: t.id, mode: 'tooltip', flag, reason: 'erro', limpeza: { feita: false, categoria: 'erro', mensagem: 'Sem tradução: não há o que escrever, e o original foi mantido.' }, exibicao: { visivel: false, forma: 'nenhuma', motivo: 'sem-traducao', mensagem: mensagemDaExibicao('nenhuma', SEM_EXIBICAO['sem-traducao']) } });
+        continue;
+      }
+      // Nada a dizer (tradução sem letras ou igual ao que foi lido, normalmente lixo do OCR) ou aviso do site de scan: não se escreve por cima, o original fica.
+      const semConteudo = motivoSemConteudo(t.source, t.translation) ?? (o && o.status !== 'ok' && o.engine !== 'pontos' && !o.edited && o.confidence < 40 && semPalavras(o.text) ? 'leitura-ilegivel' : null);
+      if (semConteudo) {
+        stats.tooltip++; if (flag === 'ok') stats.flagged++;
+        out.units.push({ id: t.id, mode: 'tooltip', flag: 'revisar', reason: semConteudo, limpeza: { feita: false, categoria: semConteudo, mensagem: 'Original mantido.' }, exibicao: { visivel: false, forma: 'nenhuma', motivo: semConteudo, mensagem: mensagemDaExibicao('nenhuma', SEM_EXIBICAO[semConteudo]) } });
         continue;
       }
       // Só se apaga dentro de balão (+ margem): a região lida tem de pertencer a um balão detectado e validado. Fora disso, ou na dúvida, o original fica
@@ -635,10 +675,12 @@ export async function cleanChapter({ results3, ocrFile, translationFile, outDir,
     for (const u of out.units) {
       const o = ocrById.get(u.id), A = o?.bbox && ['balao', 'narracao', 'texto'].includes(u.mode) && (await load(page));
       if (!A) continue;
-      const m = medirLetras({ rgb: A.rgb, W: A.W, H: A.H, bbox: o.bbox, texto: o.text });
+      const par = await costurar(o, page, pi), M = par ?? A;
+      const m = medirLetras({ rgb: M.rgb, W: M.W, H: M.H, bbox: par ? par.bbox : o.bbox, texto: o.text });
       u.estilo = classificarEstilo(m, o.text);
+      if (u.mode === 'texto') u.ink = corDaLetra(m, u.stroke) ?? u.ink;
       // original mantido na imagem (limpeza recusada ou duvidosa): a tarja cobre as linhas dele; o botão de idioma mostra o original
-      if (u.sobreposto) u.tarja = tarjaDoOriginal(m);
+      if (u.sobreposto) u.tarja = tarjaDoOriginal(m, M);
     }
     // a página só recebe pixels de si mesma e da anterior; ao terminar esta, o patch dela está completo
     const patch = patches.get(page.file);

@@ -55,8 +55,12 @@ Cada linha tem o formato:
 [IDENTIFICADOR] texto em inglês
 
 Regras:
-1. Traduza para português brasileiro (PT-BR), com linguagem natural de quadrinhos.
-2. Preserve o contexto e o sentido original. Use as falas vizinhas para entender quem fala e o tom.
+1. Traduza para português brasileiro (PT-BR), com linguagem natural de quadrinhos, como um brasileiro falaria, e gramática correta (ex.: "a fim de", "não tô").
+2. Preserve o contexto e o sentido original. Antes de traduzir, leia o texto todo. Use as falas vizinhas para entender quem fala, com quem e o tom.
+   - Gênero: cada personagem mantém o mesmo gênero do começo ao fim; se o texto não permitir saber, prefira uma frase sem marca de gênero.
+   - Nomes, títulos e formas de tratamento saem sempre iguais (ex.: "Vossa Alteza" ao falar COM a pessoa, "Sua Alteza" ao falar DELA; "Your Grace" = "Vossa Graça").
+   - Palavras como "sister" ou "brother" usadas para chamar alguém viram um tratamento natural ("maninha", "meu irmão"), não "a irmã mais velha".
+   - Xingamentos, interjeições e expressões idiomáticas: traduza pela intenção e intensidade, não palavra por palavra.
 3. Não resuma, não omita e não acrescente informações, explicações ou comentários.
 4. Mantenha TODOS os identificadores entre colchetes exatamente como estão: não altere, não traduza, não renumere e não remova.
 5. Preserve a estrutura: uma linha de saída para cada linha de entrada, na mesma ordem, no formato [IDENTIFICADOR] tradução. Não una nem divida linhas.
@@ -312,11 +316,10 @@ def exportar_varias(raiz: Path, rels: Iterable[str], introducao: bool = True, di
     gloss = ""
     for chave, nome in obras.items():
         try:
-            g = edicoes.bloco_glossario(edicoes.ler_glossario(raiz, next(c["rel"] for c in caps if org._chave(c["obra"]) == chave).split("/")[0]))
+            g = edicoes.bloco_glossario(edicoes.ler_glossario(raiz, next(c["rel"] for c in caps if org._chave(c["obra"]) == chave).split("/")[0]), nome)
         except ErroBaixador:
             g = ""
-        if g:
-            gloss += g.replace("Glossário (use SEMPRE", f"Glossário da obra “{nome}” (use SEMPRE", 1)
+        gloss += g
     saida = []
     for i, parte in enumerate(partes, 1):
         linhas = []
@@ -506,7 +509,7 @@ Cada linha tem o formato:
 [IDENTIFICADOR] texto original ::: tradução atual
 
 Regras:
-1. Corrija ou refaça a tradução atual (que pode estar vazia ou errada), mantendo o sentido do original e a linguagem natural de quadrinhos.
+1. Corrija ou refaça a tradução atual (que pode estar vazia ou errada), mantendo o sentido do original e a linguagem natural de quadrinhos, com nomes, gênero e tratamento consistentes entre as falas.
 2. Mantenha os identificadores entre colchetes exatamente como estão.
 3. Devolva uma linha para cada linha de entrada, no formato [IDENTIFICADOR] tradução corrigida, sem o original e sem ":::".
 4. Retorne somente o resultado: sem introdução, comentários, blocos de código ou markdown.

@@ -179,7 +179,7 @@ def _estilo(r: Dict[str, Any], largura: float, altura: float) -> Dict[str, Any]:
         saida["estilo"] = r["estilo"]
     t = r.get("tarja")
     if isinstance(t, dict) and _cor(t.get("cor"), None) and isinstance(t.get("linhas"), list):
-        linhas = [c for c in (_caixa(v, largura, altura) for v in t["linhas"][:30]) if c]
+        linhas = [c for c in (_linha_da_tarja(v, largura, altura) for v in t["linhas"][:30]) if c]
         if linhas:
             saida["tarja"] = {"cor": t["cor"], "linhas": linhas}
     return saida
@@ -196,6 +196,16 @@ def _caixa(v: Any, largura: float, altura: float) -> Optional[List[float]]:
     if not all(math.isfinite(n) for n in (x, y, w, h)) or w <= 0 or h <= 0 or w > 4 * largura or h > 4 * altura:
         return None
     return [round(x, 1), round(y, 1), round(w, 1), round(h, 1)]
+
+
+def _linha_da_tarja(v: Any, largura: float, altura: float) -> Optional[List[Any]]:
+    """[x, y, w, h] e, sobre fundo em degradê, a cor da própria linha."""
+    if not isinstance(v, (list, tuple)) or len(v) not in (4, 5):
+        return None
+    caixa = _caixa(v[:4], largura, altura)
+    if caixa and len(v) == 5 and _cor(v[4], None):
+        caixa.append(v[4])
+    return caixa
 
 
 def _perfil(v: Any, largura: float, altura: float) -> List[List[float]]:
@@ -225,7 +235,7 @@ def _tarja_do_bloco(t: Any, caixa: List[float]) -> Optional[Dict[str, Any]]:
     if not isinstance(t, dict) or not isinstance(t.get("linhas"), list):
         return None
     x, y, w, h = caixa
-    linhas = [v for v in t["linhas"] if isinstance(v, list) and len(v) == 4 and all(isinstance(n, (int, float)) for n in v)
+    linhas = [v for v in t["linhas"] if isinstance(v, list) and len(v) in (4, 5) and all(isinstance(n, (int, float)) for n in v[:4])
               and x <= v[0] + v[2] / 2 <= x + w and y <= v[1] + v[3] / 2 <= y + h]
     return {**t, "linhas": linhas} if linhas else None
 

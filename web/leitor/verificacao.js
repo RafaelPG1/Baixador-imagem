@@ -145,8 +145,8 @@ if (typeof module === 'object' && module.exports) module.exports = LeitorDiag;
   var marcadas = el('input', { type: 'checkbox', id: 'v-so-marcadas' });
   var opcoes = el('div', { className: 'v-opcoes' });
   opcoes.append(
-    opcao('v-baloes', 'Balões detectados', 'v-sem-baloes', true),
-    opcao('v-regioes', 'Regiões lidas pelo OCR', 'v-sem-regioes', true),
+    opcao('v-baloes', 'Balões detectados', 'v-sem-baloes', false),
+    opcao('v-regioes', 'Regiões lidas pelo OCR', 'v-sem-regioes', false),
     (function () { var l = el('label'); l.append(marcadas, document.createTextNode(' Só falas a revisar ou com erro')); return l; })()
   );
   /* Edição manual da tradução: o servidor grava em edicoes.json (sobrevive a reprocessar) e no traducao.json; ids e posições não mudam. */

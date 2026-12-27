@@ -77,7 +77,13 @@ export function medirLetras({ rgb, W, H, bbox, texto }) {
   const proporcao = proporcoes.length >= 5 ? mediana(proporcoes) : 0;
   const letras = String(texto ?? '').replace(/\s+/g, '').length;
   const largura = letras ? linhas.reduce((t, l) => t + l[2], 0) / (letras * altura) : 0;
-  return { fundo, uniforme, linhas, altura, traco, inclinacao: +melhor.toFixed(2), ganho: reta ? nota / reta : 1, largura, proporcao };
+  // cor da letra original: mediana dos 40% de pixels de tinta mais distantes do fundo (a serrilha puxa para o fundo)
+  const pixels = [];
+  for (let i = 0; i < w * h; i++) if (tinta[i]) pixels.push((((i / w) | 0) + y0) * W + (i % w) + x0);
+  const dist = (p) => Math.abs(luma(rgb, p) - lf);
+  const miolo = pixels.sort((a, b) => dist(b) - dist(a)).slice(0, Math.max(1, (pixels.length * 0.4) | 0));
+  const cor = [0, 1, 2].map((c) => mediana(miolo.map((p) => rgb[p * 3 + c])));
+  return { fundo, uniforme, linhas, cor, altura, traco, inclinacao: +melhor.toFixed(2), ganho: reta ? nota / reta : 1, largura, proporcao };
 }
 
 const ITALICO = { inclinacao: 0.15, ganho: 1.06 };  // abaixo disto a inclinação medida é ruído
@@ -98,11 +104,38 @@ export function classificarEstilo(m, texto) {
 
 const hex = (c) => '#' + c.map((v) => Math.round(v).toString(16).padStart(2, '0')).join('');
 
+// Entorno da caixa inteira misturado (degradê, balão sobre arte): cada linha é julgada pelo próprio entorno e leva a própria cor ([x, y, w, h, cor]).
+// Todas têm de passar: tarjar só parte das linhas deixaria metade do original à mostra, e uma linha sobre desenho taparia o desenho.
+const LINHA_LISA = 0.8;
+function tarjaPorLinha(linhas, { rgb, W, H }) {
+  const saida = [];
+  for (const [x, y, w, h] of linhas) {
+    const anel = [];
+    for (let j = Math.max(0, y - 6); j < Math.min(H, y + h + 6); j++) for (let i = Math.max(0, x - 6); i < Math.min(W, x + w + 6); i++) {
+      if (i >= x - 2 && i < x + w + 2 && j >= y - 2 && j < y + h + 2) continue;
+      anel.push((j * W + i) * 3);
+    }
+    if (anel.length < 40) return null;
+    const cor = [0, 1, 2].map((c) => mediana(anel.map((k) => rgb[k + c])));
+    if (anel.filter((k) => Math.max(...cor.map((v, c) => Math.abs(rgb[k + c] - v))) <= 30).length < LINHA_LISA * anel.length) return null;
+    saida.push([x, y, w, h, hex(cor)]);
+  }
+  return saida.length && saida.length <= 30 ? { cor: saida[saida.length >> 1][4], linhas: saida } : null;
+}
+
 // Tarja: as linhas do texto ORIGINAL, na cor do fundo delas. Só quando o original continua na imagem, a leitura é confiável e o entorno é liso.
-export function tarjaDoOriginal(m) {
-  if (!m?.linhas.length || m.uniforme < UNIFORME) return null;
+export function tarjaDoOriginal(m, pagina) {
+  if (!m?.linhas.length) return null;
+  if (m.uniforme < UNIFORME) return pagina ? tarjaPorLinha(m.linhas, pagina) : null;
   // caixa de leitura que pegou desenho junto: a "linha" muito mais alta que as outras não é texto
   const menor = Math.min(...m.linhas.map((l) => l[3]));
   const linhas = m.linhas.filter((l) => l[3] <= Math.max(100, 4 * menor)).slice(0, 30);
   return linhas.length ? { cor: hex(m.fundo), linhas } : null;
+}
+
+// Letra colorida sobre a arte: mantém a cor original quando ela se destaca do contorno branco (contraste 3:1). Cinza e preto seguem como estavam.
+export function corDaLetra(m, contorno) {
+  if (!m?.cor || contorno !== '#ffffff' || Math.max(...m.cor) - Math.min(...m.cor) < 40) return null;
+  const [r, g, b] = m.cor.map((v) => (v / 255 <= 0.03928 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4));
+  return 1.05 / (0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05) >= 3 ? hex(m.cor) : null;
 }

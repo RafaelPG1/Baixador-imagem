@@ -29,6 +29,13 @@ class Edicoes(unittest.TestCase):
         self.raiz = Path(self._t.name)
         self.addCleanup(self._t.cleanup)
 
+    def test_nota_de_contexto_nao_vira_termo(self):
+        g = {"__contexto__": "Lulu é menina.", "Sensei": "Mestre"}
+        bloco = edicoes.bloco_glossario(g, "Obra A")
+        self.assertIn("Contexto da obra “Obra A” (só para orientar; não traduza nem repita): Lulu é menina.", bloco)
+        self.assertNotIn("__contexto__", bloco)
+        self.assertEqual(edicoes.termos_do_glossario(g), {"Sensei": "Mestre"})
+
     def test_glossario_por_obra_e_na_introducao(self):
         rel = criar(self.raiz, "Obra A", 1, "aaaaaaa1", n=3)
         criar(self.raiz, "Obra B", 1, "bbbbbbb1", n=3)
