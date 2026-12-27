@@ -34,7 +34,10 @@
     <label class="campo bx-url"><span>Endereço do capítulo</span>
       <input type="text" autocomplete="off" id="url" placeholder="https://exemplo.com/obra/capitulo-12" inputmode="url" spellcheck="false" required>
     </label>
-    <button type="submit" id="iniciar" class="btn principal grande au-verificar">Baixar</button>
+    <div class="bx-botoes">
+      <button type="submit" id="iniciar" class="btn principal grande au-verificar">Baixar</button>
+      <button type="button" id="limpar-tudo" class="btn grande" title="Zera esta operação (endereço, obra, lista de imagens, andamento). Não apaga nada da biblioteca.">Limpar tudo</button>
+    </div>
     <div class="bx-meta">
       <label class="campo"><span>Obra</span>
         <input type="text" autocomplete="off" id="obra" list="lista-obras" spellcheck="false" maxlength="80" placeholder="obra existente ou nova">
@@ -103,6 +106,21 @@
     <p id="mensagem" class="msg bx-linha" role="alert"></p>
   </form>
 
+  <form class="cartao" id="fila-form" autocomplete="off">
+    <div class="secao-cab"><h2>Baixar depois <span id="fila-contagem" class="num"></span></h2></div>
+    <p class="nota">Cada obra posta aqui começa sozinha quando o download atual terminar, do capítulo do link em diante, com os “Ajustes” de agora.</p>
+    <div class="bx-fila-campos">
+      <label class="campo"><span>Endereço do capítulo</span><input type="text" id="fila-url" inputmode="url" spellcheck="false" placeholder="https://…" required></label>
+      <label class="campo"><span>Obra</span><input type="text" id="fila-obra" list="lista-obras" spellcheck="false" maxlength="80" required></label>
+      <label class="campo"><span>Capítulos <small>(vazio = todos)</small></span><input type="number" id="fila-limite" min="1" max="300" step="1" inputmode="numeric"></label>
+      <button type="submit" class="btn principal">Pôr na fila</button>
+    </div>
+    <p id="fila-msg" class="msg" role="alert"></p>
+    <div id="fila-pausada" class="acoes" hidden><span class="nota">Fila pausada.</span><button type="button" id="fila-continuar" class="btn pequeno">Continuar fila</button></div>
+    <p id="fila-segurada" class="nota" hidden>Fila esperando: há imagens não baixadas na lista. Baixe-as ou use “Limpar tudo”.</p>
+    <ul id="fila-lista" class="bx-fila"></ul>
+  </form>
+
   <section class="cartao" id="secao-busca">
     <p id="instrucao" role="status"></p>
     <div class="acoes">
@@ -111,7 +129,6 @@
       <button type="button" id="cancelar-busca" class="btn" hidden>Cancelar busca</button>
       <button type="button" id="fechar-nav" class="btn" hidden>Fechar navegador</button>
       <span id="mensagem-busca" class="msg" role="alert"></span>
-      <button type="button" id="limpar-tudo" class="btn pequeno bx-fim" title="Zera esta operação (endereço, obra, lista de imagens, andamento). Não apaga nada da biblioteca.">Limpar tudo</button>
     </div>
     <details class="au-bloco" id="bloco-log">
       <summary><strong>Registro detalhado</strong><svg class="au-ic au-seta" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>

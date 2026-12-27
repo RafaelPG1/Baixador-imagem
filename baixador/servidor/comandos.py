@@ -61,7 +61,10 @@ class GerenteComandos:
         self._parar = threading.Event()
         self._thread: Optional[threading.Thread] = None
         self._cmds: List[Dict[str, Any]] = []
+        self.pausada = False                 # só segura os pedidos da fila do notebook (os que têm "ajustes")
         self._carregar()
+        # depois de reabrir o programa, o navegador não abre sozinho: a pessoa manda continuar
+        self.pausada = any(c["estado"] == "pendente" and "ajustes" in c for c in self._cmds)
 
     # ------------------------------------------------------------------ persistência
     def _carregar(self) -> None:
@@ -196,7 +199,8 @@ class GerenteComandos:
         return [t for t in ativas if t["recurso"] == "navegador"]
 
     # ------------------------------------------------------------------ envio
-    def enviar(self, dados: Dict[str, Any], liberado: bool = False) -> Tuple[int, Dict[str, Any]]:
+    def enviar(self, dados: Dict[str, Any], liberado: bool = False, ajustes: Optional[Dict[str, Any]] = None) -> Tuple[int, Dict[str, Any]]:
+        """`ajustes` (navegador, pasta…) vem só da tela do notebook, nunca do corpo do pedido: o celular não escolhe programa nem pasta."""
         try:
             ident, tipo = _texto(dados.get("id"), 64), _texto(dados.get("tipo"), 30)
             if not _ID.match(ident):
@@ -222,6 +226,10 @@ class GerenteComandos:
                 if sum(1 for c in self._cmds if c["estado"] in ATIVOS) >= MAX_FILA:
                     raise Recusa(429, "Fila cheia: espere alguns comandos terminarem.")
                 c = {"id": ident, "tipo": tipo, "params": params, "quando": quando, "estado": "pendente", "chave": chave, "criado": time.time(), "inicio": 0.0, "fim": 0.0, "mensagem": ""}
+                if ajustes is not None:
+                    c["ajustes"] = ajustes
+                    if not self._na_fila():
+                        self.pausada = False
                 if quando == "agora":
                     bloqueio = self._bloqueio(c)
                     if bloqueio:
@@ -239,13 +247,38 @@ class GerenteComandos:
         except Recusa as r:
             return r.status, {"erro": r.mensagem, **r.extra}
 
+    # ------------------------------------------------------------------ fila de downloads da aba Baixar
+    def _na_fila(self) -> bool:
+        return any(c["estado"] == "pendente" and "ajustes" in c for c in self._cmds)
+
+    def _lista_por_baixar(self) -> bool:
+        """Imagens achadas no modo manual e ainda não salvas: abrir outro endereço apagaria a lista."""
+        return bool(getattr(self.manual, "lista_manual", False)) and any(
+            not i.get("erro") and not i.get("salva") for i in self.manual.colecao.para_tela())
+
+    def pausar(self) -> None:
+        with self._lock:
+            self.pausada = self._na_fila()
+
+    def retomar(self) -> None:
+        with self._lock:
+            self.pausada = False
+            self._ligar_relogio()
+
+    def fila_downloads(self, liberado: bool = False) -> Dict[str, Any]:
+        with self._lock:
+            recente = time.time() - 24 * 3600
+            itens = [self._publico(c) for c in self._cmds if c["tipo"] == "adicionar_obra" and not self._oculto(c, liberado)
+                     and (c["estado"] in ATIVOS or c["fim"] >= recente)]
+            return {"pausada": self.pausada, "segurada_pela_lista": self._na_fila() and self._lista_por_baixar(), "itens": itens[-MAX_FILA:]}
+
     # ------------------------------------------------------------------ execução
     def _iniciar(self, c: Dict[str, Any]) -> None:
         """Começa o comando pelos mesmos pontos de entrada da interface. Levanta RuntimeError (ocupado), ValueError/ErroBaixador (pedido inválido)."""
         p = c["params"]
         if c["tipo"] == "adicionar_obra":
-            erro = self._iniciar_auto({**PADROES_NAVEGADOR, "url": p["url"], "obra": p["obra"], "numero": "", "titulo": "", "pasta": str(self.raiz),
-                                       "continuar": True, "limite": p["limite"], "traduzir": False})
+            erro = self._iniciar_auto({**PADROES_NAVEGADOR, "pasta": str(self.raiz), "traduzir": False, **c.get("ajustes", {}),
+                                       "url": p["url"], "obra": p["obra"], "numero": "", "titulo": "", "continuar": True, "limite": p["limite"]})
             if erro:
                 raise ValueError(erro)
             c["log0"] = len(self.manual.log)
@@ -305,7 +338,7 @@ class GerenteComandos:
                     self._fechar(c)
                     mudou = mudou or c["estado"] != antes
             for c in [c for c in self._cmds if c["estado"] == "pendente"]:
-                if self._bloqueio(c):
+                if self._bloqueio(c) or ("ajustes" in c and (self.pausada or self._lista_por_baixar())):
                     continue
                 try:
                     self._iniciar(c)

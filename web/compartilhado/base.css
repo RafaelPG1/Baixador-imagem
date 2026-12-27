@@ -351,8 +351,9 @@ figure.mini .abaixo { display: block; width: 100%; border: 0; border-top: 1px so
 .bib-ficha { position: relative; z-index: 2; }                 /* o menu da ficha passa por cima da lista de capítulos */
 .bib-ficha:has(#bib-tr-painel:not([hidden])) { z-index: 50; }
 .bib-ficha .bib-popover { left: auto; right: 0; width: max-content; min-width: 230px; transform-origin: top right; }
-/* "Traduzir": janela no meio da tela; não abre para baixo nem aumenta a página */
-#bib-tr-painel { position: fixed; inset: 0; margin: auto; width: min(400px, calc(100vw - 32px)); height: fit-content; max-height: calc(100% - 32px); overflow-y: auto; z-index: 60; transform-origin: center; box-shadow: 0 0 0 100vmax rgb(0 0 0 / .55); }
+/* "Traduzir" na obra: abre para cima (não aumenta a página); o que não couber rola dentro, com o botão sempre à vista */
+.bib-ficha #bib-tr-painel { top: auto; bottom: calc(100% + 8px); left: 0; right: auto; width: min(380px, calc(100vw - 32px)); overflow-y: auto; transform-origin: bottom left; }
+.bib-ficha #bib-tr-painel .bib-pop-acoes { position: sticky; bottom: -14px; margin-bottom: -14px; padding: 8px 0 14px; background: var(--painel); }
 .bib-progresso { display: grid; gap: 6px; width: 100%; }
 .bib-progresso .capa-trilho { height: 6px; }
 .bib-lista { --cor: var(--l0); min-width: 0; position: sticky; top: var(--bib-topo); display: flex; flex-direction: column;
@@ -793,6 +794,14 @@ figure.mini .abaixo { display: block; width: 100%; border: 0; border-top: 1px so
 .res-txt { flex: 1; min-width: 0; } .res-txt strong { display: block; font-size: 1.1rem; color: var(--cor); }
 .res-txt p { margin: 4px 0 0; font-size: .9rem; max-height: 30vh; overflow: auto; overflow-wrap: anywhere; }
 @keyframes res-entra { from { opacity: 0; transform: translateY(12px); } }
+.bx-botoes { display: flex; flex-wrap: wrap; gap: 10px; }
+.bx-botoes .btn { min-height: 50px; }
+.bx-botoes #iniciar { flex: 1 1 auto; }
+.bx-fila-campos { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1.4fr) minmax(0, .9fr) auto; align-items: end; gap: 12px; }
+.bx-fila-campos input { width: 100%; }
+.bx-fila { list-style: none; margin: 10px 0 0; padding: 0; }
+.bx-fila li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; border-top: 1px solid var(--borda, #8883); overflow-wrap: anywhere; }
+@media (max-width: 720px) { .bx-fila-campos { grid-template-columns: 1fr; } }
 @media (max-width: 720px) { .bx-entrada { grid-template-columns: 1fr; } .bx-meta { grid-template-columns: 1fr; } }
 @media (prefers-reduced-motion: reduce) { #resultado { animation: none; } }
 

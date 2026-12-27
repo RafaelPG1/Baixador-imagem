@@ -167,7 +167,8 @@ _JS_LAYOUT = _JS_ECOMENTARIO + """
 """
 # [total de <img>, quantas carregadas, altura da página]: muda quando a página ganha conteúdo.
 _JS_ASSINATURA = """
-() => { let c = 0; for (const i of document.images) if (i.complete && i.naturalWidth > 0) c++; return [document.images.length, c, document.documentElement.scrollHeight]; }
+() => { const l = [...document.images].filter(i => !i.closest('.cm-widget,.cm-item,.rich-img,.uavatar'));
+  return [l.length, l.filter(i => i.complete && i.naturalWidth > 0).length, document.documentElement.scrollHeight]; }
 """
 
 # Fim da descida: quanto tempo a página precisa ficar parada (sem nada novo, sem buracos) no fundo. Com sinal de fim (próximo capítulo, comentários,
@@ -858,6 +859,7 @@ class SessaoManual:
             self.execucao += 1
             self.log = []
             self.aviso = ""
+            self.lista_manual = True             # o automático desliga logo abaixo
             self.colecao.limpar(reiniciar_numeracao=True)
             self.pasta = None                    # novo site: o capítulo anterior não conta como "em andamento"
             self.pagina_info = {"titulo": "", "url": ""}   # nada da aba/endereço anterior
@@ -1334,6 +1336,7 @@ class SessaoManual:
             self._parar_auto.clear()
             self.limite_capitulos = max(0, min(int(limite or 0), LIMITE_CAPITULOS_AUTO))
             self.automatico_ativo = True
+            self.lista_manual = False
             self._organizar_auto = organizar is not None
             self.continuar_ativo = bool(continuar) and organizar is not None
             # só existe tradução automática junto com a continuação automática
@@ -2796,6 +2799,8 @@ class SessaoManual:
             rapido = modo == "rapido"
             if comix.eh_comix(pagina.url):
                 c["comix"] = comix.EstadoLeitor()
+                if ignorar:   # comentários carregam sem parar: escondidos, a página acaba no fim do capítulo
+                    pagina.add_style_tag(content=".cm-widget{display:none !important}")
             self._registrar(
                 "Descendo rápido; se a página estiver carregando, freio e espero…" if rapido else
                 "Descendo a página devagar, esperando o carregamento terminar a cada passo…"

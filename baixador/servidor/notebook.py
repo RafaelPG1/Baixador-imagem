@@ -377,6 +377,8 @@ class Manipulador(BaseHTTPRequestHandler):
         if caminho == "/api/biblioteca":
             return self._json(200, biblioteca.listar(raiz) if raiz.is_dir() else {"obras": [], "versao": ""})
 
+        if caminho == "/api/fila-download":
+            return self._json(200, self.server.comandos.fila_downloads(privado.aberto()))  # type: ignore[attr-defined]
         if caminho == "/api/atualizacao-geral":                  # andamento de "atualizar todas as obras"
             return self._json(200, self.server.atualizacao_geral.instantaneo())  # type: ignore[attr-defined]
 
@@ -506,6 +508,9 @@ class Manipulador(BaseHTTPRequestHandler):
             if gravou:                                         # o progresso da obra acompanha a leitura, sem ação manual
                 historico.anotar_capitulo(pasta_do_capitulo(raiz, rel), lido=True, pos={"p": dados.get("p"), "t": dados.get("n"), "f": dados.get("f")}, t=dados.get("t"))
             return self._json(200, {"ok": True, "gravou": gravou})
+
+        if caminho.startswith("/api/fila-download/"):
+            return self._post_fila(caminho[len("/api/fila-download/"):], dados)
 
         if caminho == "/api/atualizacao-geral/iniciar":          # o botão "Atualizar" de cada obra, repetido para todas, uma por vez
             geral = self.server.atualizacao_geral  # type: ignore[attr-defined]
@@ -1166,6 +1171,29 @@ class Manipulador(BaseHTTPRequestHandler):
             raise ValueError("Informe a quantidade de capítulos como um número inteiro.")
         return int(valor)
 
+    def _post_fila(self, acao: str, dados: Dict[str, Any]) -> None:
+        """Fila "baixar depois" da aba Baixar: a mesma fila de comandos do celular, com os ajustes desta tela."""
+        gerente = self.server.comandos  # type: ignore[attr-defined]
+        if acao == "continuar":
+            gerente.retomar()
+            return self._json(200, {"ok": True})
+        if acao == "cancelar":
+            status, corpo = gerente.cancelar(str(dados.get("id", "")), privado.aberto())
+        elif acao == "enviar":
+            ajustes = dados.get("ajustes")
+            if not isinstance(ajustes, dict) or not str(ajustes.get("pasta", "")).strip():
+                return self._negar(400, "Informe a pasta de destino (em “Ajustes”).")
+            if str(ajustes.get("perfil", "proprio")) not in ("proprio", "temporario"):
+                return self._negar(400, "Perfil inválido.")
+            chaves = ("navegador", "caminho", "perfil", "bloquear_abas", "pasta", "espera", "ignorar_comentarios", "modo_busca", "traduzir")
+            status, corpo = gerente.enviar(
+                {"id": dados.get("id"), "tipo": "adicionar_obra", "quando": "fila",
+                 "params": {"url": dados.get("url"), "obra": dados.get("obra"), "limite": dados.get("limite", 0)}},
+                privado.aberto(), {k: ajustes[k] for k in chaves if k in ajustes})
+        else:
+            return self._negar(404, "Endereço desconhecido.")
+        return self._json(status, corpo)
+
     def _post_manual(self, manual: SessaoManual, acao: str, dados: Dict[str, Any]) -> None:
         try:
             if acao == "abrir":
@@ -1201,6 +1229,8 @@ class Manipulador(BaseHTTPRequestHandler):
             elif acao == "cancelar":
                 manual.cancelar_busca()
             elif acao == "fechar":
+                if manual.automatico_ativo or dados.get("pausar"):     # parar de propósito não deve emendar no próximo da fila
+                    self.server.comandos.pausar()  # type: ignore[attr-defined]
                 manual.fechar_navegador()
             elif acao == "limpar":
                 manual.limpar_lista()

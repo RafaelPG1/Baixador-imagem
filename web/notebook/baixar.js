@@ -242,7 +242,7 @@ $('limpar-tudo').addEventListener('click', async () => {
   $('limpar-tudo').disabled = true;
   try {
     if (ativo) {
-      await chamar('/api/manual/fechar');
+      await chamar('/api/manual/fechar', {pausar: true});
       for (let k = 0; k < 40; k++) { await new Promise((r) => setTimeout(r, 250)); aplicarManual(await ler('/api/manual/estado', `&ex=${exM}&log=${logM}&cv=${cvM}`)); if (!['abrindo', 'aguardando', 'procurando'].includes(estadoManual)) break; }
     }
     await chamar('/api/manual/limpar-tudo');
@@ -429,6 +429,55 @@ async function atualizar() {
   aplicarModo(); carregarNavegadores(); carregarObras(); atualizar();
 })();
 
+
+/* ---- "Baixar depois": fila guardada no servidor (segue mesmo com a página fechada) */
+const ESTADO_FILA = {pendente: 'Na fila', executando: 'Baixando…', cancelando: 'Cancelando…', concluido: 'Concluído', erro: 'Erro', cancelado: 'Cancelado'};
+let filaDesenhada = '';
+async function atualizarFila() {
+  let f;
+  try { f = await ler('/api/fila-download'); } catch (_) { return; }
+  $('fila-pausada').hidden = !f.pausada;
+  $('fila-segurada').hidden = !f.segurada_pela_lista;
+  const marca = JSON.stringify(f.itens.map((c) => [c.id, c.estado, c.mensagem]));
+  if (marca === filaDesenhada) return;                       // sem mudança: não rouba o foco do teclado
+  filaDesenhada = marca;
+  const ativos = f.itens.filter((c) => ['pendente', 'executando', 'cancelando'].includes(c.estado));
+  $('fila-contagem').textContent = ativos.length ? `(${ativos.length})` : '';
+  $('fila-lista').replaceChildren(...f.itens.map((c) => {
+    const li = document.createElement('li'), texto = document.createElement('span');
+    texto.textContent = `${c.params.obra} — ${ESTADO_FILA[c.estado]}${c.params.limite ? ` · ${c.params.limite} cap.` : ''}${c.estado === 'erro' && c.mensagem ? `: ${c.mensagem}` : ''}`;
+    texto.title = c.params.url;
+    li.append(texto);
+    if (c.estado === 'pendente' || c.estado === 'executando') {
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'btn pequeno';
+      b.textContent = c.estado === 'pendente' ? 'Tirar' : 'Cancelar';
+      b.addEventListener('click', async () => { try { await chamar('/api/fila-download/cancelar', {id: c.id}); } catch (e) { $('fila-msg').textContent = e.message; } atualizarFila(); });
+      li.append(b);
+    }
+    return li;
+  }));
+}
+$('fila-obra').addEventListener('focus', carregarObras);
+$('fila-url').addEventListener('change', async () => {       // sugere a obra pelo link, sem passar por cima do que foi digitado
+  const url = normalizarUrl($('fila-url').value);
+  if (!url || $('fila-obra').value.trim()) return;
+  try {
+    const d = await ler('/api/capitulo', '&aba=&url=' + encodeURIComponent(url) + '&pasta=' + encodeURIComponent($('pasta').value));
+    if (d.obra && !$('fila-obra').value.trim() && normalizarUrl($('fila-url').value) === url) $('fila-obra').value = d.obra;
+  } catch (_) {}
+});
+$('fila-form').addEventListener('submit', async (ev) => {
+  ev.preventDefault(); $('fila-msg').textContent = '';
+  try {
+    await chamar('/api/fila-download/enviar', {id: crypto.randomUUID(), url: $('fila-url').value.trim(), obra: $('fila-obra').value.trim(),
+      limite: Number($('fila-limite').value || 0), ajustes: Baixar.parametrosAtualizar()});
+    $('fila-form').reset(); aviso('Obra posta na fila.');
+  } catch (e) { $('fila-msg').textContent = e.message; }
+  atualizarFila();
+});
+$('fila-continuar').addEventListener('click', async () => { try { await chamar('/api/fila-download/continuar'); } catch (e) { $('fila-msg').textContent = e.message; } atualizarFila(); });
+setInterval(() => { if (!document.hidden && !$('pg-baixar').hidden) atualizarFila(); }, 2000);
+atualizarFila();
 
 /* ---- usado pela Biblioteca */
 const Baixar = {
