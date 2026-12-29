@@ -105,7 +105,7 @@
     var figs = principal.querySelectorAll('figure'), junto = {};
     lentos.forEach(function (x) { (x.junto.length ? x.junto : ['(nada registrado)']).forEach(function (n) { junto[n] = (junto[n] || 0) + 1; }); });
     return {
-      capitulo: new URLSearchParams(location.search).get('c'), duracao_s: Math.round((performance.now() - t0) / 1000), dentro_de_iframe: window !== window.parent,
+      capitulo: new URLSearchParams(location.search).get('c'), leitor: window.__leitorApp, duracao_s: Math.round((performance.now() - t0) / 1000), dentro_de_iframe: window !== window.parent,
       paginas: figs.length, com_medidas: principal.querySelectorAll('figure.com-medidas').length, com_limpeza: principal.querySelectorAll('img.patch').length, falas: principal.querySelectorAll('.tr-svg > g').length,
       imagens: {
         pedidas: pg.filter(function (x) { return x.pedidos; }).length, carregadas: pg.filter(function (x) { return x.tCarregou != null; }).length,

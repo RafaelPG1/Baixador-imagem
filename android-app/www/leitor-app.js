@@ -48,7 +48,7 @@
   /* Dentro do quadro do app, a ponte nativa (Capacitor) fica na página de fora: o mesmo HTTP nativo vale aqui. */
   /* A de fora vem PRIMEIRO: o quadro também tem window.Capacitor, mas o Android descarta, sem responder, chamadas que não vêm da página principal. */
   function capacitor() { try { return (window.parent !== window && window.parent.Capacitor) || window.Capacitor || null; } catch (_) { return window.Capacitor || null; } }
-  window.__leitorApp = 'diag-2';
+  window.__leitorApp = 'carga-1';
   async function umaVez(c, caminho, limite) {
     var C = capacitor(), S = !semNativo && C && C.Plugins && C.Plugins.SalvarZip;
     if (S) {
@@ -95,6 +95,8 @@
 
   /* ---------- /api/biblioteca: o que o notebook tem + o que já está baixado ---------- */
   var ultimaBiblioteca = null, PRAZO_LISTA = 3000;
+  var rolouEm = 0;
+  window.addEventListener('scroll', function () { rolouEm = Date.now(); }, { passive: true });
   /* cada capítulo é uma página nova (location.replace): a lembrança de "o notebook acabou de falhar" fica na sessão */
   function falhouEm() { try { return Number(sessionStorage.getItem('leitor-lista-falhou') || 0); } catch (_) { return 0; } }
   function marcarFalha(v) { try { sessionStorage.setItem('leitor-lista-falhou', String(v)); } catch (_) {} }
@@ -105,6 +107,8 @@
     }));
   }
   async function biblioteca() {
+    /* o leitor atualiza esta lista a cada 20 s; a primeira vem na hora, as seguintes não disputam com a rolagem */
+    while (ultimaBiblioteca && Date.now() - rolouEm < 600) await new Promise(function (ok) { setTimeout(ok, 600); });
     var remota = null;
     /* O seletor de capítulos (‹ 2/6 ›) espera esta lista. Notebook inacessível ou lento (Tailscale desligado…) não pode deixá-lo em "–" por 15 s a cada capítulo:
        espera o notebook só PRAZO_LISTA e, se não vier, monta a lista com os capítulos baixados (que abrem sem internet). */
@@ -146,8 +150,10 @@
     return nativoFetch(entrada, opcoes);
   };
 
-  /* ---------- imagens: carregadas só quando chegam perto da tela (lê o notebook ou o banco local) ---------- */
-  var fila = [], ativos = 0, MAX = 4;
+  /* ---------- imagens ----------
+     Capítulo baixado: TODAS as páginas entram na fila logo ao abrir, da mais perto da tela para a mais longe. O navegador só decodifica as que
+     estão perto; as outras ficam prontas, sem os pixels na memória. Capítulo lido do notebook: só uma janela em volta da página à vista. */
+  var pendentes = [], ativos = 0, MAX = 4, ESPERA = 20000, ANTES_NOTEBOOK = 2, DEPOIS_NOTEBOOK = 8;
   function urlDaImagem(v) {                                          // v = /__ler/l/<rel>/<arq>  ou  /__ler/o/ler/<…>/<arq>
     if (v.indexOf(PREF + 'l/') === 0) {
       var p = v.slice((PREF + 'l/').length).split('/'), rel = decodeURIComponent(p[0]), arq = decodeURIComponent(p.slice(1).join('/'));
@@ -174,44 +180,74 @@
     }
     var r = await doNotebook(caminho, 60000); if (!r.ok) throw new Error('HTTP ' + r.status); medir('porPonte'); return r.blob();
   }
-  function rodarFila() {
-    while (ativos < MAX && fila.length) {
-      var tarefa = fila.shift(); ativos++;
-      tarefa().then(function () {}, function () {}).then(function () { ativos--; rodarFila(); });
+  /* Onde a pessoa está: páginas visíveis. `root: document` é o que faz o observador enxergar direito dentro do quadro do app.
+     Observa a FIGURA, não a imagem: imagem ainda sem arquivo tem altura 0 e só era percebida com a página já na tela. */
+  var naTela = new Set(), atual = 0, sentido = 1, alvo = -1;          // alvo: página em que a leitura está sendo retomada
+  var observador = null;
+  function viu(itens) {
+    itens.forEach(function (it) { if (it.isIntersecting) naTela.add(it.target.__i); else naTela.delete(it.target.__i); });
+    if (!naTela.size) return;
+    var k = Math.min.apply(null, Array.from(naTela));
+    if (k !== atual) { sentido = k > atual ? 1 : -1; atual = k; }
+    agendarFila();
+  }
+  try { observador = new IntersectionObserver(viu, { root: document }); } catch (_) {}   // WebView antigo: sem observador, carrega tudo em ordem
+  function indice(img) {
+    var f = img.parentNode; if (!f || !f.parentNode) return -1;
+    if (f.__i === undefined) { f.__i = Array.prototype.indexOf.call(f.parentNode.children, f); if (observador) observador.observe(f); }
+    return f.__i;
+  }
+  function escolher() {                                               // o pendente mais urgente: visível, depois à frente no sentido da rolagem (atrás conta em dobro)
+    var centro = alvo >= 0 ? alvo : atual, melhor = -1, menor = Infinity;
+    for (var n = 0; n < pendentes.length; n++) {
+      var img = pendentes[n], i = indice(img), d = i < 0 ? 0 : (i - centro) * (alvo >= 0 ? 1 : sentido);
+      var visivel = i === alvo || naTela.has(i);
+      if (observador && !visivel && !img.__forcar && img.__virtual.indexOf(PREF + 'o') === 0 && (d < -ANTES_NOTEBOOK || d > DEPOIS_NOTEBOOK)) continue;
+      var nota = (visivel ? -1 : d >= 0 ? d : -2 * d + 0.5) + (img.className === 'patch' ? 0.1 : 0);   // a limpeza logo depois da página dela
+      if (nota < menor) { menor = nota; melhor = n; }
     }
+    return melhor;
+  }
+  var agendada = false;
+  function agendarFila() { if (!agendada) { agendada = true; setTimeout(rodarFila, 0); } }   // só depois de montar o capítulo inteiro
+  function rodarFila() {
+    agendada = false;
+    while (ativos < MAX) { var n = escolher(); if (n < 0) return; carregar(pendentes.splice(n, 1)[0]); }
+  }
+  function carregar(img) {
+    var livre = false, prazo = setTimeout(liberar, ESPERA);          // pedido pendurado (ponte/rede) não segura a vaga para sempre
+    function liberar() { if (livre) return; livre = true; clearTimeout(prazo); ativos--; agendarFila(); }
+    ativos++;
+    urlDaImagem(img.__virtual).then(function (u) {
+      img.loading = 'eager';                                          // o leitor marca "lazy": com isso o navegador adiava a imagem já pedida
+      desc.set.call(img, u);
+    }, function () {
+      if (!img.__tentou) { img.__tentou = true; pendentes.push(img); }   // tenta de novo sem segurar a vaga (antes, 4 falhas travavam a fila)
+      else { img.alt = (img.alt || '') + ' (não carregou)'; img.dataset.erro = '1'; img.__fim(); }
+    }).then(liberar, liberar);
   }
   var desc = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'src');
-  var observador = 'IntersectionObserver' in window ? new IntersectionObserver(function (itens) {
-    itens.forEach(function (it) { if (it.isIntersecting) { observador.unobserve(it.target); carregar(it.target); } });
-  }, { rootMargin: '1800px 0px' }) : null;
-  function carregar(img, tentativa) {
-    var v = img.__virtual; if (!v || img.__carregando || img.__carregada) return Promise.resolve();
-    img.__carregando = true;
-    var feito = new Promise(function (ok) {
-      fila.push(function () {
-        return urlDaImagem(v).then(function (u) { desc.set.call(img, u); img.__carregada = true; }, function () {
-          if (!tentativa) { img.__carregando = false; fila.push(function () { return carregar(img, 1); }); }
-          else { img.alt = (img.alt || '') + ' (não carregou)'; img.dataset.erro = '1'; }
-        }).then(function () { img.__carregando = false; ok(); });
-      });
-      rodarFila();
-    });
-    return feito;
-  }
   Object.defineProperty(HTMLImageElement.prototype, 'src', {
     configurable: true, enumerable: true,
     get: function () { return desc.get.call(this); },
     set: function (v) {
       if (typeof v === 'string' && v.indexOf(PREF) === 0) {
-        this.__virtual = v; this.__carregada = false;
-        if (observador) observador.observe(this); else carregar(this);
+        var img = this; img.__virtual = v;
+        img.__pronta = new Promise(function (ok) { img.__fim = ok; img.addEventListener('load', ok, { once: true }); img.addEventListener('error', ok, { once: true }); });
+        pendentes.push(img); agendarFila();
       } else desc.set.call(this, v);
     },
   });
   window.__carregarImagensAte = function (k) {                      // usado para voltar de onde parou
-    var imgs = [].slice.call(document.querySelectorAll('#paginas figure img')).slice(0, k + 1);
-    return Promise.all(imgs.map(function (i) { if (observador) observador.unobserve(i); return carregar(i); }));
+    var figs = [].slice.call(document.querySelectorAll('#paginas figure'), 0, k + 1); alvo = k;
+    /* com as medidas, a altura das páginas anteriores já está reservada: basta a página de destino. Sem elas, todas até o destino. */
+    if (figs.every(function (f) { return f.classList.contains('com-medidas'); })) figs = figs.slice(k);
+    var imgs = []; figs.forEach(function (f) { imgs.push.apply(imgs, f.querySelectorAll('img')); });
+    imgs.forEach(function (i) { i.__forcar = true; indice(i); });
+    rodarFila();
+    return Promise.all(imgs.map(function (i) { return i.__pronta; }));
   };
+  window.__retomou = function (k) { alvo = -1; atual = k; sentido = 1; agendarFila(); };
 
   /* ---------- links: o leitor monta /leitor?c=…, / e /?obra=…; no app isso são páginas do app ---------- */
   function paraApp(u) {
@@ -262,7 +298,7 @@
       var limite = new Promise(function (ok) { setTimeout(ok, 5000); });
       Promise.race([window.__carregarImagensAte(salvo), limite]).then(function () {
         if (window.ajustarTudo) window.ajustarTudo();
-        figuras()[salvo].scrollIntoView({ block: 'start' }); restaurado = true;
+        figuras()[salvo].scrollIntoView({ block: 'start' }); restaurado = true; window.__retomou(salvo);
       });
     }).observe(principal, { childList: true });
   });

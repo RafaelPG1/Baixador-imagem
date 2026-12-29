@@ -172,10 +172,11 @@
     const lista = h('div', 'webia-lista'); lista.setAttribute('role', 'group'); lista.setAttribute('aria-label', 'Capítulos');
     const resumoSel = h('span', 'nota num'), preparo = h('p', 'nota');
     const acoesCaps = h('div', 'webia-linha');
-    const btnTodos = btn('Selecionar todos', 'pequeno', () => { const sel = linhas.filter((c) => !jaImportado(c.rel)); const todos = sel.length === marcados.size; marcados.clear(); if (!todos) sel.forEach((c) => marcados.add(c.rel)); desenharLista(); exp.gerar(); });
+    const btnTodos = btn('Selecionar todos', 'pequeno', () => { const sel = linhas.filter((c) => !travado(c.rel)); const todos = sel.length === marcados.size; marcados.clear(); if (!todos) sel.forEach((c) => marcados.add(c.rel)); desenharLista(); exp.gerar(); });
     let carregou = false, ocupado = false; const emFila = new Set();                   // preparação em andamento: não deixa pedir de novo
     const novos = () => [...marcados].filter((r) => !estado.get(r)?.textos && !emFila.has(r));
     const jaImportado = (r) => !!estado.get(r)?.completo;                  // todos os textos já voltaram da IA: só falta aplicar nas imagens; não é mais "pendente" de escolher nem de preparar
+    const travado = (r) => jaImportado(r) || (emFila.has(r) && !estado.get(r)?.textos);   // em preparo: não dá para marcar até os textos ficarem prontos
     const btnPreparar = btn('Preparar textos dos selecionados', 'principal pequeno', async () => {
       const rels = novos();
       if (!rels.length) { aviso('Os capítulos selecionados já estão preparados (ou sendo preparados).'); return; }
@@ -188,9 +189,10 @@
     function desenharLista() {
       const topo = lista.scrollTop;
       if (!linhas.length) { lista.replaceChildren(h('p', 'nota vazio', carregou ? 'Todos os capítulos desta obra já estão traduzidos.' : 'Carregando…')); resumo(); return; }
+      [...marcados].forEach((r) => { if (travado(r)) marcados.delete(r); });
       lista.replaceChildren(...linhas.slice().reverse().map((c) => {
         const e = estado.get(c.rel), l = h('label', 'webia-cap');
-        const i = h('input'); i.type = 'checkbox'; i.checked = marcados.has(c.rel) && !jaImportado(c.rel); i.disabled = jaImportado(c.rel);
+        const i = h('input'); i.type = 'checkbox'; i.checked = marcados.has(c.rel); i.disabled = travado(c.rel);
         i.addEventListener('change', () => { if (i.checked) marcados.add(c.rel); else marcados.delete(c.rel); resumo(); exp.gerar(); });
         // "traduzido" só existe na Biblioteca, quando a tradução já está aplicada e dá para ler. Aqui a lista é de capítulos que ainda NÃO estão prontos:
         // o que chegou da IA são "textos recebidos"; enquanto o programa limpa os balões e coloca o texto, o capítulo está "carregando".
