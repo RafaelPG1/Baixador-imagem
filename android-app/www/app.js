@@ -1475,7 +1475,7 @@
     var tela = $('tela'); marcarAba('tarefas');
     var local = el('div');                                      // tradução no próprio celular: não depende do notebook
     tela.replaceChildren(cabTela('Tarefas', 'Tradução no celular e pedidos ao notebook'), local);
-    await window.TraducaoCapitulo.montar(local, { todos: todos, obter: obter, oculta: oculta, aviso: aviso, confirmar: function (m, o) { return Dialogo.confirmar(m, o); }, nativo: plugin('TradutorTela') });
+    await window.TraducaoCapitulo.montar(local, { todos: todos, obter: obter, oculta: oculta, aviso: aviso, confirmar: function (m, o) { return Dialogo.confirmar(m, o); }, nativo: plugin('TradutorTela'), salvar: plugin('SalvarZip'), ePrivada: ePrivada });
     if (!vivo(eu) || !cfg()) return;
     var banner = el('p', 'msg'), oc = el('div', 'tarefa-oc'), lista = el('ul', 'lista'), acoes = el('div', 'linha-tarefas');
     banner.hidden = true;

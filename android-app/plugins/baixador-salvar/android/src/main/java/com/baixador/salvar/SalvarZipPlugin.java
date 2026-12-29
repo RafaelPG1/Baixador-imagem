@@ -184,6 +184,122 @@ public class SalvarZipPlugin extends Plugin {
         ).start();
     }
 
+    /* Grava um arquivo gerado no próprio app (ZIP/TXT da tradução no celular), em partes, no mesmo lugar dos downloads.
+       gravarInicio -> gravarParte (base64) -> gravarFim; qualquer erro apaga o arquivo incompleto. */
+    private static final class Gravacao {
+        OutputStream saida;
+        Uri destino;
+        File parcial;
+        File arquivo;
+        String nome;
+        String relativo;
+        long bytes;
+    }
+
+    private final Map<String, Gravacao> gravacoes = new HashMap<>();
+    private int proximaGravacao = 0;
+
+    @PluginMethod
+    public synchronized void gravarInicio(PluginCall call) {
+        String tipo = "txt".equalsIgnoreCase(call.getString("tipo", "zip")) ? "txt" : "zip";
+        String pasta = PastaBaixador.obraSegura(call.getString("pasta", ""));
+        boolean privada = Boolean.TRUE.equals(call.getBoolean("privada", false));
+        String pedido = limpar(call.getString("nome", ""));
+        Gravacao g = new Gravacao();
+        g.nome = pedido.isEmpty() ? "baixador." + tipo : pedido;
+        try {
+            if (privada) {
+                File dir = PastaBaixador.pastaPrivada(getContext().getFilesDir(), tipo, pasta);
+                if (!dir.isDirectory() && !dir.mkdirs()) throw new java.io.IOException("Não consegui criar a pasta privada do app.");
+                g.arquivo = new File(dir, g.nome);
+                for (int i = 2; g.arquivo.exists(); i++) g.arquivo = new File(dir, i + " - " + g.nome);   // nunca substitui um arquivo
+                g.nome = g.arquivo.getName();
+                g.parcial = new File(dir, g.nome + ".part");
+                g.saida = new FileOutputStream(g.parcial);
+                g.relativo = "(privado, dentro do app)/" + tipo.toUpperCase() + "/" + pasta;
+            } else {
+                g.relativo = PastaBaixador.relativoPublico(tipo, pasta);
+                ContentValues v = new ContentValues();
+                v.put(MediaStore.MediaColumns.DISPLAY_NAME, g.nome);
+                v.put(MediaStore.MediaColumns.MIME_TYPE, PastaBaixador.mime(tipo));
+                v.put(MediaStore.MediaColumns.RELATIVE_PATH, g.relativo);
+                v.put(MediaStore.MediaColumns.IS_PENDING, 1);
+                g.destino = getContext().getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
+                if (g.destino == null) throw new java.io.IOException("Não consegui criar o arquivo em Downloads.");
+                g.saida = getContext().getContentResolver().openOutputStream(g.destino);
+                if (g.saida == null) throw new java.io.IOException("Sem acesso para gravar o arquivo.");
+            }
+        } catch (Exception erro) {
+            descartar(g);
+            call.reject("Não consegui criar o arquivo: " + erro.getMessage());
+            return;
+        }
+        String id = "g" + (++proximaGravacao);
+        gravacoes.put(id, g);
+        JSObject r = new JSObject();
+        r.put("id", id);
+        call.resolve(r);
+    }
+
+    @PluginMethod
+    public synchronized void gravarParte(PluginCall call) {
+        String id = call.getString("id", "");
+        Gravacao g = gravacoes.get(id);
+        if (g == null) { call.reject("Gravação inexistente."); return; }
+        try {
+            byte[] dados = Base64.decode(call.getString("dados", ""), Base64.DEFAULT);
+            g.saida.write(dados);
+            g.bytes += dados.length;
+            call.resolve();
+        } catch (Exception erro) {                                   // sem espaço, por exemplo: não fica arquivo pela metade
+            gravacoes.remove(id);
+            descartar(g);
+            call.reject("Falha ao gravar: " + erro.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public synchronized void gravarFim(PluginCall call) {
+        Gravacao g = gravacoes.remove(call.getString("id", ""));
+        if (g == null) { call.reject("Gravação inexistente."); return; }
+        try {
+            g.saida.close();
+            if (g.destino != null) {
+                ContentValues pronto = new ContentValues();
+                pronto.put(MediaStore.MediaColumns.IS_PENDING, 0);
+                getContext().getContentResolver().update(g.destino, pronto, null, null);
+            } else if (!g.parcial.renameTo(g.arquivo)) {
+                throw new java.io.IOException("Não consegui concluir o arquivo.");
+            }
+        } catch (Exception erro) {
+            descartar(g);
+            call.reject("Falha ao concluir o arquivo: " + erro.getMessage());
+            return;
+        }
+        JSObject r = new JSObject();
+        r.put("nome", g.nome);
+        r.put("pasta", g.relativo);
+        r.put("bytes", g.bytes);
+        if (g.destino != null) r.put("uri", g.destino.toString());
+        else r.put("caminho", g.arquivo.getAbsolutePath());
+        call.resolve(r);
+    }
+
+    @PluginMethod
+    public synchronized void gravarCancelar(PluginCall call) {
+        Gravacao g = gravacoes.remove(call.getString("id", ""));
+        if (g != null) descartar(g);
+        call.resolve();
+    }
+
+    private void descartar(Gravacao g) {
+        try { if (g.saida != null) g.saida.close(); } catch (Exception ignorado) { /* vai ser apagado */ }
+        if (g.parcial != null) g.parcial.delete();
+        if (g.destino != null) {
+            try { getContext().getContentResolver().delete(g.destino, null, null); } catch (Exception ignorado) { /* fica pendente e o sistema limpa */ }
+        }
+    }
+
     /** Cancela o download em andamento desse id (o arquivo parcial é apagado pelo próprio download). */
     @PluginMethod
     public void cancelar(final PluginCall call) {

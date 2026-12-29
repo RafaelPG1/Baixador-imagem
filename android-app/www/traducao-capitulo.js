@@ -90,6 +90,7 @@
     }
     var ini = performance.now(), r = await comPrazo(dep.nativo.traduzir({ imagem: c.toDataURL('image/jpeg', 0.92).split(',')[1], origem: idioma }), PRAZO);
     m.msOcr += performance.now() - ini; m.janelas++;
+    m.lidos = (m.lidos || 0) + (r.lidos || 0); m.devolvidos = (m.devolvidos || 0) + (r.blocos || []).length;   // só para o relatório
     var blocos = [];
     (r.blocos || []).forEach(function (b) {
       var noTiro = { x: b.x, y: b.y + j.y0, w: b.w, h: b.h };
@@ -239,23 +240,97 @@
   /* chamado ao excluir o capítulo do celular: a cópia traduzida (inclusive de obra privada) vai junto */
   async function apagar(id) { if (atual === id) { pedidoParar = 'cancelar'; return; } await remover(id); avisar(); }
 
-  function relatorio(x) {
-    var m = x.medidas, n = Object.keys(x.prontas).length;
-    return ['TRADUÇÃO NO CELULAR (protótipo)', navigator.userAgent, 'páginas ' + n + '/' + x.total + '; falhas ' + Object.keys(x.falhas).length + '; idioma ' + x.idioma + '; estado ' + x.estado,
-      'tempo de processamento ' + Math.round(m.ms / 1000) + ' s (' + (n ? (m.ms / n / 1000).toFixed(1) : '?') + ' s por página)',
-      'OCR+tradução ' + Math.round(m.msOcr / 1000) + ' s em ' + m.janelas + ' janela(s)',
-      'blocos traduzidos ' + m.blocos + '; apagados ' + m.apagados + '; sobrepostos (não apagou) ' + m.sobrepostos + ' ' + JSON.stringify(m.motivos),
-      'imagens geradas ' + (m.bytes / 1e6).toFixed(1) + ' MB; heap JS máx. ' + (m.heapMB || '?') + ' MB',
-      'falhas: ' + (Object.keys(x.falhas).map(function (k) { return 'pág. ' + (Number(k) + 1) + ': ' + x.falhas[k]; }).join(' | ') || 'nenhuma')].join('\n');
+  /* Sem nenhum texto da obra: só identificação, contagens, tempos e mensagens de erro. */
+  async function relatorio(x) {
+    var m = x.medidas, n = Object.keys(x.prontas).length, cap = await dep.obter('caps', x.id);
+    var geradas = 0, bytes = 0, semTexto = [], faltam = [];
+    for (var k = 0; k < x.total; k++) {
+      if (x.prontas[k] === 2) { var p = await ler('paginas', x.id + '|' + k); if (p) { geradas++; bytes += p.blob.size; } else faltam.push(k + 1); }
+      else if (x.prontas[k] === 1) semTexto.push(k + 1);
+      else faltam.push(k + 1);
+    }
+    var nd = function (v) { return v == null ? 'não registrado (tradução feita antes desta versão)' : v; };
+    return ['TRADUÇÃO NO CELULAR (protótipo) - relatório técnico', 'gerado em ' + new Date().toLocaleString('pt-BR'),
+      'obra: ' + x.obra, 'capítulo: ' + x.rotulo, 'identificador: ' + x.id, 'aparelho: ' + navigator.userAgent,
+      'iniciada em ' + new Date(x.criado).toLocaleString('pt-BR'), 'idioma de origem: ' + x.idioma, 'estado: ' + x.estado + (x.motivo ? ' (' + x.motivo + ')' : ''),
+      'páginas do capítulo: ' + x.total + (cap ? '' : ' (o capítulo não está mais no celular)'), 'páginas processadas: ' + n, 'páginas com falha: ' + Object.keys(x.falhas).length,
+      'páginas ainda não traduzidas: ' + (faltam.join(', ') || 'nenhuma'), 'páginas sem texto encontrado: ' + (semTexto.join(', ') || 'nenhuma'),
+      'tempo total de processamento: ' + Math.round(m.ms / 1000) + ' s (' + (n ? (m.ms / n / 1000).toFixed(1) : '?') + ' s por página; pausas não contam)',
+      'tempo em OCR+tradução: ' + Math.round(m.msOcr / 1000) + ' s em ' + m.janelas + ' janela(s)',
+      'blocos reconhecidos pelo OCR, somando as janelas (a sobreposição conta duas vezes): ' + nd(m.lidos),
+      'blocos devolvidos com tradução, somando as janelas: ' + nd(m.devolvidos),
+      'blocos traduzidos nas páginas (sem repetição): ' + m.blocos,
+      'blocos apagados: ' + m.apagados, 'blocos sobrepostos (não apagados): ' + m.sobrepostos,
+      'motivos: ' + (Object.keys(m.motivos).map(function (q) { return (q || 'sem motivo') + ': ' + m.motivos[q]; }).join(' | ') || 'nenhum'),
+      'imagens geradas: ' + geradas + ', ' + (bytes / 1e6).toFixed(1) + ' MB', 'heap JS máximo: ' + (m.heapMB || '?') + ' MB',
+      'falhas: ' + (Object.keys(x.falhas).map(function (q) { return 'pág. ' + (Number(q) + 1) + ': ' + x.falhas[q]; }).join(' | ') || 'nenhuma')].join('\r\n') + '\r\n';
+  }
+
+  /* ---------- exportação (só leitura) ---------- */
+  var exportando = false;
+  function nomeArquivo(x, sufixo) { return (x.obra + ' - ' + x.rotulo).slice(0, 90) + sufixo; }
+  async function salvarRelatorio(x) {
+    var texto = new TextEncoder().encode('\ufeff' + await relatorio(x));
+    return raiz.Exportar.gravar(dep.salvar, { pasta: x.obra, nome: nomeArquivo(x, ' - relatorio.txt'), tipo: 'txt', privada: dep.ePrivada(x.obra) }, function (escrever) { return escrever(texto); });
+  }
+  async function salvarZip(x, progresso) {
+    var cap = await dep.obter('caps', x.id);
+    if (!cap) throw new Error('O capítulo não está mais no celular: não dá para exportar o original.');
+    var arqs = cap.dados.imagens.map(function (im) { return im.arq; }), nomes = raiz.Exportar.nomes(arqs);
+    var u8 = async function (blob) { return new Uint8Array(await blob.arrayBuffer()); };
+    var original = async function (k) { var r = await dep.obter('imgs', x.id + '|' + arqs[k]); if (!r) throw new Error('Falta a imagem original ' + (k + 1) + '.'); return r.blob; };
+    return raiz.Exportar.gravar(dep.salvar, { pasta: x.obra, nome: nomeArquivo(x, ' - original e traduzido.zip'), tipo: 'zip', privada: dep.ePrivada(x.obra) }, async function (escrever) {
+      var z = raiz.Exportar.zip(escrever), faltam = [], copiadas = [];
+      for (var k = 0; k < arqs.length; k++) { progresso('Original ' + (k + 1) + ' de ' + arqs.length); await z.arquivo('original/' + nomes[k], await u8(await original(k))); }
+      for (k = 0; k < arqs.length; k++) {
+        progresso('Traduzido ' + (k + 1) + ' de ' + arqs.length);
+        if (x.prontas[k] === 2) {
+          var p = await ler('paginas', x.id + '|' + k);
+          if (!p) throw new Error('Falta a página traduzida ' + (k + 1) + '.');
+          await z.arquivo('traduzido/' + nomes[k].replace(/\.[^.]*$/, '') + '.jpg', await u8(p.blob));
+        } else if (x.prontas[k] === 1) { copiadas.push(k + 1); await z.arquivo('traduzido/' + nomes[k], await u8(await original(k))); }
+        else faltam.push(k + 1);
+      }
+      var leia = 'original/: as ' + arqs.length + ' páginas como estão no app.\r\ntraduzido/: imagens geradas pelo celular.\r\n'
+        + 'Sem texto encontrado (cópia da original em traduzido/): ' + (copiadas.join(', ') || 'nenhuma') + '.\r\n'
+        + 'Não traduzidas (FORA de traduzido/): ' + (faltam.join(', ') || 'nenhuma') + '.\r\n';
+      await z.arquivo('LEIA-ME.txt', new TextEncoder().encode('\ufeff' + leia));
+      await z.arquivo('relatorio.txt', new TextEncoder().encode('\ufeff' + await relatorio(x)));
+      await z.fim();
+    });
+  }
+  /* os dois botões, o andamento e "Compartilhar" do último arquivo salvo */
+  function painelExportar(x) {
+    var d = el('div', 'tc-acoes'), aviso = el('span', 'nota'), comp = null;
+    aviso.setAttribute('role', 'status');
+    function exportar(fazer) {
+      return async function () {
+        if (exportando) { dep.aviso('Espere a exportação atual terminar.'); return; }
+        exportando = true; if (comp) { comp.remove(); comp = null; }
+        aviso.textContent = 'Preparando…';
+        try {
+          var atualizado = await ler('tarefas', x.id); if (!atualizado) throw new Error('A tradução foi excluída.');
+          var r = await fazer(atualizado, function (t) { aviso.textContent = t; });
+          aviso.textContent = 'Salvo: ' + r.nome + ' em ' + r.pasta;
+          if (dep.salvar && (r.uri || r.caminho)) {
+            comp = botao('Compartilhar', function () { dep.salvar.compartilhar({ uri: r.uri, caminho: r.caminho, nome: r.nome }).catch(function (e) { aviso.textContent = 'Arquivo salvo, mas não compartilhei: ' + e.message; }); });
+            d.insertBefore(comp, aviso);
+          }
+        } catch (e) { aviso.textContent = 'Não salvei: ' + ((e && e.message) || e) + ' A tradução continua guardada no app.'; }
+        finally { exportando = false; }
+      };
+    }
+    d.append(botao('Baixar relatório', exportar(salvarRelatorio)), botao('Baixar ZIP (original e traduzido)', exportar(salvarZip)), aviso);
+    return d;
   }
 
   /* ---------- tela dentro da aba Tarefas ---------- */
   var el = function (tag, classe, texto) { var e = document.createElement(tag); if (classe) e.className = classe; if (texto != null) e.textContent = texto; return e; };
   function botao(texto, fn, classe) { var b = el('button', 'btn ' + (classe || ''), texto); b.type = 'button'; b.addEventListener('click', fn); return b; }
   var CSS = '.tc-ver{position:fixed;inset:0;z-index:60;background:#000;overflow-y:auto}.tc-ver img{display:block;width:100%;height:auto}'
-    + '.tc-cab{position:sticky;top:0;display:flex;gap:8px;padding:10px;padding-top:max(10px,env(safe-area-inset-top));background:rgba(10,12,20,.94);z-index:1}'
+    + '.tc-cab{position:sticky;top:0;display:flex;flex-wrap:wrap;gap:8px;padding:10px;padding-top:max(10px,env(safe-area-inset-top));background:rgba(10,12,20,.94);z-index:1}'
     + '.tc-bloco{display:flex;flex-direction:column;gap:8px;margin-bottom:18px}.tc-bloco select{padding:10px;border-radius:10px;background:#171a26;color:inherit;border:1px solid #333a4d}'
-    + '.tc-bloco progress{width:100%}.tc-acoes{display:flex;flex-wrap:wrap;gap:8px}.tc-bloco textarea{width:100%;height:11em;background:#000;color:#cfe;font:11px/1.4 monospace}';
+    + '.tc-bloco progress{width:100%}.tc-acoes{display:flex;flex-wrap:wrap;gap:8px}.tc-exp{width:100%}.tc-topo{padding:10px;background:#0b0e17}.tc-bloco textarea{width:100%;height:11em;background:#000;color:#cfe;font:11px/1.4 monospace}';
 
   /* conferência do resultado, com alternância para o original; não é o leitor */
   async function ver(x) {
@@ -273,7 +348,7 @@
       }
     }
     var alt = botao('Ver original', function () { original = !original; alt.textContent = original ? 'Ver tradução' : 'Ver original'; montar(); });
-    cab.append(botao('Fechar', fechar), alt); caixa.append(cab, lista); document.body.append(caixa);
+    var exp = painelExportar(x); exp.classList.add('tc-topo'); cab.append(botao('Fechar', fechar), alt); caixa.append(cab, exp, lista); document.body.append(caixa);
     raiz.addEventListener('hashchange', fechar);
     await montar();
   }
@@ -300,6 +375,7 @@
       if (desenhando) { denovo = true; return; }
       desenhando = true;
       var todas = (await lerTodas()).filter(function (x) { return !dep.oculta(x.obra); }).sort(function (a, b) { return b.criado - a.criado; });
+      var abertos = new Map(); lista.querySelectorAll('[data-id]').forEach(function (e) { var t = e.querySelector('.tc-exp'); if (t) abertos.set(e.dataset.id, t); });
       lista.replaceChildren();
       todas.forEach(function (x) {
         var d = el('div', 'tc-bloco'), n = Object.keys(x.prontas).length, nf = Object.keys(x.falhas).length, rodando = atual === x.id;
@@ -311,15 +387,19 @@
         if (rodando) a.append(botao('Pausar', function () { pedidoParar = 'pausar'; dep.aviso('Pausando…'); }));
         else if (n < x.total) a.append(botao(nf ? 'Tentar de novo' : 'Retomar', function () { rodar(x.id); }));
         if (n) a.append(botao('Ver resultado', function () { ver(x); }));
-        a.append(botao('Relatório', function () {
+        a.append(botao('Relatório', async function () {
           var t = d.querySelector('textarea'); if (t) { t.remove(); return; }
-          t = el('textarea'); t.readOnly = true; t.value = relatorio(x); d.append(t); t.select(); try { document.execCommand('copy'); dep.aviso('Relatório copiado.'); } catch (_) {}
+          t = el('textarea'); t.readOnly = true; t.value = await relatorio(x); d.append(t); t.select(); try { document.execCommand('copy'); dep.aviso('Relatório copiado.'); } catch (_) {}
+        }));
+        a.append(botao('Exportar', function () {
+          var t = d.querySelector('.tc-exp'); if (t) { t.remove(); return; }
+          t = painelExportar(x); t.classList.add('tc-exp'); d.append(t);
         }));
         a.append(botao(rodando ? 'Cancelar' : 'Excluir', async function () {
           if (!(await dep.confirmar('Apaga só esta tradução feita no celular. O capítulo original continua.', { titulo: (rodando ? 'Cancelar' : 'Excluir') + ' a tradução?', ok: 'Apagar', perigo: true }))) return;
           if (atual === x.id) pedidoParar = 'cancelar'; else { await remover(x.id); avisar(); }
         }, 'perigo'));
-        d.append(a); lista.append(d);
+        d.dataset.id = x.id; d.append(a); if (abertos.has(x.id)) d.append(abertos.get(x.id)); lista.append(d);
       });
       desenhando = false;
       if (denovo) { denovo = false; pintar(); }
