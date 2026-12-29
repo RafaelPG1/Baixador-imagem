@@ -27,6 +27,7 @@
 
   /* ---------------- banco local (obras baixadas) ---------------- */
   var _bd = null;
+  try { indexedDB.deleteDatabase('baixador-traducao'); } catch (_) {}   // banco do protótipo de tradução de capítulo, removido
   function bd() {
     if (!_bd) _bd = new Promise(function (ok, err) {
       var r = indexedDB.open('baixador-leitor', 1);
@@ -44,7 +45,6 @@
     var d = await bd(), t = d.transaction(['caps', 'imgs'], 'readwrite');
     t.objectStore('imgs').delete(faixaCap(id)); t.objectStore('caps').delete(id);
     await concluida(t);
-    await window.TraducaoCapitulo.apagar(id);                 // a cópia traduzida no celular vai junto
   }
   async function limparObrasVazias() {
     var caps = await todos('caps'), obras = await todos('obras'), usadas = {};
@@ -1473,16 +1473,14 @@
 
   async function telaTarefas(eu) {
     var tela = $('tela'); marcarAba('tarefas');
-    var local = el('div');                                      // tradução no próprio celular: não depende do notebook
-    tela.replaceChildren(cabTela('Tarefas', 'Tradução no celular e pedidos ao notebook'), local);
-    await window.TraducaoCapitulo.montar(local, { todos: todos, obter: obter, oculta: oculta, aviso: aviso, confirmar: function (m, o) { return Dialogo.confirmar(m, o); }, nativo: plugin('TradutorTela'), salvar: plugin('SalvarZip'), ePrivada: ePrivada });
-    if (!vivo(eu) || !cfg()) return;
+    if (!cfg()) { location.hash = '#/conectar'; return; }
+    tela.replaceChildren(cabTela('Tarefas do notebook', 'Pedidos enviados e andamento'));
     var banner = el('p', 'msg'), oc = el('div', 'tarefa-oc'), lista = el('ul', 'lista'), acoes = el('div', 'linha-tarefas');
     banner.hidden = true;
     acoes.append(tile('buscar', 'Buscar capítulos novos', function () { pedirTarefa('buscar_novos', {}, false); }), tile('adicionar', 'Adicionar obra', folhaAdicionarObra));
     var secCab = el('div', 'sec-cab'), bLimpar = el('button', 'btn suave'); bLimpar.type = 'button'; rot(bLimpar, 'lixo', 'Limpar'); bLimpar.hidden = true;
     secCab.append(el('h2', '', 'Pedidos'), bLimpar);
-    tela.append(el('h2', '', 'Tarefas do notebook'), banner, oc, acoes, secCab, lista);
+    tela.append(banner, oc, acoes, secCab, lista);
     var ultimo = null, semNotebook = false, IDADE_MAX = 60 * 60 * 1000;
     /* Só esconde da lista deste celular; nada é apagado no notebook. Já terminada some se: o notebook está inacessível (offline/desconectado), passou 1 hora, ou foi limpa no botão. */
     function limpas() { return lerLista('tarefas-limpas'); }
