@@ -23,7 +23,7 @@ with sync_playwright() as p:
     dlg = lambda: pg.locator("dialog.dlg[open]")
     def ir(h):
         pg.evaluate("h => { location.hash = h }", h); pg.wait_for_timeout(400)
-    pg.goto("https://app.test/index.html#/tarefas"); aguardar(pg, "Tarefas do notebook")
+    pg.goto("https://app.test/index.html#/tarefas"); aguardar(pg, "Notebook livre.")
     aguardar(pg, "Notebook livre.")
     ok("1) aba Tarefas existe e mostra notebook livre", pg.locator('#abas a[data-aba="tarefas"]').count() == 1 and "Notebook livre." in corpo())
 
@@ -90,7 +90,7 @@ with sync_playwright() as p:
 
     # 7) privacidade: comando privado não aparece (nem o nome) sem a área privada aberta
     st, r = ger.enviar({"id": "privado-0001-xxxx", "tipo": "traduzir", "params": {"obra": "Obra Priv"}}, True)
-    pg.reload(); aguardar(pg, "Tarefas do notebook"); pg.wait_for_timeout(2800)
+    pg.reload(); aguardar(pg, "Notebook ocupado"); pg.wait_for_timeout(2800)
     t = corpo()
     ok("7) obra privada não aparece com a área fechada (nem a tarefa em andamento pelo nome)", "Obra Priv" not in t and "Notebook ocupado: Traduzindo · Obra privada" in t, t[:300])
     ok("7) mesmo assim o notebook aparece ocupado", "Notebook ocupado" in t)

@@ -131,6 +131,7 @@
     function de(j) { try { return (j && j.Capacitor && j.Capacitor.Plugins && j.Capacitor.Plugins[nome]) || null; } catch (_) { return null; } }
     return de(janela.parent) || de(janela);
   }
+  global.apagarLetras = apagarLetras;   // usada também pela tradução de capítulo (aba Tarefas), na página do app
   if (typeof module !== 'undefined') { module.exports = { naPagina: naPagina, coberto: coberto, ponte: ponte, apagarLetras: apagarLetras }; return; }
 
   var VERSAO = 'diag-3', nativo = ponte(global, 'TradutorTela');
