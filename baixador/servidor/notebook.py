@@ -526,6 +526,8 @@ class Manipulador(BaseHTTPRequestHandler):
             return self._negar(409, erro) if erro else self._json(200, {"ok": True})
         if caminho == "/api/atualizacao-geral/cancelar":
             return self._json(200, {"ok": self.server.atualizacao_geral.cancelar()})  # type: ignore[attr-defined]
+        if caminho == "/api/atualizacao-geral/limpar":
+            return self._json(200, {"ok": self.server.atualizacao_geral.limpar()})  # type: ignore[attr-defined]
         if caminho == "/api/verificacao/iniciar":                # só descobre: nada é baixado nem traduzido
             nomes = dados.get("obras")
             if nomes is not None and not (isinstance(nomes, list) and all(isinstance(n, str) for n in nomes)):
@@ -1457,6 +1459,8 @@ def abrir_interface(abrir_navegador: bool = True) -> int:
     _arrumar_biblioteca()
     token = secrets.token_urlsafe(24)
     atualizador = Atualizador(RAIZ, DADOS / "apk")
+    from baixador.biblioteca import capitulo
+    capitulo.lembrar_imagens(DADOS / "cache_imagens.json")
     servidor = criar_servidor(token, celular=ControleCelular(PASTA_PADRAO, ARQUIVO_CELULAR, atualizador))
     endereco = f"http://127.0.0.1:{servidor.server_address[1]}/?t={token}"
     if servidor.celular.ligar_ao_abrir:  # type: ignore[attr-defined]

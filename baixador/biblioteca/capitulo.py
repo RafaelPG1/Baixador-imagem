@@ -45,6 +45,11 @@ def pasta_imagens(pasta: Path) -> Path:
 _CACHE_IMAGENS = CachePorData(maximo=20000)
 
 
+def lembrar_imagens(arquivo: Path) -> None:
+    """Chamado pelo programa ao abrir: a lista de imagens de cada capítulo fica em disco (só nomes; a conferência por data continua)."""
+    _CACHE_IMAGENS.usar_arquivo(arquivo)
+
+
 def listar_imagens(pasta: Path) -> List[str]:
     """Nomes das imagens do capítulo (em `img/`, ou na própria pasta no formato antigo), em ordem natural (001, 002, ..., 010).
     Confere o conteúdo, não só a extensão. Os arquivos estão em `pasta_imagens(pasta) / nome`.
@@ -135,6 +140,7 @@ def _varrer(raiz: Path) -> List[Dict[str, Any]]:
             a["quando"] = a["pasta"].stat().st_mtime
         except OSError:
             a["quando"] = 0.0
+    _CACHE_IMAGENS.salvar()
     return achados
 
 

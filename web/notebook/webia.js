@@ -4,6 +4,8 @@
   const h = (tag, classe, texto) => { const e = document.createElement(tag); if (classe) e.className = classe; if (texto != null) e.textContent = texto; return e; };
   const btn = (texto, classe, aoClicar) => { const b = h('button', 'btn ' + (classe || ''), texto); b.type = 'button'; b.addEventListener('click', aoClicar); return b; };
   let dlg = null, timer = 0;
+  /* o que dá para exportar: mesma fonte (servidor) e mesmo critério no cartão da aba Traduções e nesta janela */
+  const exportaveis = (caps) => caps.filter((c) => c.textos && !c.completo).map((c) => c.rel);
 
   async function copiar(texto) {
     try { await navigator.clipboard.writeText(texto); return true; } catch (_) { /* sem permissão: cai para o método antigo */ }
@@ -169,28 +171,21 @@
 
     /* ---- 1. capítulos */
     const sCaps = h('section', 'webia-sec'); sCaps.append(h('h4', '', 'Capítulos'));
-    const lista = h('div', 'webia-lista'); lista.setAttribute('role', 'group'); lista.setAttribute('aria-label', 'Capítulos');
+    const lista = h('div', 'webia-lista webia-grade'); lista.setAttribute('role', 'group'); lista.setAttribute('aria-label', 'Capítulos');
     const resumoSel = h('span', 'nota num'), preparo = h('p', 'nota');
     const acoesCaps = h('div', 'webia-linha');
     const btnTodos = btn('Selecionar todos', 'pequeno', () => { const sel = linhas.filter((c) => !travado(c.rel)); const todos = sel.length === marcados.size; marcados.clear(); if (!todos) sel.forEach((c) => marcados.add(c.rel)); desenharLista(); exp.gerar(); });
     let carregou = false, ocupado = false; const emFila = new Set();                   // preparação em andamento: não deixa pedir de novo
-    const novos = () => [...marcados].filter((r) => !estado.get(r)?.textos && !emFila.has(r));
     const jaImportado = (r) => !!estado.get(r)?.completo;                  // todos os textos já voltaram da IA: só falta aplicar nas imagens; não é mais "pendente" de escolher nem de preparar
     const travado = (r) => jaImportado(r) || (emFila.has(r) && !estado.get(r)?.textos);   // em preparo: não dá para marcar até os textos ficarem prontos
-    const btnPreparar = btn('Preparar textos dos selecionados', 'principal pequeno', async () => {
-      const rels = novos();
-      if (!rels.length) { aviso('Os capítulos selecionados já estão preparados (ou sendo preparados).'); return; }
-      try { await chamar('/api/traduzir', {rels, motor: 'web'}); ocupado = true; rels.forEach((r) => emFila.add(r)); desenharLista(); aviso(`Preparando ${rels.length} capítulo(s): detecta os balões e lê o texto. Acompanhe na aba Traduções.`); document.dispatchEvent(new CustomEvent('traducao-iniciada')); }
-      catch (e) { aviso(e.message); }
-    });
-    acoesCaps.append(btnTodos, btnPreparar, resumoSel);
+    acoesCaps.append(btnTodos, resumoSel);
     sCaps.append(lista, acoesCaps, preparo);
 
     function desenharLista() {
       const topo = lista.scrollTop;
-      if (!linhas.length) { lista.replaceChildren(h('p', 'nota vazio', carregou ? 'Todos os capítulos desta obra já estão traduzidos.' : 'Carregando…')); resumo(); return; }
+      if (!linhas.length) { lista.replaceChildren(h('p', 'nota vazio', carregou ? 'Nenhum capítulo em preparo ou aguardando tradução. Para escolher capítulos, use Traduzir com o motor “IA na web” na Biblioteca.' : 'Carregando…')); resumo(); return; }
       [...marcados].forEach((r) => { if (travado(r)) marcados.delete(r); });
-      lista.replaceChildren(...linhas.slice().reverse().map((c) => {
+      lista.replaceChildren(...linhas.map((c) => {                       // do menor capítulo para o maior
         const e = estado.get(c.rel), l = h('label', 'webia-cap');
         const i = h('input'); i.type = 'checkbox'; i.checked = marcados.has(c.rel); i.disabled = travado(c.rel);
         i.addEventListener('change', () => { if (i.checked) marcados.add(c.rel); else marcados.delete(c.rel); resumo(); exp.gerar(); });
@@ -209,10 +204,8 @@
     }
     function resumo() {
       resumoSel.textContent = `${marcados.size} marcado${marcados.size === 1 ? '' : 's'}`;
-      btnPreparar.hidden = !linhas.some((c) => !estado.get(c.rel)?.textos);
-      btnPreparar.disabled = !novos().length;       // com preparação em andamento, capítulos da mesma obra entram nela
     }
-    const comTextos = () => linhas.filter((c) => estado.get(c.rel)?.textos && !jaImportado(c.rel)).map((c) => c.rel);
+    const comTextos = () => exportaveis(linhas);
     async function atualizar() {
       try {
         const t = await ler('/api/traducao/estado', '&log=0'), a = (t.itens || []).find((i) => i.estado === 'traduzindo');
@@ -221,7 +214,7 @@
       } catch (_) {}
       try {
         const r = await chamar('/api/web/capitulos', {obra: obra.nome});
-        const primeira = !carregou; estado.clear(); linhas = r.capitulos; carregou = true; [...marcados].forEach((m) => { if (!r.capitulos.some((c) => c.rel === m)) marcados.delete(m); });
+        const primeira = !carregou; estado.clear(); linhas = r.capitulos.filter((c) => c.textos || emFila.has(c.rel)); carregou = true;   // só os escolhidos: em preparo ou já preparados [...marcados].forEach((m) => { if (!r.capitulos.some((c) => c.rel === m)) marcados.delete(m); });
         r.capitulos.forEach((c) => { estado.set(c.rel, c); if (c.completo) marcados.delete(c.rel); else if (c.textos && !jaVistos.has(c.rel)) { jaVistos.add(c.rel); if (primeira) marcados.add(c.rel); } });   // marca sozinho só o que já estava preparado ao abrir; o que fica pronto depois, você marca (não entra no pedido sem querer). Importado por completo nunca volta a ser selecionado
         exp.limite.value = exp.limite.value || r.limite_padrao; desenharLista(); exp.gerar();
       } catch (e) { /* janela fechada ou servidor ocupado: tenta na próxima */ }
@@ -336,5 +329,5 @@
     desenhar(); atualizar(); timer = setInterval(atualizar, 5000);
     dlg.showModal();
   }
-  window.WebIA = {abrir, abrirVarias};
+  window.WebIA = {abrir, abrirVarias, exportaveis: async (obra) => exportaveis((await chamar('/api/web/capitulos', {obra})).capitulos)};
 })();

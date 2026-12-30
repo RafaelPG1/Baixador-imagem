@@ -70,9 +70,13 @@ def listar_tudo(raiz: Path) -> Dict[str, Any]:
     with _trava_listar:
         if _cache_listar["chave"] == chave:
             return _cache_listar["valor"]
-    valor = _listar(Path(raiz))
-    with _trava_listar:
-        _cache_listar.update(chave=chave, valor=valor)
+    with _trava_varrer:                                  # uma varredura por vez: pedidos simultâneos esperam e aproveitam o resultado
+        with _trava_listar:
+            if _cache_listar["chave"] == chave:
+                return _cache_listar["valor"]
+        valor = _listar(Path(raiz))
+        with _trava_listar:
+            _cache_listar.update(chave=chave, valor=valor)
     return valor
 
 
@@ -137,6 +141,7 @@ def _obras_sem_capitulos(raiz: Path, usadas: set, nomes: set) -> List[Dict[str, 
 # ----------------------------------------------------------------------------- versão (sincronização)
 
 _trava_listar = threading.Lock()
+_trava_varrer = threading.Lock()
 _cache_versao: Dict[str, Any] = {"raiz": None, "quando": 0.0, "valor": ""}
 _trava_versao = threading.Lock()
 

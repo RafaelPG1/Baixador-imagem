@@ -10,12 +10,15 @@ granularidade grossa e uma segunda mudança no mesmo instante passaria desperceb
 
 from __future__ import annotations
 
+import json
 import os
 import threading
 import time
 from collections import OrderedDict
 from pathlib import Path
 from typing import Any, Callable, Optional, Tuple
+
+from baixador.nucleo.duravel import gravar_texto
 
 ESTAVEL_S = 2.0
 
@@ -27,6 +30,32 @@ class CachePorData:
         self._dados: "OrderedDict[str, Tuple[Tuple[int, int], Any]]" = OrderedDict()
         self._trava = threading.Lock()
         self._maximo = maximo
+        self._arquivo: Optional[Path] = None
+        self._mudou = False
+        self._trava_gravar = threading.Lock()
+
+    def usar_arquivo(self, arquivo: Path) -> None:
+        """Guarda o cache em disco, para o programa não reler tudo a cada vez que é aberto. A data de cada item continua sendo conferida."""
+        self._arquivo = Path(arquivo)
+        try:
+            guardado = json.loads(self._arquivo.read_text(encoding="utf-8"))
+            itens = [(n, ((int(m), int(t)), v)) for n, (m, t, v) in guardado.items()]
+        except (OSError, ValueError, TypeError, AttributeError):
+            return                                              # ausente ou estragado: só se lê tudo de novo
+        with self._trava:
+            self._dados.update(itens[-self._maximo:])
+
+    def salvar(self) -> None:
+        if not self._arquivo or not self._mudou:
+            return
+        with self._trava_gravar:
+            with self._trava:
+                self._mudou = False
+                foto = {n: [a[0], a[1], v] for n, (a, v) in self._dados.items()}
+            try:
+                gravar_texto(self._arquivo, json.dumps(foto))
+            except OSError:
+                self._mudou = True
 
     def obter(self, chave: Path, calcular: Callable[[], Any], alvo: Optional[Path] = None) -> Any:
         """`alvo`: arquivo ou pasta cuja data decide se o cache vale (padrão: a própria `chave`)."""
@@ -47,6 +76,7 @@ class CachePorData:
         if estavel:
             with self._trava:
                 self._dados[nome] = (assinatura, valor)
+                self._mudou = True
                 self._dados.move_to_end(nome)
                 while len(self._dados) > self._maximo:
                     self._dados.popitem(last=False)

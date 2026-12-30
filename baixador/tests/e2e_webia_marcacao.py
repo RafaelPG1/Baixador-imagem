@@ -21,6 +21,7 @@ with sync_playwright() as p:
     pg.evaluate("WebIA.abrir(bib.obras[0])"); pg.wait_for_timeout(1500)
     m=marc(pg); print(m)
     ok("já preparados (1,2) vêm marcados; 3,4 não", sum(m.values())==2, str(m))
+    ok("não preparados (3,4) não aparecem", len(m)==2, str(m))
     criar(raiz,"Obra A",3,"aaaaaaa3",preparado=True); acervo.esquecer_versao()   # o 3 termina de ser preparado com a janela aberta
     pg.wait_for_timeout(6000); m2=marc(pg); print(m2)
     estados=[pg.locator('dialog .webia-cap').nth(i).inner_text().replace("\n"," ") for i in range(pg.locator('dialog .webia-cap').count())]

@@ -82,6 +82,15 @@ class AtualizacaoGeralTeste(unittest.TestCase):
         self.assertEqual((e["total"], e["feitas"], e["sem_endereco"]), (2, 2, ["C"]))
         self.assertEqual([(r["obra"], r["status"], r["novos"]) for r in e["resultados"]], [("A", "ok", 2), ("B", "ok", 2)])
 
+    def test_limpar_tira_o_resultado_so_com_a_fila_parada(self):
+        g, manual, _ = montar(OBRAS)
+        g.iniciar({"pasta": "/p"})
+        self.assertFalse(g.limpar(), "rodando: não limpa")
+        esperar(g)
+        self.assertTrue(g.limpar())
+        e = g.instantaneo()
+        self.assertEqual((e["resultados"], e["sem_endereco"]), ([], []))
+
     def test_fila_segue_ordem_alfabetica_sem_depender_da_biblioteca(self):
         obras = [{"nome": n, "ultima_url": f"https://s.x/{n}/chapter-1", "capitulos": 1} for n in ("Zeta", "Órbita", "alfa")]
         g, _, chamadas = montar(obras, duracao=0.01)

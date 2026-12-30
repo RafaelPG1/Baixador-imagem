@@ -472,7 +472,8 @@ def painel(raiz: Path) -> Dict[str, Any]:
             continue
         r = d["obras"].get(o["nome"], {})
         tem = _numeros_da_biblioteca(o)
-        saida.append({"nome": o["nome"], "url": _url_da_pagina(o, registros.get(o["nome"]) or {}), "ligada": o["nome"] not in desligadas, "status": r.get("status", "nunca"), "t": r.get("t", 0), "erro": r.get("erro", ""),
+        ultimo = max(tem, key=organizacao.chave_ordem) if tem else ultimo_conhecido(raiz, o["nome"])[0]     # capítulos apagados: o último que a obra já teve
+        saida.append({"ultimo_baixado": ultimo, "nome": o["nome"], "url": _url_da_pagina(o, registros.get(o["nome"]) or {}), "ligada": o["nome"] not in desligadas, "status": r.get("status", "nunca"), "t": r.get("t", 0), "erro": r.get("erro", ""),
                       "novos": [c for c in r.get("novos", []) if c["numero"] not in tem], "fora": [c for c in r.get("fora", []) if c["numero"] not in tem],
                       "fora_total": max(0, r.get("fora_total", 0) - len([c for c in r.get("fora", []) if c["numero"] in tem])),
                       "total_site": r.get("total_site", 0), "ultimo_site": r.get("ultimo_site"), "primeira": r.get("primeira", False)})

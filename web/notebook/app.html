@@ -170,16 +170,12 @@
     <div class="bib-menu" id="bib-tr-menu">
       <button type="button" id="bib-tr-btn" class="btn bib-traduzir" aria-expanded="false" aria-controls="bib-tr-painel"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 8 6 6"/><path d="m4 14 6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="m22 22-5-10-5 10"/><path d="M14 18h6"/></svg><span>Traduzir</span><span id="bib-tr-n" class="bib-selo num" hidden></span></button>
       <div id="bib-tr-painel" class="bib-popover bib-popover-largo" hidden>
-        <fieldset class="trad-grupo"><legend>Motor de tradução</legend>
+        <details class="trad-grupo trad-motor-det" id="trad-motor-det"><summary>Motor de tradução: <strong id="trad-motor-nome"></strong></summary>
           <div id="bib-motor" class="trad-motores" role="radiogroup" aria-label="Motor de tradução"></div>
           <p id="bib-motor-status" class="nota" role="status"></p>
-        </fieldset>
-        <fieldset class="trad-grupo" id="trad-escopo-grupo" hidden><legend>O que traduzir</legend>
-          <div class="trad-seg" id="trad-escopo" role="group" aria-label="O que traduzir">
-            <button type="button" data-v="obra" aria-pressed="true">Só esta obra</button><button type="button" data-v="tudo" aria-pressed="false">Toda a biblioteca</button>
-          </div>
-        </fieldset>
-        <fieldset class="trad-grupo"><legend>Capítulos por rodada</legend>
+        </details>
+        <fieldset class="trad-grupo" id="trad-todas"><legend>O que traduzir</legend><span class="trad-todas">Toda a biblioteca</span></fieldset>
+        <fieldset class="trad-grupo" id="trad-qtd-grupo"><legend>Capítulos por rodada</legend>
           <div class="trad-qtd">
             <div class="trad-passo">
               <button type="button" id="bib-limite-menos" aria-label="Um capítulo a menos">−</button>

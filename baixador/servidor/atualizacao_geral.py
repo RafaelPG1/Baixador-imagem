@@ -47,6 +47,14 @@ class AtualizacaoGeral:
             self.manual.fechar_navegador()           # o mesmo "fechar" da tela: o automático para e o que já baixou fica salvo
         return True
 
+    def limpar(self) -> bool:
+        """Tira da tela o resultado da última atualização geral. Nada baixado é apagado; rodando, não mexe."""
+        with self._lock:
+            if self._estado["rodando"]:
+                return False
+            self._estado.update({"total": 0, "feitas": 0, "resultados": [], "sem_endereco": [], "cancelada": False, "fila": []})
+        return True
+
     def iniciar(self, params: Dict[str, Any], nomes: Optional[List[str]] = None) -> Optional[str]:
         """Começa a fila. `params`: o que o botão individual manda (menos url/obra). Devolve mensagem de erro ou None."""
         with self._lock:

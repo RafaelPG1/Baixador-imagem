@@ -187,6 +187,21 @@ def _ja_traduzido(pasta: Path) -> bool:
     return isinstance(d, dict) and bool(d.get("formato")) and int((d.get("counts") or {}).get("erro", 1) or 0) == 0
 
 
+def _com_traducao(pasta: Path) -> bool:
+    """Todas as falas já têm tradução importada: só falta aplicar."""
+    from baixador.traducao import web_ia
+
+    textos = web_ia.ler_textos(pasta)
+    return bool(textos and textos["unidades"]) and len(web_ia.ler_importadas(pasta, textos)) == len(textos["unidades"])
+
+
+def _ordem_capitulo(pasta: Path) -> tuple:
+    from baixador.biblioteca import organizacao
+
+    d = organizacao.descrever_capitulo(pasta)
+    return organizacao.chave_ordem(d["numero"], d["titulo"])
+
+
 class TarefaTraducao:
     """Uma tradução (um ou vários capítulos, em sequência) por vez, em thread própria, com andamento para a interface."""
 
@@ -728,7 +743,8 @@ class TarefaTraducao:
                     if not fila:                                   # a lista pode crescer (nova tentativa): fecha sob a trava
                         self._fechada = True
                         break
-                    indice = min(fila, key=lambda k: (not self.itens[k].get("prio"), k))   # tradução importada (prio) antes da preparação dos demais
+                    # quem já tem tradução (lida do disco: "prio" se perde ao retomar) vai antes; no empate, o capítulo de menor número
+                    indice = min(fila, key=lambda k: (not (self.itens[k].get("prio") or (cfg["motor"] == "web" and _com_traducao(pastas[k]))), _ordem_capitulo(pastas[k]), k))
                 pasta = pastas[indice]
                 if self._parar.is_set():
                     raise ErroTraducao("Tradução cancelada.")
