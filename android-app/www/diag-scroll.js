@@ -64,8 +64,37 @@
 
   /* quadros: só enquanto há rolagem */
   var rolando = false, ultimo = 0, ultimaRol = 0, y = scrollY, subindo = false, amostraT = 0, amostraY = 0;
+  /* Travadas que o tempo de quadro não mostra: a página vinha deslizando rápido (sem dedo) e parou de uma vez. A inércia normal freia aos poucos. */
+  var dedos = 0, tocouEm = -1, mov = 0, movY = scrollY, velMov = 0, paradas = [], codigo = [], rolagemMs = 0;
+  ['touchstart', 'touchend', 'touchcancel'].forEach(function (n) { addEventListener(n, function (e) { dedos = e.touches.length; tocouEm = performance.now(); }, { passive: true, capture: true }); });
+  function naBorda() { return scrollY <= 2 || innerHeight + scrollY >= document.documentElement.scrollHeight - 2; }
+  function parou(ms, voltou) {
+    if (velMov > 1200 && !dedos && tocouEm < mov && !naBorda()) {
+      paradas.push({ t: agora(), velocidade_antes: Math.round(velMov), parado_ms: Math.round(ms), voltou_a_andar: voltou, junto: eventos.filter(function (e) { return e[0] >= agora() - ms - 300; }).map(function (e) { return e[1]; }).filter(function (v, i, a) { return a.indexOf(v) === i; }) });
+      if (paradas.length > 20) paradas.shift();
+    }
+    velMov = 0;
+  }
+  function movimento() {
+    var t = performance.now();
+    if (scrollY === movY) return;
+    if (mov && t - mov > 60) parou(t - mov, true);
+    velMov = mov && t - mov < 100 ? Math.abs(scrollY - movY) / Math.max(8, t - mov) * 1000 : 0; movY = scrollY; mov = t;
+  }
+  /* o próprio programa mandando rolar também interrompe o deslize: registrado com quem pediu */
+  function espiar(alvo, nome) {
+    var original = alvo[nome];
+    alvo[nome] = function () {
+      codigo.push({ t: agora(), chamada: nome, de: String(new Error().stack || '').split('\n').slice(2, 3).join('').trim().replace(/https?:\/\/[^/]+\//g, '') });
+      if (codigo.length > 20) codigo.shift(); ev('codigo-rolou');
+      return original.apply(this, arguments);
+    };
+  }
+  espiar(window, 'scrollTo'); espiar(window, 'scrollBy'); espiar(Element.prototype, 'scrollIntoView');
   function quadro(ts) {
+    movimento();
     if (ultimo) {
+      rolagemMs += ts - ultimo;
       var d = ts - ultimo; q.total++; if (subindo) q.subindo++;
       if (d > pior) pior = Math.round(d);
       if (d > 25) {
@@ -77,7 +106,7 @@
     }
     ultimo = ts;
     if (ts - amostraT > 500) { if (amostraT) vel.push(Math.abs(scrollY - amostraY) / (ts - amostraT) * 1000); amostraT = ts; amostraY = scrollY; }
-    if (performance.now() - ultimaRol < 250) requestAnimationFrame(quadro); else { rolando = false; ultimo = 0; amostraT = 0; }
+    if (performance.now() - ultimaRol < 250) requestAnimationFrame(quadro); else { parou(performance.now() - mov, false); rolando = false; ultimo = 0; amostraT = 0; mov = 0; if (botao) botao.textContent = 'Relatório (' + Math.round(rolagemMs / 1000) + 's)'; }
   }
   addEventListener('scroll', function () {
     ultimaRol = performance.now(); if (scrollY !== y) subindo = scrollY < y; y = scrollY;
@@ -118,6 +147,7 @@
         kb_p50: p(l.map(function (x) { return x.kb || 0; }), 0.5),
         maior_px: pg.reduce(function (m, x) { return x.px && x.px[0] * x.px[1] > m[0] * m[1] ? x.px : m; }, [0, 0]),
       },
+      rolagem_s: Math.round(rolagemMs / 1000), paradas_bruscas: paradas, rolagem_pelo_codigo: codigo,
       quadros: { medidos: q.total, acima_25ms: q.m25, acima_50ms: q.m50, acima_100ms: q.m100, pior_ms: pior, subindo: q.subindo, lentos_subindo: q.lentosSubindo, junto_dos_lentos: junto, piores: lentos.slice().sort(function (a, b) { return b.ms - a.ms; }).slice(0, 8) },
       velocidade_px_s_p50: p(vel, 0.5), velocidade_px_s_p95: p(vel, 0.95), altura_tela: innerHeight,
       tarefas_longas: { fonte: tipo || 'indisponível', piores: tarefas.slice(0, 8) },

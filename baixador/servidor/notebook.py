@@ -1463,6 +1463,12 @@ def abrir_interface(abrir_navegador: bool = True) -> int:
     capitulo.lembrar_imagens(DADOS / "cache_imagens.json")
     servidor = criar_servidor(token, celular=ControleCelular(PASTA_PADRAO, ARQUIVO_CELULAR, atualizador))
     endereco = f"http://127.0.0.1:{servidor.server_address[1]}/?t={token}"
+    try:                                                  # o que parou porque o programa foi fechado continua sozinho
+        retomados = servidor.traducao.retomar()  # type: ignore[attr-defined]
+        if retomados:
+            print(f"Tradução: retomando {retomados} capítulo(s) que ficaram parados.")
+    except Exception as erro:                             # não impede o programa de abrir: continuam na lista para retomar à mão
+        print(f"Aviso: não consegui retomar as traduções paradas ({erro.__class__.__name__}).")
     if servidor.celular.ligar_ao_abrir:  # type: ignore[attr-defined]
         try:
             servidor.celular.ligar()  # type: ignore[attr-defined]

@@ -433,7 +433,8 @@ class TarefaTraducao:
     def _instantaneo_da_fila(self) -> str:
         pend = []
         for it in self.itens:
-            if it.get("oculto") or (it["estado"] not in ("fila", "traduzindo", "interrompido", "falhou") and not (it["estado"] == "cancelado" and it.get("parada"))):
+            google = it["estado"] == "aguardando" and bool(self._cfg.get("google"))   # preparado, esperando o Google: a fila dele é só em memória
+            if it.get("oculto") or (not google and it["estado"] not in ("fila", "traduzindo", "interrompido", "falhou") and not (it["estado"] == "cancelado" and it.get("parada"))):
                 continue
             r = {"rel": it["rel"]}
             if it["estado"] == "falhou":
