@@ -13,6 +13,8 @@ import org.json.JSONException;
 
 import java.io.File;
 import java.io.IOException;
+import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
 
 /** Ponte do app para o {@link Cofre}, em files/biblioteca (área privada: fora de Download/, sem backup do Android). */
@@ -27,11 +29,19 @@ public class BibliotecaPlugin extends Plugin {
         cofre.limparIncompletas();
     }
 
+    /** Texto desenhado de capítulo que saiu da biblioteca não serve mais. */
+    private void aparar() {
+        String[] pastas = cofre.raiz().list();
+        textos().aparar(new HashSet<>(Arrays.asList(pastas == null ? new String[0] : pastas)), Long.MAX_VALUE, null);
+    }
+
+    private CacheFalas textos() { return new CacheFalas(new File(getContext().getFilesDir(), "leitor-cache")); }
+
     @PluginMethod
     public void info(PluginCall call) {
         JSObject r = new JSObject();
         r.put("base", cofre.raiz().getAbsolutePath());
-        r.put("usado", cofre.tamanho());
+        r.put("usado", cofre.tamanho() + textos().tamanho());
         r.put("livre", cofre.livre());
         call.resolve(r);
     }
@@ -72,12 +82,13 @@ public class BibliotecaPlugin extends Plugin {
 
     @PluginMethod
     public void apagar(PluginCall call) {
-        try { cofre.apagar(call.getString("pasta")); call.resolve(); } catch (IOException e) { call.reject(e.getMessage()); }
+        try { cofre.apagar(call.getString("pasta")); aparar(); call.resolve(); } catch (IOException e) { call.reject(e.getMessage()); }
     }
 
     @PluginMethod
     public void apagarTudo(PluginCall call) {
         cofre.apagarTudo();
+        aparar();
         call.resolve();
     }
 

@@ -1,14 +1,16 @@
-/* Leitor nativo dos capítulos baixados (plugin LeitorNativo). Aqui fica o que o leitor guarda, nos MESMOS lugares do leitor
+/* Leitor padrão dos capítulos baixados (plugin LeitorNativo). Aqui fica o que o leitor guarda, nos MESMOS lugares do leitor
    da WebView: "pos:<id>", "lido:<id>", o histórico "baixador.hist" (sincronizado pelo app.js) e a preferência "baixador.original".
    As falas traduzidas são desenhadas aqui com o mesmo código do leitor (desenho.js e layout.js, copiados de web/leitor), uma
-   imagem transparente por fala, já na largura da tela; o nativo só as coloca sobre a página. */
+   imagem transparente por fala, já na largura da tela; o nativo as guarda (cache) e as coloca sobre a página.
+   O leitor da WebView continua só para o que este não lê: capítulo não baixado ou ainda no formato antigo. */
 (function () {
   'use strict';
   var Cap = window.Capacitor;
   if (!Cap || !Cap.isNativePlatform || !Cap.isNativePlatform()) return;
   var nativo = (Cap.Plugins && Cap.Plugins.LeitorNativo) || Cap.registerPlugin('LeitorNativo');
-  var tela = document.getElementById('tela');
-  var atual = null, pedidoDeAbrir = 0, rolagemDaLista = 0;
+  var FORMATO = 1;                        // aumente se o desenho das falas mudar (invalida o cache)
+  var atual = null, pedidoDeAbrir = 0, rolagemDaLista = 0, destino = '';
+  var tradutor = (Cap.Plugins && Cap.Plugins.TradutorTela) || null, Tela = window.TelaTraducao;
 
   function pedido(r) { return new Promise(function (ok, erro) { r.onsuccess = function () { ok(r.result); }; r.onerror = function () { erro(r.error); }; }); }
   function banco() {
@@ -40,33 +42,103 @@
 
   /* ---------- falas: uma imagem transparente por balão ---------- */
   function imagem(src) { return new Promise(function (ok, erro) { var i = new Image(); i.onload = function () { ok(i); }; i.onerror = function () { erro(new Error('não consegui desenhar o texto traduzido')); }; i.src = src; }); }
-  /* escala = pixels da tela por pixel da página. Devolve [{ base64, x, y, w, h }] em pixels da tela, a partir do alto da página. */
-  async function desenharPagina(im, escala, referencia, fontes) {
-    var D = window.Desenho, L = window.LeitorLayout, falas = im.falas || [], saida = [];
-    if (!im.medidas || !falas.length) return saida;
+  /* Texto do projeto de uma página, encaixado num SVG escondido (o mesmo encaixe do leitor da WebView). Quem chama remove o palco. */
+  function montarPagina(im, referencia) {
+    var D = window.Desenho, L = window.LeitorLayout, falas = im.falas;
     var palco = D.elSvg('svg', { viewBox: '0 0 ' + im.medidas[0] + ' ' + im.medidas[1], width: im.medidas[0], height: im.medidas[1] });
     palco.style.cssText = 'position:fixed;left:-100000px;top:0;visibility:hidden';
     document.body.append(palco);
     try {
       var grupos = falas.map(function () { var g = D.elSvg('g', {}); palco.appendChild(g); return g; });
       var ajuste = L.fitPagina(D.medidorDa({}), falas.map(function (f) { return { medir: D.medidorDa(f), texto: D.textoDaFala(f), caixa: f.caixa, fonteMax: f.fonteMax, perfil: f.perfil }; }), im.medidas, { referencia: referencia });
+      falas.forEach(function (f, i) { D.escrever(grupos[i], f, ajuste[i]); });
+      return { palco: palco, grupos: grupos, ajuste: ajuste };
+    } catch (e) { palco.remove(); throw e; }
+  }
+  async function rasterizar(svg, w, h) {
+    var img = await imagem('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg));
+    var c = document.createElement('canvas'); c.width = w; c.height = h; c.getContext('2d').drawImage(img, 0, 0);
+    var url = c.toDataURL('image/png');
+    return url.slice(url.indexOf(',') + 1);
+  }
+  /* Um elemento (grupo, texto, fundo) vira uma imagem. escala = unidades do nativo por unidade da página. */
+  async function sprite(el, escala, folga, css) {
+    var b = el.getBBox(); if (!b.width || !b.height) return null;
+    /* bordas pares: o nativo guarda no dobro da tela, e assim cada 2x2 cai num pixel inteiro (sem borrar a letra sem zoom) */
+    var x0 = 2 * Math.floor((b.x - folga) * escala / 2), y0 = 2 * Math.floor((b.y - folga) * escala / 2);
+    var w = 2 * Math.ceil((b.x + b.width + folga) * escala / 2) - x0, h = 2 * Math.ceil((b.y + b.height + folga) * escala / 2) - y0;
+    var svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + h + '" viewBox="' + [x0 / escala, y0 / escala, w / escala, h / escala].join(' ') + '"><style>' + css + '</style>' +
+      new XMLSerializer().serializeToString(el) + '</svg>';
+    return { base64: await rasterizar(svg, w, h), x: x0, y: y0, w: w, h: h };
+  }
+  function cssDe(fontes, familia) { return fontes.filter(function (f) { return familia.indexOf('"' + f.familia + '"') >= 0; }).map(function (f) { return f.css; }).join(''); }
+  /* Devolve [{ base64, x, y, w, h }] nas unidades do nativo, a partir do alto da página. */
+  async function desenharPagina(im, escala, referencia, fontes) {
+    var falas = im.falas || [], saida = [];
+    if (!im.medidas || !falas.length) return saida;
+    var m = montarPagina(im, referencia);
+    try {
       for (var i = 0; i < falas.length; i++) {
-        D.escrever(grupos[i], falas[i], ajuste[i]);
-        var b = grupos[i].getBBox(); if (!b.width || !b.height) continue;
-        var folga = Math.max(12, ajuste[i].size * 0.5);                      // contorno, halo e fundo passam da caixa do texto
-        var x0 = Math.floor((b.x - folga) * escala), y0 = Math.floor((b.y - folga) * escala);
-        var w = Math.ceil((b.x + b.width + folga) * escala) - x0, h = Math.ceil((b.y + b.height + folga) * escala) - y0;
-        var familia = D.estiloDa(falas[i])[2];
-        var css = fontes.filter(function (f) { return familia.indexOf('"' + f.familia + '"') >= 0; }).map(function (f) { return f.css; }).join('');
-        var svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + h + '" viewBox="' + [x0 / escala, y0 / escala, w / escala, h / escala].join(' ') + '"><style>' + css + '</style>' +
-          new XMLSerializer().serializeToString(grupos[i]) + '</svg>';
-        var img = await imagem('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg));
-        var tela2d = document.createElement('canvas'); tela2d.width = w; tela2d.height = h; tela2d.getContext('2d').drawImage(img, 0, 0);
-        var url = tela2d.toDataURL('image/png');
-        saida.push({ base64: url.slice(url.indexOf(',') + 1), x: x0, y: y0, w: w, h: h });
+        var s = await sprite(m.grupos[i], escala, Math.max(12, m.ajuste[i].size * 0.5), cssDe(fontes, window.Desenho.estiloDa(falas[i])[2]));   // folga: contorno, halo e fundo passam da caixa do texto
+        if (s) saida.push(s);
       }
-    } finally { palco.remove(); }
+    } finally { m.palco.remove(); }
     return saida;
+  }
+
+  /* ---------- tradução de tela: o fluxo, a limpeza das letras e o desenho são os do tela.js ---------- */
+  function referenciaDe(imagens) { return window.LeitorLayout.fonteDeReferencia([].concat.apply([], imagens.map(function (im) { return temFalas(im) ? im.falas : []; }))); }
+  async function abrirImagem(a, arq) {
+    var blob = await window.Armazem.blobDe(a.id, arq); if (!blob) throw new Error('imagem do capítulo ausente');
+    var url = URL.createObjectURL(blob);
+    try { return await imagem(url); } finally { URL.revokeObjectURL(url); }
+  }
+  async function desenharTraducao(a, i, blocos) {
+    var im = a.imagens[i], fontes = await carregarFontes(), img = await abrirImagem(a, im.arq), W = img.naturalWidth;
+    var remendo = !a.original && im.medidas && im.patch ? await abrirImagem(a, 'limpeza/' + im.patch).catch(function () { return null; }) : null;
+    var projeto = [];
+    if (!a.original && temFalas(im)) {
+      var m = montarPagina(im, referenciaDe(a.imagens)), e = W / im.medidas[0];
+      try { projeto = [].map.call(m.palco.querySelectorAll('text.tr'), function (n) { var c = n.getBBox(); return { x: c.x * e, y: c.y * e, width: c.width * e, height: c.height * e }; }); }
+      finally { m.palco.remove(); }
+    }
+    var camada = Tela.montarCamada(img, remendo, projeto, blocos);
+    if (!camada) return 0;
+    var k = a.largura / W, saida = [], css = cssDe(fontes, '"Comic Neue"');
+    camada.svg.style.cssText = 'position:fixed;left:-100000px;top:0;visibility:hidden';
+    camada.svg.setAttribute('width', W); camada.svg.setAttribute('height', img.naturalHeight);
+    document.body.append(camada.svg);
+    try {
+      for (var el of [].slice.call(camada.svg.children)) {
+        if (el.tagName === 'image') {                                 // o fundo já apagado é um PNG: vai direto
+          var x = +el.getAttribute('x'), y = +el.getAttribute('y'), w = +el.getAttribute('width'), h = +el.getAttribute('height'), url = el.getAttribute('href');
+          saida.push({ base64: url.slice(url.indexOf(',') + 1), x: Math.round(x * k), y: Math.round(y * k), w: Math.round(w * k), h: Math.round(h * k) });
+        } else { var s = await sprite(el, k, el.tagName === 'text' ? +el.getAttribute('font-size') * 0.2 : 1, css); if (s) saida.push(s); }
+      }
+    } finally { camada.svg.remove(); }
+    await nativo.telaPagina({ sessao: a.sessao, versao: a.versaoTela, i: i, falas: saida });
+    return camada.n;
+  }
+  function criarTela(a) {
+    return Tela.criarFluxo(tradutor, {
+      idioma: function () { return ler('baixador.tela.idioma') || 'en'; },
+      avisar: function (t) { nativo.telaAviso({ sessao: a.sessao, texto: t }).catch(function () {}); },
+      limpar: async function () { a.versaoTela = (await nativo.telaLimpar({ sessao: a.sessao })).versao; },
+      fotografar: async function () {
+        var r = await nativo.telaFoto({ sessao: a.sessao });
+        return r.imagem ? { dados: r.imagem, trechos: r.trechos, s: r.escala } : null;
+      },
+      desenhar: function (t, blocos) { return desenharTraducao(a, t.i, blocos); },
+    });
+  }
+  async function diagnosticar() {
+    var texto = ['DIAGNÓSTICO (leitor nativo)  ' + new Date().toLocaleString('pt-BR'), navigator.userAgent, '', '--- leitor (JavaScript) ---', Tela.passos().join('\n'), '', '--- Android (Java) ---', await Tela.estadoAndroid(tradutor)].join('\n');
+    await nativo.telaDiagnostico({ texto: texto });
+  }
+  function encerrarTela(a, liberar) {
+    if (!a || !a.fluxo) return;
+    a.fluxo.cancelar();
+    if (liberar) tradutor.liberar().catch(function () {});
   }
 
   /* ---------- abrir um capítulo ---------- */
@@ -75,60 +147,81 @@
     if (isFinite(x) && isFinite(y) && x !== y) return x - y;
     return String(a.rotulo || a.id).localeCompare(String(b.rotulo || b.id), 'pt', { numeric: true });
   }
-  function avisar(msg) { return window.Dialogo.avisar(msg, { titulo: 'Leitor nativo' }); }
+  async function chaveDoCache(imagens) {
+    var b = new TextEncoder().encode(FORMATO + '|' + window.APP_VERSAO + '|' + JSON.stringify(imagens));
+    return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', b)), function (x) { return (x < 16 ? '0' : '') + x.toString(16); }).join('');
+  }
+  var temFalas = function (im) { return !!(im.medidas && im.falas && im.falas.length); };
 
-  async function abrir(id) {
-    var meu = ++pedidoDeAbrir, db = null, abriu = false;
+  /* Desenha o que falta, começando pela página à vista (que muda enquanto você rola). Fechar o leitor encerra. */
+  async function preparar(sessao, imagens, faltam, largura) {
+    var referencia = referenciaDe(imagens);
+    var fontes = null;
+    try { fontes = await carregarFontes(); } catch (_) {}
+    while (faltam.length && atual && atual.sessao === sessao) {
+      var vista = atual.pagina, nota = function (i) { var d = i - vista; return d >= 0 ? d : -2 * d + 0.5; };
+      var melhor = 0;
+      for (var n = 1; n < faltam.length; n++) if (nota(faltam[n]) < nota(faltam[melhor])) melhor = n;
+      var i = faltam.splice(melhor, 1)[0], falas = null;
+      if (fontes) { try { falas = await desenharPagina(imagens[i], largura / imagens[i].medidas[0], referencia, fontes); } catch (_) {} }
+      await nativo.pagina({ sessao: sessao, i: i, falas: falas || [], falhou: !falas });   // sem texto: a página fica no original
+    }
+  }
+
+  /* false = este leitor não serve para o capítulo (não baixado ou formato antigo) ou não abriu: use o da WebView. */
+  async function abrir(id, daLista) {
+    var meu = ++pedidoDeAbrir, db = null;
+    if (daLista) rolagemDaLista = window.pageYOffset || 0;
     try {
       db = await banco();
       var cap = await pedido(db.transaction('caps').objectStore('caps').get(id));
-      if (!cap) throw new Error('capítulo não encontrado no celular.');
-      if (!cap.pasta) throw new Error('este capítulo ainda está no formato antigo. Mova em Ajustes → Armazenamento, ou baixe de novo.');
+      if (!cap || !cap.pasta) return false;
       var irmaos = (await pedido(db.transaction('caps').objectStore('caps').getAll())).filter(function (c) { return c.obra === cap.obra; }).sort(ordenar);
       var abriveis = irmaos.filter(function (c) { return c.pasta; });
       var i = abriveis.findIndex(function (c) { return c.id === id; });
       var imagens = cap.dados.imagens;
-      var fontes = await carregarFontes();
-      var r = await nativo.preparar({ titulo: cap.rotulo || cap.id }); abriu = true;
-      var referencia = window.LeitorLayout.fonteDeReferencia([].concat.apply([], imagens.map(function (im) { return im.medidas ? im.falas || [] : []; })));
-      var paginas = [];
-      for (var k = 0; k < imagens.length; k++) {
-        var im = imagens[k], falas = [];
-        var desenhadas = im.medidas ? await desenharPagina(im, r.largura / im.medidas[0], referencia, fontes) : [];
-        for (var n = 0; n < desenhadas.length; n++) {
-          var d = desenhadas[n];
-          falas.push({ numero: (await nativo.fala({ sessao: r.sessao, base64: d.base64 })).numero, x: d.x, y: d.y, w: d.w, h: d.h });
-        }
-        paginas.push({ arquivo: cap.arquivos[im.arq] || '0'.repeat(64), limpeza: (im.medidas && im.patch && cap.arquivos['limpeza/' + im.patch]) || null, falas: falas });
-      }
-      if (meu !== pedidoDeAbrir) return;
+      var paginas = imagens.map(function (im) {
+        return { arquivo: cap.arquivos[im.arq] || '0'.repeat(64), limpeza: (im.medidas && im.patch && cap.arquivos['limpeza/' + im.patch]) || null, falas: temFalas(im) };
+      });
       /* volta de onde parou: o histórico (ponto exato) e, sem ele, a página guardada em "pos:" */
       var h = (historico().posicoes || {})[id], pos = {};
       if (h && h.p < h.n && h.n === imagens.length && !(h.p === 1 && h.f < 0.02)) pos = { p: h.p, f: h.f };
       else { var salvo = parseInt(ler('pos:' + id), 10); if (salvo > 0 && salvo < imagens.length) pos = { indice: salvo }; }
-      atual = { sessao: r.sessao, id: id, ultima: h || null };
       var numeros = irmaos.filter(function (c) { return isFinite(parseFloat(c.numero)); });
-      await nativo.mostrar(Object.assign({
-        sessao: r.sessao, pasta: cap.pasta, largura: r.largura, paginas: paginas,
+      var chave = await chaveDoCache(imagens);
+      if (meu !== pedidoDeAbrir) return true;
+      var r = await nativo.abrir(Object.assign({
+        titulo: cap.rotulo || cap.id, pasta: cap.pasta, chave: chave, paginas: paginas,
         numero: numeros.length && isFinite(parseFloat(cap.numero)) ? cap.numero + ' / ' + numeros[numeros.length - 1].numero : (i + 1) + ' / ' + abriveis.length,
-        capitulos: abriveis.map(function (c) { return { id: c.id, rotulo: c.rotulo || c.id, atual: c.id === id }; }),
+        capitulos: abriveis.map(function (c) {
+          var n = isFinite(parseFloat(c.numero));
+          return { id: c.id, rotulo: c.rotulo || c.id, item: n ? 'Cap. ' + c.numero + (c.titulo ? '   ' + c.titulo : '') : c.rotulo || c.id, atual: c.id === id };
+        }),
+        zoom: parseFloat(ler('baixador.zoom:web:' + id)) || 1, tela: !!(tradutor && Tela), idiomaTela: ler('baixador.tela.idioma') || 'en',
         anterior: i > 0 ? abriveis[i - 1].id : null, proximo: i < abriveis.length - 1 ? abriveis[i + 1].id : null,
-        traduzido: paginas.some(function (p) { return p.limpeza || p.falas.length; }), original: ler('baixador.original') === '1',
+        traduzido: paginas.some(function (p) { return p.limpeza || p.falas; }), original: ler('baixador.original') === '1',
       }, pos));
+      encerrarTela(atual);
+      atual = { sessao: r.sessao, id: id, obra: cap.obra, ultima: h || null, pagina: pos.p ? pos.p - 1 : pos.indice || 0,
+        imagens: imagens, largura: r.largura, original: ler('baixador.original') === '1', versaoTela: 0, fluxo: null };
+      if (r.faltam.length) preparar(r.sessao, imagens, r.faltam.slice(), r.largura).catch(function () {});   // só rejeita quando o leitor foi fechado
+      return true;
     } catch (e) {
-      var msg = (e && e.message) || String(e);
-      if (msg !== 'fechado' && meu === pedidoDeAbrir) {                        // "fechado" = você saiu enquanto preparava
-        if (abriu) await nativo.fechar().catch(function () {});
-        await avisar(msg);
-      }
+      if (((e && e.message) || '') === 'fechado' || meu !== pedidoDeAbrir) return true;
+      await nativo.fechar().catch(function () {});
+      var t = document.getElementById('toast');
+      if (t) { t.textContent = 'O leitor nativo não abriu (' + ((e && e.message) || e) + '). Abrindo no anterior.'; t.hidden = false; setTimeout(function () { t.hidden = true; }, 6000); }
+      return false;
     } finally {
       if (db) db.close();
     }
   }
+  window.LeitorNativo = { abrir: function (id) { return abrir(id, true); } };
 
   /* ---------- o que o nativo conta ---------- */
   function gravarPosicao(e) {
     var id = atual.id, t = Date.now(), h = historico();
+    atual.pagina = e.p - 1;                                                      // o que desenhar primeiro
     guardar('pos:' + id, String(e.indice));
     var u = atual.ultima, mudou = !u || u.p !== e.p || u.n !== e.n || Math.abs(u.f - e.f) >= 0.01;
     if (mudou) { h.posicoes = h.posicoes || {}; h.posicoes[id] = atual.ultima = { p: e.p, n: e.n, f: e.f, t: t }; }
@@ -141,28 +234,26 @@
     if (e.tipo === 'fechado') pedidoDeAbrir++;                                   // cancela o que estiver sendo preparado
     if (atual && e.sessao === atual.sessao) {
       if (e.tipo === 'posicao') gravarPosicao(e);
-      else if (e.tipo === 'idioma') guardar('baixador.original', e.original ? '1' : '0');
-      else if (e.tipo === 'navegar') abrir(e.id);
+      else if (e.tipo === 'idioma') { guardar('baixador.original', e.original ? '1' : '0'); atual.original = !!e.original; encerrarTela(atual); }
+      else if (e.tipo === 'navegar') { encerrarTela(atual, true); abrir(e.id, false); }
+      else if (e.tipo === 'zoom') { try { if (e.zoom === 1) localStorage.removeItem('baixador.zoom:web:' + atual.id); else localStorage.setItem('baixador.zoom:web:' + atual.id, String(e.zoom)); } catch (_) {} }
+      else if (e.tipo === 'sair' && e.destino === 'obra') destino = (/^#\/online\//.test(location.hash) && navigator.onLine !== false ? '#/online/' : '#/obra/') + encodeURIComponent(atual.obra);
+      else if (e.tipo === 'telaDiag') diagnosticar().catch(function () {});
+      else if (e.tipo === 'telaFechar') encerrarTela(atual, true);
+      else if (e.tipo === 'tela' || e.tipo === 'telaIdioma') {
+        if (e.tipo === 'telaIdioma') guardar('baixador.tela.idioma', e.origem);
+        (atual.fluxo || (atual.fluxo = criarTela(atual))).traduzir();
+      }
     }
     if (e.tipo === 'fechado') {                                                  // refaz a lista (Lido, "parou na pág.") sem perder o lugar
+      encerrarTela(atual, true);
       atual = null;
+      var ir = destino; destino = '';
+      if (ir && ir !== location.hash) { location.hash = ir; return; }   // livro: a tela da obra
       window.dispatchEvent(new HashChangeEvent('hashchange'));
       setTimeout(function () { window.scrollTo(0, rolagemDaLista); }, 250);
     }
   }
   nativo.addListener('leitor', evento);
 
-  function botoes() {
-    if (!/^#\/obra\//.test(location.hash)) return;
-    tela.querySelectorAll('li.item > a.cap[href^="leitor.html?c="]').forEach(function (a) {
-      if (a.parentNode.querySelector('.proto-nativo')) return;
-      var b = document.createElement('button'); b.type = 'button'; b.className = 'acao proto-nativo'; b.textContent = 'Nativo';
-      b.title = 'Abrir no leitor nativo';
-      b.setAttribute('aria-label', 'Abrir ' + a.querySelector('.cap-t').textContent + ' no leitor nativo');
-      b.addEventListener('click', function () { rolagemDaLista = window.pageYOffset || 0; abrir(new URLSearchParams(a.getAttribute('href').split('?')[1]).get('c')); });
-      a.after(b);
-    });
-  }
-  new MutationObserver(botoes).observe(tela, { childList: true, subtree: true });
-  botoes();
 })();

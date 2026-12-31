@@ -133,152 +133,28 @@
   }
   if (typeof module !== 'undefined') { module.exports = { naPagina: naPagina, coberto: coberto, ponte: ponte, apagarLetras: apagarLetras }; return; }
 
-  var VERSAO = 'diag-3', nativo = ponte(global, 'TradutorTela');
-  var coluna = document.getElementById('coluna'), principal = document.getElementById('paginas');
-  if (!nativo || !coluna || !principal) return;
-
-  var SVG = 'http://www.w3.org/2000/svg', ocupado = false, geracao = 0;
-  var idioma = 'en'; try { idioma = localStorage.getItem('baixador.tela.idioma') || 'en'; } catch (_) {}
-
-  var estilo = document.createElement('style');
-  estilo.textContent = '.tela-svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible;z-index:3}'
-    + '#tela-barra{position:fixed;z-index:19;left:max(12px,env(safe-area-inset-left));bottom:max(12px,env(safe-area-inset-bottom));max-width:70vw;display:flex;gap:8px;align-items:center;padding:6px 10px;border-radius:12px;background:rgba(33,37,44,.94);color:#e7ebf1;font:13px system-ui,sans-serif}'
-    + '#tela-barra button{background:none;border:0;color:inherit;font-size:18px;padding:6px 10px}#tela-barra span{max-width:40vw}#tela-diag{position:fixed;z-index:40;inset:8% 4%;display:flex;flex-direction:column;gap:8px;padding:10px;border-radius:12px;background:#111821;color:#e7ebf1}#tela-diag textarea{flex:1;background:#000;color:#cfe;border:0;font:11px/1.5 monospace}#tela-diag button{padding:10px;border:0;border-radius:8px;background:#2f6fdc;color:#fff}#tela-barra[hidden]{display:none}#tela-barra select{background:#21252c;color:#e7ebf1;border:1px solid #555;border-radius:8px;padding:6px}';
-  document.head.appendChild(estilo);
-
-  var botao = document.createElement('button'); botao.type = 'button'; botao.id = 'tela'; botao.setAttribute('aria-pressed', 'false');
-  botao.title = 'Traduzir esta tela'; botao.setAttribute('aria-label', botao.title);
-  botao.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8V5a1 1 0 011-1h3M16 4h3a1 1 0 011 1v3M20 16v3a1 1 0 01-1 1h-3M8 20H5a1 1 0 01-1-1v-3M8 10h8M12 10v6"/></svg>';
-  coluna.appendChild(botao);
-  var barra = document.createElement('div'); barra.id = 'tela-barra'; barra.hidden = true;
-  barra.innerHTML = '<select aria-label="Idioma do texto a traduzir"><option value="en">Inglês</option><option value="ja">Japonês</option><option value="ko">Coreano</option><option value="zh">Chinês</option></select><span role="status"></span><button type="button" data-a="diag" aria-label="Diagnóstico">ⓘ</button><button type="button" data-a="fechar" aria-label="Fechar a tradução">✕</button>';
-  document.body.appendChild(barra);
-  var escolha = barra.querySelector('select'), aviso = barra.querySelector('span'); escolha.value = idioma;
-
-  /* ---------- diagnóstico: o que aconteceu em cada etapa, para conferir no aparelho (sem texto das obras) ---------- */
+  var SVG = 'http://www.w3.org/2000/svg';
   var passos = [], zero = Date.now();
   function passo(x) { passos.push((Date.now() - zero) + ' ms  ' + x); if (passos.length > 60) passos.shift(); }
-  var rolagem = { quadros: 0, lentos: 0, travados: 0, pior: 0, tarefas: 0, piorTarefa: 0, lista: [] }, ultimoQuadro = 0, ultimaRolagem = 0;
-  function quadro(agora) {
-    var d = agora - ultimoQuadro; ultimoQuadro = agora;
-    rolagem.quadros++; if (d > 34) rolagem.lentos++; if (d > 100) rolagem.travados++; if (d > rolagem.pior) rolagem.pior = d;
-    if (Date.now() - ultimaRolagem < 200) global.requestAnimationFrame(quadro); else ultimoQuadro = 0;
-  }
-  global.addEventListener('scroll', function () {
-    ultimaRolagem = Date.now();
-    if (!ultimoQuadro) { ultimoQuadro = performance.now(); global.requestAnimationFrame(quadro); }
-  }, { passive: true });
-  try {
-    new PerformanceObserver(function (l) { l.getEntries().forEach(function (e) {
-      rolagem.tarefas++; if (e.duration > rolagem.piorTarefa) rolagem.piorTarefa = e.duration;
-      /* quando e se foi rolando: separa o travamento da abertura do travamento da rolagem */
-      rolagem.lista.push(Math.round(e.startTime / 1000) + 's:' + Math.round(e.duration) + 'ms' + (Date.now() - ultimaRolagem < 200 ? ' (rolando)' : '')); if (rolagem.lista.length > 12) rolagem.lista.shift();
-    }); }).observe({ entryTypes: ['longtask'] });
-  } catch (_) {}
   function comPrazo(promessa, ms) {
     return new Promise(function (ok, falha) {
       var t = setTimeout(function () { falha(new Error('Sem resposta do Android em ' + ms / 1000 + ' s')); }, ms);
       promessa.then(function (v) { clearTimeout(t); ok(v); }, function (e) { clearTimeout(t); falha(e); });
     });
   }
-  async function diagnostico() {
-    var nativoDiz;
-    try { var e = await comPrazo(nativo.estado(), 3000); nativoDiz = 'versão do APK: ' + (e.versao || 'antiga') + '; etapa atual: ' + e.etapa + '\n' + e.trilha; }
-    catch (erro) { nativoDiz = 'o Android não respondeu ao pedido de estado: ' + (erro && erro.message); }
-    var imgs = [].slice.call(principal.querySelectorAll('figure img:not(.patch)')), prontas = imgs.filter(function (i) { return i.complete && i.naturalWidth; });
-    var mp = prontas.map(function (i) { return i.naturalWidth * i.naturalHeight / 1e6; });
-    var camada = principal.querySelector('.tela-svg text'), r = camada && camada.getBoundingClientRect();
-    var texto = ['DIAGNÓSTICO ' + VERSAO + '  ' + new Date().toLocaleString('pt-BR'), navigator.userAgent,
-      'ponte: ' + (global.parent !== global && ponte({ parent: global.parent }, 'TradutorTela') ? 'página de fora' : 'própria janela') + '; leitor-app ' + (global.__leitorApp || 'antigo'), '', '--- leitor (JavaScript) ---', passos.join('\n'), '', '--- Android (Java) ---', nativoDiz, '',
-      '--- na tela ---', 'caixas desenhadas: ' + principal.querySelectorAll('.tela-svg text').length + (r ? '; 1ª em x=' + Math.round(r.x) + ' y=' + Math.round(r.y) + ' ' + Math.round(r.width) + 'x' + Math.round(r.height) : ''), '',
-      '--- rolagem (desde que o capítulo abriu) ---', 'quadros ' + rolagem.quadros + '; acima de 34 ms: ' + rolagem.lentos + '; acima de 100 ms: ' + rolagem.travados + '; pior ' + Math.round(rolagem.pior) + ' ms',
-      'tarefas longas ' + rolagem.tarefas + '; pior ' + Math.round(rolagem.piorTarefa) + ' ms', 'últimas (tempo desde a abertura): ' + (rolagem.lista.join(', ') || 'nenhuma'),
-      'imagens ' + prontas.length + '/' + imgs.length + ' carregadas; soma ' + Math.round(mp.reduce(function (a, b) { return a + b; }, 0)) + ' MP; maior ' + (mp.length ? Math.max.apply(null, mp).toFixed(1) : 0) + ' MP',
-      'imagens do notebook: ' + (global.__imagens ? JSON.stringify(global.__imagens) : 'nenhuma (capítulo baixado)')].join('\n');
-    var antigo = document.getElementById('tela-diag'); if (antigo) antigo.remove();
-    var p = document.createElement('div'); p.id = 'tela-diag';
-    p.innerHTML = '<textarea readonly></textarea><button type="button">Copiar</button><button type="button">Fechar</button>';
-    var area = p.querySelector('textarea'), botoes = p.querySelectorAll('button'); area.value = texto;
-    botoes[0].addEventListener('click', function () { area.select(); document.execCommand('copy'); botoes[0].textContent = 'Copiado'; });
-    botoes[1].addEventListener('click', function () { p.remove(); });
-    document.body.appendChild(p);
-  }
-
-  function limpar() { geracao++; [].forEach.call(principal.querySelectorAll('.tela-svg'), function (n) { n.remove(); }); }
-  function original() { return document.body.classList.contains('original'); }
-
-  /* "Foto" da tela montada com os pixels das próprias páginas: sem botões, sem permissão de captura, uma leitura só (pega balão na emenda). */
-  function fotografar() {
-    var larg = global.innerWidth, alt = global.innerHeight, s = Math.min(global.devicePixelRatio || 1, 1440 / larg);
-    var tela = document.createElement('canvas'); tela.width = Math.round(larg * s); tela.height = Math.round(alt * s);
-    var cx = tela.getContext('2d'), trechos = [];
-    [].forEach.call(principal.querySelectorAll('figure'), function (fig) {
-      var r = fig.getBoundingClientRect(), img = fig.querySelector('img:not(.patch)'), patch = fig.querySelector('img.patch');
-      if (r.bottom <= 0 || r.top >= alt || !r.width || !img || !img.complete || !img.naturalWidth) return;
-      cx.drawImage(img, r.left * s, r.top * s, r.width * s, r.height * s);
-      if (!original() && patch && patch.complete && patch.naturalWidth) cx.drawImage(patch, r.left * s, r.top * s, r.width * s, r.height * s);   // o já apagado não é relido
-      trechos.push({ fig: fig, img: img, topo: Math.max(0, r.top), base: Math.min(alt, r.bottom), esq: r.left, cima: r.top, escala: img.naturalWidth / r.width });
-    });
-    return { tela: tela, trechos: trechos, s: s };
-  }
-
-  async function traduzirTela() {
-    barra.hidden = false; botao.setAttribute('aria-pressed', 'true');
-    if (ocupado) return;
-    limpar(); ocupado = true; var g = geracao, inicio = Date.now(), relogio = 0; aviso.textContent = 'Traduzindo…';
-    passos = []; zero = inicio; passo('toque no botão');
-    try {
-      var foto = fotografar();
-      if (!foto.trechos.length) { aviso.textContent = 'A página ainda está carregando'; return; }
-      passo('foto ' + foto.tela.width + 'x' + foto.tela.height + ' de ' + foto.trechos.length + ' página(s)');
-      /* toDataURL, não toBlob: o Chromium codifica o toBlob em tempo ocioso e no aparelho isso levou 5,5 s */
-      var dados = foto.tela.toDataURL('image/jpeg', 0.9).split(',')[1]; foto.tela.width = foto.tela.height = 0;
-      if (!dados) throw new Error('Não consegui preparar a imagem.');
-      passo('JPEG pronto, ' + Math.round(dados.length / 1024) + ' KB; testando a ponte com o Android');
-      /* resposta imediata (não passa pela fila do OCR): sem ela a chamada não chega ao Java e esperar não adianta */
-      var ola = await comPrazo(nativo.estado(), 3000).catch(function (e) { throw new Error('A ponte com o Android não responde: ' + e.message); });
-      passo('Android respondeu (versão ' + (ola.versao || 'antiga') + '); enviando a imagem');
-      relogio = setInterval(function () {                     // a etapa real do Android na barra, com o tempo
-        comPrazo(nativo.estado(), 3000).then(function (e) { if (relogio && g === geracao) aviso.textContent = e.etapa + ' (' + Math.round((Date.now() - inicio) / 1000) + ' s)'; },
-          function () { if (relogio && g === geracao) aviso.textContent = 'Android não responde (' + Math.round((Date.now() - inicio) / 1000) + ' s)'; });
-      }, 1000);
-      var r = await comPrazo(nativo.traduzir({ imagem: dados, origem: idioma }), 300000);
-      clearInterval(relogio); relogio = 0;
-      passo('resposta: ' + r.lidos + ' bloco(s) lidos, ' + (r.blocos || []).length + ' traduzido(s)');
-      if (g !== geracao) return;
-      var porPagina = new Map(), s = foto.s, n = 0;
-      (r.blocos || []).forEach(function (b) {
-        var p = naPagina({ x: b.x / s, y: b.y / s, w: b.w / s, h: b.h / s }, foto.trechos); if (!p) return;
-        p.texto = b.texto; p.caixaAlta = !!b.caixaAlta;
-        p.linhas = (b.linhas || [[b.x, b.y, b.w, b.h]]).map(function (l) { return { x: (l[0] / s - p.t.esq) * p.t.escala, y: (l[1] / s - p.t.cima) * p.t.escala, w: l[2] / s * p.t.escala, h: l[3] / s * p.t.escala }; }); if (!porPagina.has(p.t)) porPagina.set(p.t, []); porPagina.get(p.t).push(p);
-      });
-      porPagina.forEach(function (blocos, t) { n += desenhar(t, blocos); });
-      passo('desenhados: ' + n);
-      var tempo = ((Date.now() - inicio) / 1000).toFixed(1).replace('.', ',') + ' s';
-      aviso.textContent = n ? n + ' trecho(s) em ' + tempo : r.blocos && r.blocos.length ? 'Nada novo: já coberto pela tradução' : r.lidos ? 'Li o texto, mas nada a traduzir' : 'Nenhum texto lido aqui';
-    } catch (e) {
-      passo('ERRO: ' + ((e && e.message) || e));
-      if (g === geracao) aviso.textContent = (e && e.message) || 'Não consegui traduzir.';
-    } finally { clearInterval(relogio); relogio = 0; if (g === geracao) ocupado = false; }
-  }
-
   function el(tag, attrs) { var n = document.createElementNS(SVG, tag); Object.keys(attrs).forEach(function (k) { n.setAttribute(k, attrs[k]); }); return n; }
-  function desenhar(t, blocos) {
-    var W = t.img.naturalWidth, H = t.img.naturalHeight;
-    var projeto = [], tr = t.fig.querySelector('.tr-svg'), remendo = !original() && t.fig.querySelector('img.patch');
-    if (tr && !original()) {
-      var m = tr.viewBox.baseVal, e = W / m.width;
-      projeto = [].map.call(tr.querySelectorAll('text.tr'), function (n) { var c = n.getBBox(); return { x: c.x * e, y: c.y * e, width: c.width * e, height: c.height * e }; });
-    }
+  /* Camada SVG com a tradução dos blocos de uma página, em pixels da imagem. Cada elemento leva data-b (bloco). null = nada a desenhar. */
+  function montarCamada(img, remendo, projeto, blocos) {
+    var W = img.naturalWidth, H = img.naturalHeight;
     blocos = blocos.filter(function (b) { return !coberto(b, projeto); });
-    if (!blocos.length) return 0;
+    if (!blocos.length) return null;
     var camada = el('svg', { viewBox: '0 0 ' + W + ' ' + H, 'class': 'tela-svg' }), medidas = [];
-    blocos.forEach(function (b) {                                   // primeiro todos os fundos, depois todos os textos
-      var l = limpar1(t.img, remendo, b, W, H); medidas.push(l);
-      if (l.url) camada.appendChild(el('image', { x: l.x, y: l.y, width: l.w, height: l.h, href: l.url }));
+    blocos.forEach(function (b, k) {                                // primeiro todos os fundos, depois todos os textos
+      var l = limpar1(img, remendo, b, W, H); medidas.push(l);
+      if (l.url) camada.appendChild(el('image', { x: l.x, y: l.y, width: l.w, height: l.h, href: l.url, 'data-b': k }));
       else {                                                        // recusado: o original fica e a tradução vai por cima, na cor do fundo
         var f = Math.max(4, b.w * 0.04);
-        camada.appendChild(el('rect', { x: b.x - f, y: b.y - f, width: b.w + 2 * f, height: b.h + 2 * f, rx: f * 2, fill: cor(l.fundo) }));
+        camada.appendChild(el('rect', { x: b.x - f, y: b.y - f, width: b.w + 2 * f, height: b.h + 2 * f, rx: f * 2, fill: cor(l.fundo), 'data-b': k }));
         passo('sem apagar (' + l.motivo + '): o original ficou por baixo');
       }
     });
@@ -292,14 +168,13 @@
     var res = global.LeitorLayout.fitPagina(falas[0].medir, falas, [W, H], {});
     res.forEach(function (r, k) {
       var l = medidas[k], c = r.caixa, lh = r.size * r.lineHeight, topo = c[1] + c[3] / 2 - lh * (r.lines.length - 1) / 2;
-      var tx = el('text', { 'class': 'tela-texto', 'text-anchor': 'middle', 'dominant-baseline': 'central', fill: cor(l.tinta || (luz(l.fundo) > 128 ? [17, 17, 17] : [255, 255, 255])), 'font-size': r.size });
+      var tx = el('text', { 'class': 'tela-texto', 'data-b': k, 'text-anchor': 'middle', 'dominant-baseline': 'central', fill: cor(l.tinta || (luz(l.fundo) > 128 ? [17, 17, 17] : [255, 255, 255])), 'font-size': r.size });
       tx.style.font = falas[k].css.replace('100px', r.size + 'px');
       tx.setAttribute('stroke', tx.getAttribute('fill')); tx.setAttribute('stroke-width', r.size * 0.035);   // letra de HQ é mais pesada que o negrito da fonte
       r.lines.forEach(function (linha, i) { var sp = el('tspan', { x: c[0] + c[2] / 2, y: topo + i * lh }); sp.textContent = linha; tx.appendChild(sp); });
       camada.appendChild(tx);
     });
-    t.fig.appendChild(camada);
-    return blocos.length;
+    return { svg: camada, n: blocos.length };
   }
   var pincel = document.createElement('canvas').getContext('2d');
   function cor(c) { return 'rgb(' + c.join(',') + ')'; }
@@ -323,14 +198,169 @@
     } catch (erro) { return { motivo: 'não consegui ler a imagem', fundo: fundo }; }
   }
 
+  async function estadoAndroid(nativo) {
+    try { var e = await comPrazo(nativo.estado(), 3000); return 'versão do APK: ' + (e.versao || 'antiga') + '; etapa atual: ' + e.etapa + '\n' + e.trilha; }
+    catch (erro) { return 'o Android não respondeu ao pedido de estado: ' + (erro && erro.message); }
+  }
+  /* O fluxo "um toque traduz o que está à vista". ambiente: avisar(texto), limpar(), fotografar() -> {dados, trechos, s} (null = nada carregado),
+     desenhar(trecho, blocos) -> quantos, idioma() e a ponte nativa TradutorTela. */
+  function criarFluxo(nativo, ambiente) {
+    var ocupado = false, geracao = 0;
+    async function traduzir() {
+      if (ocupado) return;
+      var g = ++geracao, inicio = Date.now(), relogio = 0; ocupado = true;
+      passos.length = 0; zero = inicio; passo('toque no botão');
+      try {
+        await ambiente.limpar(); ambiente.avisar('Traduzindo…');
+        var foto = await ambiente.fotografar();
+        if (!foto) { ambiente.avisar('A página ainda está carregando'); return; }
+        passo('JPEG pronto, ' + Math.round(foto.dados.length / 1024) + ' KB; testando a ponte com o Android');
+        /* resposta imediata (não passa pela fila do OCR): sem ela a chamada não chega ao Java e esperar não adianta */
+        var ola = await comPrazo(nativo.estado(), 3000).catch(function (e) { throw new Error('A ponte com o Android não responde: ' + e.message); });
+        passo('Android respondeu (versão ' + (ola.versao || 'antiga') + '); enviando a imagem');
+        relogio = setInterval(function () {                     // a etapa real do Android na barra, com o tempo
+          comPrazo(nativo.estado(), 3000).then(function (e) { if (relogio && g === geracao) ambiente.avisar(e.etapa + ' (' + Math.round((Date.now() - inicio) / 1000) + ' s)'); },
+            function () { if (relogio && g === geracao) ambiente.avisar('Android não responde (' + Math.round((Date.now() - inicio) / 1000) + ' s)'); });
+        }, 1000);
+        var r = await comPrazo(nativo.traduzir({ imagem: foto.dados, origem: ambiente.idioma() }), 300000);
+        clearInterval(relogio); relogio = 0;
+        passo('resposta: ' + r.lidos + ' bloco(s) lidos, ' + (r.blocos || []).length + ' traduzido(s)');
+        if (g !== geracao) return;
+        var porPagina = new Map(), s = foto.s, n = 0;
+        (r.blocos || []).forEach(function (b) {
+          var p = naPagina({ x: b.x / s, y: b.y / s, w: b.w / s, h: b.h / s }, foto.trechos); if (!p) return;
+          p.texto = b.texto; p.caixaAlta = !!b.caixaAlta;
+          p.linhas = (b.linhas || [[b.x, b.y, b.w, b.h]]).map(function (l) { return { x: (l[0] / s - p.t.esq) * p.t.escala, y: (l[1] / s - p.t.cima) * p.t.escala, w: l[2] / s * p.t.escala, h: l[3] / s * p.t.escala }; }); if (!porPagina.has(p.t)) porPagina.set(p.t, []); porPagina.get(p.t).push(p);
+        });
+        for (var par of porPagina) { if (g !== geracao) return; n += await ambiente.desenhar(par[0], par[1]); }
+        passo('desenhados: ' + n);
+        var tempo = ((Date.now() - inicio) / 1000).toFixed(1).replace('.', ',') + ' s';
+        ambiente.avisar(n ? n + ' trecho(s) em ' + tempo : r.blocos && r.blocos.length ? 'Nada novo: já coberto pela tradução' : r.lidos ? 'Li o texto, mas nada a traduzir' : 'Nenhum texto lido aqui');
+      } catch (e) {
+        passo('ERRO: ' + ((e && e.message) || e));
+        if (g === geracao) ambiente.avisar((e && e.message) || 'Não consegui traduzir.');
+      } finally { clearInterval(relogio); relogio = 0; if (g === geracao) ocupado = false; }
+    }
+    /* limpar, trocar de idioma ou fechar: o que estiver em andamento é descartado e o botão volta a responder */
+    function cancelar() { geracao++; ocupado = false; }
+    return { traduzir: traduzir, cancelar: cancelar };
+  }
+  global.TelaTraducao = { criarFluxo: criarFluxo, montarCamada: montarCamada, estadoAndroid: estadoAndroid, passos: function () { return passos; } };
+
+  var VERSAO = 'diag-3', nativo = ponte(global, 'TradutorTela');
+  var coluna = document.getElementById('coluna'), principal = document.getElementById('paginas');
+  if (!nativo || !coluna || !principal) return;
+
+  
+  var idioma = 'en'; try { idioma = localStorage.getItem('baixador.tela.idioma') || 'en'; } catch (_) {}
+
+  var estilo = document.createElement('style');
+  estilo.textContent = '.tela-svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible;z-index:3}'
+    + '#tela-barra{position:fixed;z-index:19;left:max(12px,env(safe-area-inset-left));bottom:max(12px,env(safe-area-inset-bottom));max-width:70vw;display:flex;gap:8px;align-items:center;padding:6px 10px;border-radius:12px;background:rgba(33,37,44,.94);color:#e7ebf1;font:13px system-ui,sans-serif}'
+    + '#tela-barra button{background:none;border:0;color:inherit;font-size:18px;padding:6px 10px}#tela-barra span{max-width:40vw}#tela-diag{position:fixed;z-index:40;inset:8% 4%;display:flex;flex-direction:column;gap:8px;padding:10px;border-radius:12px;background:#111821;color:#e7ebf1}#tela-diag textarea{flex:1;background:#000;color:#cfe;border:0;font:11px/1.5 monospace}#tela-diag button{padding:10px;border:0;border-radius:8px;background:#2f6fdc;color:#fff}#tela-barra[hidden]{display:none}#tela-barra select{background:#21252c;color:#e7ebf1;border:1px solid #555;border-radius:8px;padding:6px}';
+  document.head.appendChild(estilo);
+
+  var botao = document.createElement('button'); botao.type = 'button'; botao.id = 'tela'; botao.setAttribute('aria-pressed', 'false');
+  botao.title = 'Traduzir esta tela'; botao.setAttribute('aria-label', botao.title);
+  botao.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8V5a1 1 0 011-1h3M16 4h3a1 1 0 011 1v3M20 16v3a1 1 0 01-1 1h-3M8 20H5a1 1 0 01-1-1v-3M8 10h8M12 10v6"/></svg>';
+  coluna.appendChild(botao);
+  var barra = document.createElement('div'); barra.id = 'tela-barra'; barra.hidden = true;
+  barra.innerHTML = '<select aria-label="Idioma do texto a traduzir"><option value="en">Inglês</option><option value="ja">Japonês</option><option value="ko">Coreano</option><option value="zh">Chinês</option></select><span role="status"></span><button type="button" data-a="diag" aria-label="Diagnóstico">ⓘ</button><button type="button" data-a="fechar" aria-label="Fechar a tradução">✕</button>';
+  document.body.appendChild(barra);
+  var escolha = barra.querySelector('select'), aviso = barra.querySelector('span'); escolha.value = idioma;
+
+  /* ---------- diagnóstico: o que aconteceu em cada etapa, para conferir no aparelho (sem texto das obras) ---------- */
+  var rolagem = { quadros: 0, lentos: 0, travados: 0, pior: 0, tarefas: 0, piorTarefa: 0, lista: [] }, ultimoQuadro = 0, ultimaRolagem = 0;
+  function quadro(agora) {
+    var d = agora - ultimoQuadro; ultimoQuadro = agora;
+    rolagem.quadros++; if (d > 34) rolagem.lentos++; if (d > 100) rolagem.travados++; if (d > rolagem.pior) rolagem.pior = d;
+    if (Date.now() - ultimaRolagem < 200) global.requestAnimationFrame(quadro); else ultimoQuadro = 0;
+  }
+  global.addEventListener('scroll', function () {
+    ultimaRolagem = Date.now();
+    if (!ultimoQuadro) { ultimoQuadro = performance.now(); global.requestAnimationFrame(quadro); }
+  }, { passive: true });
+  try {
+    new PerformanceObserver(function (l) { l.getEntries().forEach(function (e) {
+      rolagem.tarefas++; if (e.duration > rolagem.piorTarefa) rolagem.piorTarefa = e.duration;
+      /* quando e se foi rolando: separa o travamento da abertura do travamento da rolagem */
+      rolagem.lista.push(Math.round(e.startTime / 1000) + 's:' + Math.round(e.duration) + 'ms' + (Date.now() - ultimaRolagem < 200 ? ' (rolando)' : '')); if (rolagem.lista.length > 12) rolagem.lista.shift();
+    }); }).observe({ entryTypes: ['longtask'] });
+  } catch (_) {}
+  async function diagnostico() {
+    var nativoDiz = await estadoAndroid(nativo);
+    var imgs = [].slice.call(principal.querySelectorAll('figure img:not(.patch)')), prontas = imgs.filter(function (i) { return i.complete && i.naturalWidth; });
+    var mp = prontas.map(function (i) { return i.naturalWidth * i.naturalHeight / 1e6; });
+    var camada = principal.querySelector('.tela-svg text'), r = camada && camada.getBoundingClientRect();
+    var texto = ['DIAGNÓSTICO ' + VERSAO + '  ' + new Date().toLocaleString('pt-BR'), navigator.userAgent,
+      'ponte: ' + (global.parent !== global && ponte({ parent: global.parent }, 'TradutorTela') ? 'página de fora' : 'própria janela') + '; leitor-app ' + (global.__leitorApp || 'antigo'), '', '--- leitor (JavaScript) ---', passos.join('\n'), '', '--- Android (Java) ---', nativoDiz, '',
+      '--- na tela ---', 'caixas desenhadas: ' + principal.querySelectorAll('.tela-svg text').length + (r ? '; 1ª em x=' + Math.round(r.x) + ' y=' + Math.round(r.y) + ' ' + Math.round(r.width) + 'x' + Math.round(r.height) : ''), '',
+      '--- rolagem (desde que o capítulo abriu) ---', 'quadros ' + rolagem.quadros + '; acima de 34 ms: ' + rolagem.lentos + '; acima de 100 ms: ' + rolagem.travados + '; pior ' + Math.round(rolagem.pior) + ' ms',
+      'tarefas longas ' + rolagem.tarefas + '; pior ' + Math.round(rolagem.piorTarefa) + ' ms', 'últimas (tempo desde a abertura): ' + (rolagem.lista.join(', ') || 'nenhuma'),
+      'imagens ' + prontas.length + '/' + imgs.length + ' carregadas; soma ' + Math.round(mp.reduce(function (a, b) { return a + b; }, 0)) + ' MP; maior ' + (mp.length ? Math.max.apply(null, mp).toFixed(1) : 0) + ' MP',
+      'imagens do notebook: ' + (global.__imagens ? JSON.stringify(global.__imagens) : 'nenhuma (capítulo baixado)')].join('\n');
+    var antigo = document.getElementById('tela-diag'); if (antigo) antigo.remove();
+    var p = document.createElement('div'); p.id = 'tela-diag';
+    p.innerHTML = '<textarea readonly></textarea><button type="button">Copiar</button><button type="button">Fechar</button>';
+    var area = p.querySelector('textarea'), botoes = p.querySelectorAll('button'); area.value = texto;
+    botoes[0].addEventListener('click', function () { area.select(); document.execCommand('copy'); botoes[0].textContent = 'Copiado'; });
+    botoes[1].addEventListener('click', function () { p.remove(); });
+    document.body.appendChild(p);
+  }
+
+  function limpar() { [].forEach.call(principal.querySelectorAll('.tela-svg'), function (n) { n.remove(); }); }
+  function original() { return document.body.classList.contains('original'); }
+
+  /* "Foto" da tela montada com os pixels das próprias páginas: sem botões, sem permissão de captura, uma leitura só (pega balão na emenda). */
+  function fotografar() {
+    var larg = global.innerWidth, alt = global.innerHeight, s = Math.min(global.devicePixelRatio || 1, 1440 / larg);
+    var tela = document.createElement('canvas'); tela.width = Math.round(larg * s); tela.height = Math.round(alt * s);
+    var cx = tela.getContext('2d'), trechos = [];
+    [].forEach.call(principal.querySelectorAll('figure'), function (fig) {
+      var r = fig.getBoundingClientRect(), img = fig.querySelector('img:not(.patch)'), patch = fig.querySelector('img.patch');
+      if (r.bottom <= 0 || r.top >= alt || !r.width || !img || !img.complete || !img.naturalWidth) return;
+      cx.drawImage(img, r.left * s, r.top * s, r.width * s, r.height * s);
+      if (!original() && patch && patch.complete && patch.naturalWidth) cx.drawImage(patch, r.left * s, r.top * s, r.width * s, r.height * s);   // o já apagado não é relido
+      trechos.push({ fig: fig, img: img, topo: Math.max(0, r.top), base: Math.min(alt, r.bottom), esq: r.left, cima: r.top, escala: img.naturalWidth / r.width });
+    });
+    return { tela: tela, trechos: trechos, s: s };
+  }
+
+  /* ---------- lado do leitor da WebView ---------- */
+  var fluxo = criarFluxo(nativo, {
+    limpar: limpar, idioma: function () { return idioma; },
+    avisar: function (t) { aviso.textContent = t; },
+    fotografar: function () {
+      var foto = fotografar();
+      if (!foto.trechos.length) return null;
+      passo('foto ' + foto.tela.width + 'x' + foto.tela.height + ' de ' + foto.trechos.length + ' página(s)');
+      /* toDataURL, não toBlob: o Chromium codifica o toBlob em tempo ocioso e no aparelho isso levou 5,5 s */
+      var dados = foto.tela.toDataURL('image/jpeg', 0.9).split(',')[1]; foto.tela.width = foto.tela.height = 0;
+      if (!dados) throw new Error('Não consegui preparar a imagem.');
+      return { dados: dados, trechos: foto.trechos, s: foto.s };
+    },
+    desenhar: function (t, blocos) {
+      var W = t.img.naturalWidth, projeto = [], tr = t.fig.querySelector('.tr-svg'), remendo = !original() && t.fig.querySelector('img.patch');
+      if (tr && !original()) {
+        var m = tr.viewBox.baseVal, e = W / m.width;
+        projeto = [].map.call(tr.querySelectorAll('text.tr'), function (n) { var c = n.getBBox(); return { x: c.x * e, y: c.y * e, width: c.width * e, height: c.height * e }; });
+      }
+      var c = montarCamada(t.img, remendo, projeto, blocos);
+      if (!c) return 0;
+      t.fig.appendChild(c.svg);
+      return c.n;
+    },
+  });
+  function traduzirTela() { barra.hidden = false; botao.setAttribute('aria-pressed', 'true'); return fluxo.traduzir(); }
+
   botao.addEventListener('click', traduzirTela);
   barra.querySelector('[data-a=diag]').addEventListener('click', diagnostico);
   barra.querySelector('[data-a=fechar]').addEventListener('click', function () {
-    limpar(); ocupado = false; barra.hidden = true; botao.setAttribute('aria-pressed', 'false'); nativo.liberar().catch(function () {});
+    fluxo.cancelar(); limpar(); barra.hidden = true; botao.setAttribute('aria-pressed', 'false'); nativo.liberar().catch(function () {});
   });
   escolha.addEventListener('change', function () {
     idioma = escolha.value; try { localStorage.setItem('baixador.tela.idioma', idioma); } catch (_) {}
     traduzirTela();
   });
-  var ver = document.getElementById('idioma'); if (ver) ver.addEventListener('click', limpar);
+  var ver = document.getElementById('idioma'); if (ver) ver.addEventListener('click', function () { fluxo.cancelar(); limpar(); });
 })(typeof window !== 'undefined' ? window : globalThis);

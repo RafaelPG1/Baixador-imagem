@@ -1625,7 +1625,10 @@
   document.addEventListener('click', function (ev) {
     if (ev.defaultPrevented || ev.button > 0 || ev.metaKey || ev.ctrlKey) return;
     var a = ev.target.closest && ev.target.closest('a[href^="leitor.html"]'); if (!a) return;
-    ev.preventDefault(); abrirLeitor(a.getAttribute('href'));
+    ev.preventDefault();
+    var href = a.getAttribute('href'), id = new URLSearchParams(href.split('?')[1]).get('c');
+    if (!window.LeitorNativo) return abrirLeitor(href);                          // navegador
+    window.LeitorNativo.abrir(id).then(function (abriu) { if (!abriu) abrirLeitor(href); });   // não baixado ou formato antigo
   }, true);
   window.addEventListener('message', function (ev) {
     if (ev.origin !== location.origin || !ev.data || ev.data.baixador !== 'sair-do-leitor') return;
