@@ -147,6 +147,9 @@ public final class Cofre {
         }
     }
 
+    /** Caminho de um arquivo do capítulo, para leitura direta (nomes validados: nada sai da biblioteca). */
+    public File caminho(String pasta, String nome) throws IOException { return arquivo(pasta(pasta), nome); }
+
     public void apagar(String pasta) throws IOException { remover(pasta(pasta)); }
 
     public void apagarTudo() {

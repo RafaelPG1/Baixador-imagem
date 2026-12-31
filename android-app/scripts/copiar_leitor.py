@@ -26,6 +26,13 @@ def main() -> None:
     html = trocar(html, '<script src="/estatico/sincronia.js"></script>', '<script src="sincronia.js"></script>')
     html = trocar(html, '<script src="/estatico/leitor.js"></script>', '<script src="diag-scroll.js"></script>\n<script src="armazenamento.js"></script>\n<script src="leitor-app.js"></script>\n<script src="leitor.js"></script>\n<script src="tela.js"></script>')
     (DESTINO / "leitor.html").write_text(html, encoding="utf-8")
+    # O leitor nativo desenha as falas com o MESMO código: o trecho de desenho do leitor.js vira um módulo à parte.
+    js = (ORIGEM / "leitor.js").read_text(encoding="utf-8")
+    ini, fim = "  var NS = 'http://www.w3.org/2000/svg';", "  // O encaixe é da IMAGEM inteira"
+    if js.count(ini) != 1 or js.count(fim) != 1:
+        sys.exit("ERRO: o leitor da web mudou; não achei o trecho de desenho das falas (leitor.js).")
+    (DESTINO / "desenho.js").write_text("/* Gerado por scripts/copiar_leitor.py a partir de web/leitor/leitor.js: não edite. */\n(function () {\n  'use strict';\n" + js[js.index(ini):js.index(fim)] +
+                                        "  window.Desenho = { elSvg: elSvg, medidorDa: medidorDa, textoDaFala: textoDaFala, escrever: escrever, estiloDa: estiloDa };\n})();\n", encoding="utf-8")
     for nome in ("layout.js", "leitor.js", "leitor.css"):
         (DESTINO / nome).write_text((ORIGEM / nome).read_text(encoding="utf-8"), encoding="utf-8")
     (DESTINO / "sincronia.js").write_text((RAIZ / "web" / "compartilhado" / "sincronia.js").read_text(encoding="utf-8"), encoding="utf-8")   # histórico/sincronia: o app.js e o celular usam o mesmo
