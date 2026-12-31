@@ -32,8 +32,8 @@
       var imagens = cap.dados.imagens;
       var sessao = (await nativo.abrir({ titulo: cap.rotulo || cap.id })).sessao;
       for (var i = 0; i < imagens.length; i++) {                     // uma por vez: não enche a memória em capítulo grande
-        var item = await pedido(db.transaction('imgs').objectStore('imgs').get(id + '|' + imagens[i].arq));
-        await nativo.pagina({ sessao: sessao, total: imagens.length, base64: item ? await base64(item.blob) : '' });   // sem arquivo: conta como falha
+        var blob = await window.Armazem.blobDe(id, imagens[i].arq).catch(function () { return null; });
+        await nativo.pagina({ sessao: sessao, total: imagens.length, base64: blob ? await base64(blob) : '' });   // sem arquivo: conta como falha
       }
       await nativo.mostrar({ sessao: sessao });
     } catch (e) {

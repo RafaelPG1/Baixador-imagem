@@ -157,7 +157,8 @@
   function urlDaImagem(v) {                                          // v = /__ler/l/<rel>/<arq>  ou  /__ler/o/ler/<…>/<arq>
     if (v.indexOf(PREF + 'l/') === 0) {
       var p = v.slice((PREF + 'l/').length).split('/'), rel = decodeURIComponent(p[0]), arq = decodeURIComponent(p.slice(1).join('/'));
-      return obter('imgs', rel + '|' + arq).then(function (r) { if (!r) throw new Error('imagem local ausente'); return URL.createObjectURL(r.blob); });
+      var guardada = window.Armazem ? window.Armazem.blobDe(rel, arq) : obter('imgs', rel + '|' + arq).then(function (r) { return r && r.blob; });
+      return guardada.then(function (b) { if (!b) throw new Error('imagem local ausente'); return URL.createObjectURL(b); });
     }
     var caminho = v.slice((PREF + 'o').length);                      // /ler/<…> como o notebook entende
     return imagemDoNotebook(caminho).then(function (b) { return URL.createObjectURL(b); });

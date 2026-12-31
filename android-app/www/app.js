@@ -27,7 +27,6 @@
 
   /* ---------------- banco local (obras baixadas) ---------------- */
   var _bd = null;
-  try { indexedDB.deleteDatabase('baixador-traducao'); } catch (_) {}   // banco do protótipo de tradução de capítulo, removido
   function bd() {
     if (!_bd) _bd = new Promise(function (ok, err) {
       var r = indexedDB.open('baixador-leitor', 1);
@@ -41,11 +40,7 @@
   async function todos(loja, faixa) { var d = await bd(); return pedido(d.transaction(loja).objectStore(loja).getAll(faixa)); }
   async function obter(loja, chave) { var d = await bd(); return pedido(d.transaction(loja).objectStore(loja).get(chave)); }
   var faixaCap = function (id) { return IDBKeyRange.bound(id + '|', id + '|￿'); };
-  async function apagarCapitulo(id) {
-    var d = await bd(), t = d.transaction(['caps', 'imgs'], 'readwrite');
-    t.objectStore('imgs').delete(faixaCap(id)); t.objectStore('caps').delete(id);
-    await concluida(t);
-  }
+  function apagarCapitulo(id) { return window.Armazem.apagarCapitulo(id); }        // registro, imagens no banco e arquivos
   async function limparObrasVazias() {
     var caps = await todos('caps'), obras = await todos('obras'), usadas = {};
     caps.forEach(function (c) { usadas[c.obra] = 1; });
@@ -78,16 +73,27 @@
         if (z.tem(c.dir + '/img/' + im.arq)) pares.push({ chave: c.id + '|' + im.arq, blob: await z.blob(c.dir + '/img/' + im.arq, tipoDe(im.arq)) });
         if (im.patch && z.tem(c.dir + '/limpeza/' + im.patch)) pares.push({ chave: c.id + '|limpeza/' + im.patch, blob: await z.blob(c.dir + '/limpeza/' + im.patch, 'image/png') });   // texto original apagado
       }
-      var d = await bd(), t = d.transaction(['caps', 'imgs', 'obras'], 'readwrite');
-      t.objectStore('imgs').delete(faixaCap(c.id));
-      pares.forEach(function (p) { t.objectStore('imgs').put(p); });
-      t.objectStore('caps').put({
+      var registro = {
         id: c.id, obra: nomeObra, rotulo: c.rotulo, numero: c.numero, titulo: c.titulo, paginas: dados.imagens.length, traduzido: !!c.traduzido,
         dados: { titulo: dados.titulo, imagens: dados.imagens }, importado: Date.now(),
+      };
+      await window.Armazem.travar(async function () {
+        var antigo = await obter('caps', c.id), novo = null;
+        if (window.Armazem.ativo()) {                       // arquivos conferidos ANTES de trocar o registro; a versão anterior só sai depois
+          novo = await window.Armazem.gravar(registro, pares.map(function (p) { return { nome: p.chave.slice(c.id.length + 1), ler: async function () { return p.blob; } }; }));
+          Object.assign(registro, novo);
+        }
+        try {
+          var d = await bd(), t = d.transaction(['caps', 'imgs', 'obras'], 'readwrite');
+          t.objectStore('imgs').delete(faixaCap(c.id));
+          if (!novo) pares.forEach(function (p) { t.objectStore('imgs').put(p); });
+          t.objectStore('caps').put(registro);
+          var atual = await pedido(t.objectStore('obras').get(nomeObra));
+          t.objectStore('obras').put({ nome: nomeObra, capa: capas[nomeObra] || (atual && atual.capa) || null });
+          await concluida(t);
+        } catch (e) { if (novo) await window.Armazem.descartar(novo.pasta); throw e; }
+        if (antigo) await window.Armazem.descartar(antigo.pasta);
       });
-      var atual = await pedido(t.objectStore('obras').get(nomeObra));
-      t.objectStore('obras').put({ nome: nomeObra, capa: capas[nomeObra] || (atual && atual.capa) || null });
-      await concluida(t);
       n++;
     }
     return n;
@@ -648,7 +654,10 @@
   lote = lerLote();
   if (lote && lote.estado === 'rodando') { lote.estado = 'pausado'; lote.motivo = 'Interrompido (o app foi fechado). Toque em Retomar para continuar.'; salvarLote(); }   // recuperação: o que já ficou no celular conta; o resto segue pendente
   async function espaco() {
-    try { var e = await navigator.storage.estimate(), cs = await todos('caps'); return { uso: e.usage || 0, livre: (e.quota || 0) - (e.usage || 0), paginas: cs.reduce(function (n, c) { return n + (c.paginas || 0); }, 0) }; } catch (_) { return null; }
+    try {
+      var e = await navigator.storage.estimate(), cs = await todos('caps'), a = await window.Armazem.info();   // a: os arquivos, que o navegador não conta
+      return { uso: (e.usage || 0) + (a ? a.usado : 0), livre: a ? a.livre : (e.quota || 0) - (e.usage || 0), paginas: cs.reduce(function (n, c) { return n + (c.paginas || 0); }, 0) };
+    } catch (_) { return null; }
   }
   var ESPACO_MINIMO = 30e6;
   function textoLote() { var r = LOTE.resumo(lote); return 'Traduções offline · ' + (r.ok + r.erro) + ' de ' + r.total; }
@@ -657,6 +666,7 @@
   async function copiaValida(c) {
     if (!c) return false;
     if (!c.paginas) return true;                               // registro antigo sem contagem: não dá para provar o contrário
+    if (c.pasta) return window.Armazem.completo(c);
     var d = await bd(), chaves = await pedido(d.transaction('imgs').objectStore('imgs').getAllKeys(faixaCap(c.id)));
     return chaves.filter(function (k) { return String(k).indexOf('|limpeza/') < 0; }).length >= c.paginas;
   }
@@ -1342,7 +1352,11 @@
     var vArq = el('a', 'btn', 'Ver arquivos salvos'); vArq.href = '#/arquivos'; bArq.append(vArq);
     var bArm = el('section', 'bloco'); bArm.append(blocoTit('dados', 'Armazenamento'));
     var uso = el('p', 'nota', 'Calculando…'); bArm.append(uso);
-    try { var e = navigator.storage && navigator.storage.estimate ? await navigator.storage.estimate() : null; uso.textContent = e ? 'Em uso pelo app: ' + mb(e.usage) + '.' : 'O sistema não informa o uso.'; } catch (_) { uso.textContent = 'O sistema não informa o uso.'; }
+    try {
+      var e = navigator.storage && navigator.storage.estimate ? await navigator.storage.estimate() : null, a = await window.Armazem.info();
+      uso.textContent = e ? 'Em uso pelo app: ' + mb((e.usage || 0) + (a ? a.usado : 0)) + '.' + (a ? ' Livre no aparelho: ' + mb(a.livre) + '.' : '') : 'O sistema não informa o uso.';
+    } catch (_) { uso.textContent = 'O sistema não informa o uso.'; }
+    if (window.Armazem.ativo()) bArm.append(await blocoMigracao());
 
     var bComp = el('section', 'bloco'); bComp.append(blocoTit('imagem', 'Qualidade dos downloads'));
     var cb = el('input'); cb.type = 'checkbox'; cb.checked = lembrar('compacto') === '1'; cb.addEventListener('change', function () { guardar('compacto', cb.checked ? '1' : '0'); });
@@ -1355,8 +1369,7 @@
     var apagar = el('button', 'btn perigo', 'Apagar todas as baixadas'); apagar.type = 'button';
     apagar.addEventListener('click', async function () {
       if (!(await Dialogo.confirmar('O notebook não é afetado.', { titulo: 'Apagar TODAS as obras baixadas deste celular?', ok: 'Apagar tudo', perigo: true }))) return;
-      var d = await bd(), t = d.transaction(['obras', 'caps', 'imgs'], 'readwrite');
-      ['obras', 'caps', 'imgs'].forEach(function (n) { t.objectStore(n).clear(); }); await concluida(t); aviso('Tudo apagado.'); rotear();
+      window.Armazem.parar(); await window.Armazem.apagarTudo(); aviso('Tudo apagado.'); rotear();
     });
     l2.append(imp, apagar); bDados.append(el('p', 'nota', 'Os ZIPs salvos em Download/Baixador não são apagados por aqui.'), l2);
 
@@ -1538,6 +1551,22 @@
     desenhar(null); ciclo();
   }
 
+  /* Passa os capítulos já baixados do banco do navegador para arquivos do app. Pode parar e continuar depois. */
+  async function blocoMigracao() {
+    var caixa = el('div', 'migracao'), texto = el('p', 'nota'), bt = el('button', 'btn'); bt.type = 'button'; texto.setAttribute('role', 'status'); caixa.append(texto, bt);
+    var A = window.Armazem, faltam = (await A.pendentes()).length;
+    function pintar(s) {
+      var falhas = s.falhas ? ' ' + s.falhas + ' não foram movidos e seguem como estavam: ' + s.erro + '.' : s.erro && !s.rodando ? ' Parou: ' + s.erro + '.' : '';
+      texto.textContent = s.rodando ? 'Movendo para arquivos: ' + s.feitos + ' de ' + s.total + '. Mantenha o app aberto.' + falhas
+        : faltam ? faltam + (faltam === 1 ? ' capítulo ainda está' : ' capítulos ainda estão') + ' no formato antigo.' + falhas : 'Todos os capítulos estão em arquivos do app.';
+      bt.textContent = s.rodando ? 'Parar' : 'Mover para arquivos'; bt.hidden = !s.rodando && !faltam;
+    }
+    A.aoMudar(async function (s) { if (!s.rodando) faltam = (await A.pendentes()).length; pintar(s); });
+    bt.addEventListener('click', function () { if (A.estado().rodando) A.parar(); else A.migrar(); });
+    pintar(A.estado());
+    return caixa;
+  }
+
   /* ---------------- rotas ---------------- */
   async function rotear() {
     var eu = ++rotaAtual; sair();
@@ -1630,4 +1659,5 @@
   document.addEventListener('visibilitychange', function () { if (!document.hidden) recuperar(); });
   desenharBarra();
   restaurarCfg().then(rotear, rotear);
+  window.Armazem.limparOrfas().catch(function () {});   // pastas que sobraram de um app fechado no meio de uma troca
 })();
