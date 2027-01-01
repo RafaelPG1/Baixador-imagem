@@ -1,8 +1,8 @@
 package com.baixador.salvar;
 
-/** Contas do zoom do leitor nativo (Java puro), com os mesmos limites do web/leitor/leitor.js. */
+/** Contas do zoom do leitor nativo (Java puro). O mínimo é a largura da tela: a página nunca deixa borda dos lados. */
 public final class Zoom {
-    public static final float MINIMO = 0.25f, MAXIMO = 4f;
+    public static final float MINIMO = 1f, MAXIMO = 4f;
 
     private Zoom() {}
 

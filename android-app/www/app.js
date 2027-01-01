@@ -1391,7 +1391,17 @@
     var SZi = plugin('SalvarZip');
     if (SZi && SZi.infoApp) { var linhaApp = el('p', 'nota', ''); bSobre.append(linhaApp); SZi.infoApp().then(function (i) { linhaApp.textContent = 'Pacote ' + i.pacote + ' · versionCode ' + i.versionCode + ' · chave de assinatura ' + (i.assinatura || 'desconhecida') + '.'; }, function () {}); }
     bSobre.append(el('p', 'nota', 'Fora de casa: deixe o Tailscale ligado no celular e o notebook ligado, conectado e sem suspender.'));
-    if (vivo(eu)) tela.append(bConexao, blocoAtualizacao(), bPriv, bArq, bArm, bComp, bDados, bSobre);
+    var bLeitor = null;
+    if (window.Armazem.ativo()) {                                              // só no aplicativo: no navegador há um leitor só
+      bLeitor = el('section', 'bloco'); bLeitor.append(blocoTit('livro', 'Leitor padrão'));
+      [['nativo', ' Nativo (padrão)'], ['webview', ' WebView (leitor antigo)']].forEach(function (op) {
+        var r = el('input'); r.type = 'radio'; r.name = 'leitor'; r.value = op[0]; r.checked = (lembrar('leitor') === 'webview') === (op[0] === 'webview');
+        r.addEventListener('change', function () { guardar('leitor', op[0]); });
+        var l = el('label', 'linha'); l.append(r, document.createTextNode(op[1])); bLeitor.append(l);
+      });
+      bLeitor.append(el('p', 'nota', 'Capítulos que o nativo não lê (não baixados ou no formato antigo) continuam abrindo no WebView.'));
+    }
+    if (vivo(eu)) tela.append.apply(tela, [bConexao, blocoAtualizacao(), bLeitor, bPriv, bArq, bArm, bComp, bDados, bSobre].filter(Boolean));
   }
 
   /* ---------------- tarefas: comandos para o notebook ----------------
@@ -1627,7 +1637,7 @@
     var a = ev.target.closest && ev.target.closest('a[href^="leitor.html"]'); if (!a) return;
     ev.preventDefault();
     var href = a.getAttribute('href'), id = new URLSearchParams(href.split('?')[1]).get('c');
-    if (!window.LeitorNativo) return abrirLeitor(href);                          // navegador
+    if (!window.LeitorNativo || lembrar('leitor') === 'webview') return abrirLeitor(href);   // navegador, ou leitor antigo escolhido nos Ajustes
     window.LeitorNativo.abrir(id).then(function (abriu) { if (!abriu) abrirLeitor(href); });   // não baixado ou formato antigo
   }, true);
   window.addEventListener('message', function (ev) {

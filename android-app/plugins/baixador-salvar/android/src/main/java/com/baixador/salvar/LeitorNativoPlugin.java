@@ -4,6 +4,7 @@ import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
+import android.text.InputType;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.BitmapRegionDecoder;
@@ -22,7 +23,10 @@ import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowManager;
+import android.view.inputmethod.EditorInfo;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -100,7 +104,7 @@ public class LeitorNativoPlugin extends Plugin {
 
     // thread da tela
     private FrameLayout tela;
-    private LinearLayout pilula, coluna, barraTela;
+    private LinearLayout pilula, coluna, barraTela, pilulaPagina;
     private ScrollView painel;
     private TextView aviso, numeroCap, bolha, avisoTela;
     private Button escolhaIdioma;
@@ -108,6 +112,8 @@ public class LeitorNativoPlugin extends Plugin {
     private Vistas.Palco palco;
     private RecyclerView lista;
     private Barra progresso;
+    private TextView numeroPagina;
+    private boolean mexeu;   // já rolou ou pulou: voltar ao alto também é posição a guardar
     private OnBackPressedCallback voltar;
     private ExecutorService decodificadores;
     private LruCache<String, Vistas.Conteudo> cache;
@@ -570,6 +576,7 @@ public class LeitorNativoPlugin extends Plugin {
         controles = sim;
         pilula.setVisibility(sim ? View.VISIBLE : View.GONE);
         coluna.setVisibility(sim ? View.VISIBLE : View.GONE);
+        pilulaPagina.setVisibility(sim ? View.VISIBLE : View.GONE);
         if (!sim) painel.setVisibility(View.GONE);
     }
 
@@ -641,6 +648,7 @@ public class LeitorNativoPlugin extends Plugin {
             @Override
             public void onScrollStateChanged(RecyclerView rv, int estado) {
                 medirQuadros(estado != RecyclerView.SCROLL_STATE_IDLE);
+                if (estado == RecyclerView.SCROLL_STATE_DRAGGING) mexeu = true;
                 if (estado == RecyclerView.SCROLL_STATE_IDLE) avisarPosicao();
             }
 
@@ -649,12 +657,6 @@ public class LeitorNativoPlugin extends Plugin {
         });
         // Dois toques com a página parada mostram os controles, como no leitor atual.
         final GestureDetector toques = new GestureDetector(getContext(), new GestureDetector.SimpleOnGestureListener() {
-            @Override
-            public boolean onSingleTapUp(MotionEvent e) {
-                if (e.getX() < dp(20)) progresso.abrir(true);   // como no leitor atual: um toque na beirada abre; arrastar ali só rola
-                return false;
-            }
-
             @Override
             public boolean onDoubleTap(MotionEvent e) {
                 mostrarControles(!controles);
@@ -700,6 +702,18 @@ public class LeitorNativoPlugin extends Plugin {
         pilula.addView(numeroCap);
         proximo = icone(Vistas.PROXIMO, "Próximo capítulo", pilula, v -> navegar(idProximo));
 
+        pilulaPagina = caixa(LinearLayout.HORIZONTAL, 4);
+        icone(Vistas.SUBIR, "Página anterior", pilulaPagina, v -> pularPagina(-1));
+        numeroPagina = texto(14);
+        numeroPagina.setGravity(Gravity.CENTER);
+        numeroPagina.setMinWidth(dp(76));
+        numeroPagina.setMinHeight(dp(44));
+        numeroPagina.setContentDescription("Ir para uma página");
+        numeroPagina.setOnClickListener(v -> pedirPagina());
+        pilulaPagina.addView(numeroPagina);
+        icone(Vistas.DESCER, "Próxima página", pilulaPagina, v -> pularPagina(1));
+        mexeu = false;
+
         coluna = caixa(LinearLayout.VERTICAL, 6);
         icone(Vistas.CASA, "Voltar para a biblioteca", coluna, v -> sair("casa"));
         icone(Vistas.LIVRO, "Página da obra", coluna, v -> sair("obra"));
@@ -730,9 +744,10 @@ public class LeitorNativoPlugin extends Plugin {
 
         corpo.addView(palco, new FrameLayout.LayoutParams(-1, -1));
         corpo.addView(aviso, new FrameLayout.LayoutParams(-1, -1));
-        corpo.addView(progresso, new FrameLayout.LayoutParams(dp(20), -1, Gravity.START));
+        corpo.addView(progresso, new FrameLayout.LayoutParams(dp(28), -1, Gravity.START));
         corpo.addView(bolha, new FrameLayout.LayoutParams(-2, -2, Gravity.START | Gravity.TOP));
         corpo.addView(pilula, no(-2, -2, Gravity.TOP | Gravity.END, 0, dp(10), dp(10), 0));
+        corpo.addView(pilulaPagina, no(-2, -2, Gravity.BOTTOM | Gravity.END, 0, 0, dp(76), dp(80)));
         corpo.addView(coluna, no(-2, -2, Gravity.TOP | Gravity.END, 0, dp(72), dp(10), 0));
         corpo.addView(painel, no(dp(280), -2, Gravity.TOP | Gravity.END, 0, dp(72), dp(76), 0));
         corpo.addView(barraTela, no(-2, -2, Gravity.BOTTOM | Gravity.START, dp(12), 0, dp(12), dp(12)));
@@ -786,9 +801,52 @@ public class LeitorNativoPlugin extends Plugin {
         lista.post(() -> { atualizarBarra(); avisarPosicao(); });
     }
 
+    /* ---------- ir para uma página ---------- */
+
+    private void irParaPagina(int i) {
+        if (adaptador == null || i < 0 || i >= adaptador.layout.topos.length) return;
+        mexeu = true;
+        lista.stopScroll();   // o embalo da rolagem não leva a página embora
+        irPara(adaptador.layout.topos[i]);
+    }
+
+    private void pularPagina(int sentido) {
+        if (adaptador == null || adaptador.layout.topos.length == 0) return;
+        irParaPagina(adaptador.layout.paginaVizinha(Math.max(0, rolagem()), sentido));
+    }
+
+    private void pedirPagina() {
+        if (adaptador == null || adaptador.layout.topos.length == 0) return;
+        final int n = adaptador.layout.topos.length, minha = sessao;
+        final EditText campo = new EditText(getActivity());
+        campo.setInputType(InputType.TYPE_CLASS_NUMBER);
+        campo.setHint("1 a " + n);
+        campo.setSingleLine(true);
+        campo.setImeOptions(EditorInfo.IME_ACTION_GO);
+        final AlertDialog dialogo = new AlertDialog.Builder(getActivity(), android.R.style.Theme_Material_Dialog_Alert)
+                .setTitle("Ir para a página")
+                .setView(campo)
+                .setNegativeButton("Cancelar", null)
+                .setPositiveButton("Ir", null)
+                .create();
+        final Runnable ir = () -> {
+            int p;
+            try { p = Integer.parseInt(campo.getText().toString().trim()); }
+            catch (NumberFormatException e) { p = 0; }
+            if (p < 1 || p > n) { campo.setError("Digite de 1 a " + n); return; }
+            dialogo.dismiss();
+            if (minha == sessao) irParaPagina(p - 1);
+        };
+        campo.setOnEditorActionListener((v, acao, tecla) -> { ir.run(); return true; });
+        dialogo.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE);
+        dialogo.show();
+        dialogo.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> ir.run());   // número inválido não fecha
+        campo.requestFocus();
+    }
+
     private void avisarPosicao() {
         int y = rolagem();
-        if (y < 0 || (y == 0)) return;   // abrir sem rolar não grava nada
+        if (y < 0 || (y == 0 && !mexeu)) return;   // abrir sem rolar não grava nada
         LayoutLeitura.Posicao p = adaptador.layout.posicao(y, lista.getHeight());
         JSObject o = evento("posicao");
         o.put("p", p.p);
@@ -809,7 +867,9 @@ public class LeitorNativoPlugin extends Plugin {
     private void atualizarBarra() {
         int y = rolagem();
         if (y < 0) return;
-        progresso.atual(adaptador.layout.posicao(y, lista.getHeight()).p, adaptador.layout.topos.length);
+        int p = adaptador.layout.posicao(y, lista.getHeight()).p, n = adaptador.layout.topos.length;
+        progresso.atual(p, n);
+        numeroPagina.setText(p + " / " + n);
     }
 
     private void navegar(String id) {
@@ -928,22 +988,28 @@ public class LeitorNativoPlugin extends Plugin {
             }
         }
 
+        /* Tocar ou arrastar vale mesmo com a barra fina: antes ela só respondia depois de um toque rápido nos primeiros
+           20dp, e qualquer arrasto ali era tratado como rolagem. */
         @Override
         public boolean onTouchEvent(MotionEvent e) {
-            if (adaptador == null || n <= 0 || !aberta) return false;   // fechada: o toque segue para a lista
+            if (adaptador == null || n <= 0) return false;
             int acao = e.getActionMasked();
-            boolean tocando = acao == MotionEvent.ACTION_DOWN || acao == MotionEvent.ACTION_MOVE;
-            if (acao == MotionEvent.ACTION_DOWN) getParent().requestDisallowInterceptTouchEvent(true);
-            if (tocando) {
-                int k = Math.max(0, Math.min(n - 1, (int) (e.getY() / getHeight() * n)));
+            if (acao == MotionEvent.ACTION_DOWN) {
+                getParent().requestDisallowInterceptTouchEvent(true);
+                lista.stopScroll();
+                mexeu = true;
+                abrir(true);
+            }
+            if (acao == MotionEvent.ACTION_DOWN || acao == MotionEvent.ACTION_MOVE) {
+                int k = adaptador.layout.paginaDaBarra(e.getY(), getHeight());
                 ((LinearLayoutManager) lista.getLayoutManager()).scrollToPositionWithOffset(adaptador.layout.primeiraFaixa[k], 0);
                 atual(k + 1, n);
                 bolha.setText((k + 1) + " / " + n);
-                bolha.setTranslationX(dp(26));
+                bolha.setTranslationX(dp(30));
                 bolha.setTranslationY(Math.max(0, Math.min(getHeight() - dp(30), e.getY() - dp(15))));
                 bolha.setVisibility(View.VISIBLE);
-            } else {
-                lista.post(() -> avisarPosicao());
+            } else if (acao == MotionEvent.ACTION_UP || acao == MotionEvent.ACTION_CANCEL) {
+                lista.post(() -> { atualizarBarra(); avisarPosicao(); });   // só o ponto final vale (arrastar pelo fim não marca lido)
             }
             invalidate();
             return true;

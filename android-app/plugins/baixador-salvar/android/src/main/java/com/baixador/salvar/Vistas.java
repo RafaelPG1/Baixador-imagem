@@ -128,6 +128,7 @@ final class Vistas {
 
     /* Os mesmos desenhos dos botões de web/leitor/leitor.html e de tela.js (viewBox 24x24; arcos com as bandeiras separadas). */
     static final String ANTERIOR = "M15 6l-6 6 6 6", PROXIMO = "M9 6l6 6-6 6",
+            SUBIR = "M6 15l6-6 6 6", DESCER = "M6 9l6 6 6-6",
             CASA = "M3 11l9-8 9 8M5 10v10h5v-6h4v6h5V10",
             LIVRO = "M2 5c3-1 6-1 10 1 4-2 7-2 10-1v14c-3-1-6-1-10 1-4-2-7-2-10-1zM12 6v14",
             LISTA = "M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01",
