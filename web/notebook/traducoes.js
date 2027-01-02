@@ -48,31 +48,12 @@
   /* Contagem tirada da própria lista (o que se vê): o número do motor não inclui quem espera a IA, e dava "0/2" com 3 capítulos. */
   const contar = (itens) => itens.reduce((n, i) => { const k = {pronto: 'prontos', aguardando: 'exportar', fila: 'fila', traduzindo: 'fila', falhou: 'problema', cancelado: 'problema', interrompido: 'problema'}[i.estado]; if (k) n[k]++; return n; }, {prontos: 0, exportar: 0, fila: 0, problema: 0});
   const porNome = (a, b) => a.nome.localeCompare(b.nome, 'pt-BR', {numeric: true});
-  /* ordem pelo número: a fila diz "Cap 121" e o que vem do disco "Capítulo 120", então pelo nome o 120 ia parar no fim */
-  const numeroCap = (i) => { const m = [...i.nome.matchAll(/Cap(?:ítulo|\.)?\s*(\d+(?:\.\d+)?)/gi)].pop(); return m ? Number(m[1]) : Infinity; };
-  const porCapitulo = (a, b) => (numeroCap(a) - numeroCap(b)) || porNome(a, b);
-
-  /* Capítulos exportáveis do cartão: perguntados ao servidor como a janela faz (no máximo a cada 3,5 s). Até a 1ª resposta vale a fila. */
-  const prontosIA = new Map();                                     // obra → {rels, quando}
-  function paraExportar(itens) {
-    const fila = itens.filter((i) => i.rel && i.estado === 'aguardando').map((i) => i.rel);
-    const f = typeof achar === 'function' ? itens.map((i) => i.rel && achar(i.rel)).find(Boolean) : null;
-    if (!f || !window.WebIA?.exportaveis) return fila;
-    const nome = f.obra.nome, c = prontosIA.get(nome) || {rels: null, quando: 0};
-    prontosIA.set(nome, c);
-    if (visivel() && !c.pedindo && Date.now() - c.quando > 5000) {       // um pedido por vez: biblioteca lenta não acumula consultas
-      c.pedindo = true;
-      window.WebIA.exportaveis(nome).then((r) => { c.rels = r; }, () => { c.rels = null; }).finally(() => { c.pedindo = false; c.quando = Date.now(); });
-    }
-    return c.rels || fila;
-  }
 
   /* cartão de uma obra: identificação, situação, progresso e controles só dela */
   function cartaoObra(o, itensDaObra) {
     const ativa = o.estado === 'executando', li = document.createElement('li'); li.className = 'tr-obra'; li.dataset.obra = o.obra;
-    itensDaObra = itensDaObra.slice().sort(porCapitulo); itensDaObra.agrupado = true;
-    const n = contar(itensDaObra), total = itensDaObra.length, espera = paraExportar(itensDaObra);
-    n.exportar = espera.length;
+    itensDaObra = itensDaObra.slice().sort(porNome); itensDaObra.agrupado = true;
+    const n = contar(itensDaObra), total = itensDaObra.length;
     const cab = document.createElement('div'); cab.className = 'tr-obra-cab';
     const nome = document.createElement('strong'); nome.className = 'nome'; nome.textContent = o.obra; nome.title = o.obra;
     const parados = itensDaObra.filter((i) => ['interrompido', 'cancelado', 'falhou'].includes(i.estado) && i.rel).length;
@@ -87,9 +68,10 @@
     cab.append(nome, chip);
     const botoes = document.createElement('span'); botoes.className = 'tr-obra-acoes';
     const botao = (rot, titulo, fn, principal) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'btn pequeno' + (principal ? ' principal' : ''); b.textContent = rot; b.title = titulo; b.addEventListener('click', fn); botoes.append(b); };
+    const espera = itensDaObra.filter((i) => i.rel && i.estado === 'aguardando');
     if (espera.length) botao(`Exportar / importar (${espera.length})`, 'Abre os textos prontos desta obra e a área para colar a tradução', () => {
-      const f = typeof achar === 'function' ? achar(espera[0]) : null;
-      if (f) WebIA.abrir(f.obra, new Set(espera)); else aviso('Abra a obra na Biblioteca → Mais ações → Glossário e revisão.');
+      const f = typeof achar === 'function' ? achar(espera[0].rel) : null;
+      if (f) WebIA.abrir(f.obra, new Set(espera.map((i) => i.rel))); else aviso('Abra a obra na Biblioteca → Mais ações → Glossário e revisão.');
     }, true);
     if (ativa) botao(o.cancelando ? 'Cancelando…' : 'Cancelar obra', `Cancela só a tradução de “${o.obra}”; as outras obras continuam`, async () => { await acao('/api/traducao/cancelar', {obra: o.obra}, () => 'Cancelando só esta obra…'); sondar(); });
     if (!ativa && parados) botao('Retomar obra', `Volta à fila só os capítulos parados de “${o.obra}”`, async () => { try { await chamar('/api/traducao/retomar-paradas', {obra: o.obra}); document.dispatchEvent(new CustomEvent('traducao-iniciada')); } catch (x) { aviso(x.message); } sondar(); }, !espera.length);
@@ -125,14 +107,8 @@
     chip.className = 'au-selo ' + (ativo ? 'ativo' : e.estado === 'concluido' ? 'ok' : e.estado === 'erro' ? (e.erro === 'Tradução cancelada.' ? 'aviso' : 'erro') : '');
     if (travada || (!ativo && retomaveis)) chip.className = 'au-selo aviso';
     chip.textContent = travada ? `Parada (sem andamento há ${Math.round(e.sem_andamento / 60)} min)` : !ativo && retomaveis ? `Parada (${retomaveis} capítulo${retomaveis > 1 ? 's' : ''} para retomar)` : ativo ? (e.cancelando ? 'Cancelando…' : 'Em andamento') : e.estado === 'concluido' ? 'Concluída' : e.estado === 'erro' ? (e.erro === 'Tradução cancelada.' ? 'Cancelada' : 'Com erro') : 'Nenhuma tradução';
-    // capítulos preparados em outra sessão vêm do disco sem faixa: entram no cartão da obra deles (ou num cartão só deles)
-    const obraDe = (i) => i.obra || (i.rel || '').split('/')[0];
-    const obras = (e.obras || []).slice();
-    itens.forEach((i) => { if (i.rel && !obras.some((o) => (i.faixa ? o.faixa === i.faixa : o.obra === obraDe(i)))) obras.push({obra: obraDe(i), estado: 'ocioso'}); });
-    const grupos = e.obras ? obras.map((o) => [o, itens.filter((i) => (i.faixa ? i.faixa === o.faixa : obraDe(i) === o.obra))]).filter(([, l]) => l.length) : [];
-    const exportar = new Set(grupos.length ? grupos.flatMap(([, l]) => paraExportar(l)) : itens.filter((i) => i.rel && i.estado === 'aguardando').map((i) => i.rel));
-    const nEsp = exportar.size;
-    $('tr-exportar-varias').hidden = new Set([...exportar].map((r) => r.split('/')[0])).size < 2;   // com uma obra só, o botão do cartão basta
+    const nEsp = contar(itens).exportar;
+    $('tr-exportar-varias').hidden = new Set(itens.filter((i) => i.rel && i.estado === 'aguardando').map((i) => i.rel.split('/')[0])).size < 2;   // com uma obra só, o botão do cartão basta
     $('tr-exportar-varias').textContent = `Exportar várias obras (${nEsp} capítulos)`;
     if (!algo) return;
     const dep = e.dependencias || {pronto: true};
@@ -150,7 +126,6 @@
     $('tr-barra-in').style.width = pct + '%';
     const fim = e.fim || e.agora, dec = Math.max(0, fim - e.inicio);
     const n = contar(itens);
-    n.exportar = nEsp;
     const partes = [`${pct}%`, `${n.prontos} de ${itens.length} capítulo(s) traduzido(s)`, n.exportar && `${n.exportar} para exportar`, ativo && e.inicio && `decorrido ${hms(dec)}`].filter(Boolean);   // sem início conhecido não há tempo decorrido
     if (ativo && e.eta != null) partes.push(`faltam cerca de ${hms(e.eta)} (estimativa pelos capítulos anteriores)`);      // histórico real; não é horário garantido
     else if (ativo && e.inicio && feitas > 0 && total > feitas) partes.push(`faltam cerca de ${hms(dec * (total - feitas) / feitas)} (estimativa)`);
@@ -159,6 +134,11 @@
     $('tr-numeros').textContent = partes.join(' · ');
 
     const ul = $('tr-fila');
+    // capítulos preparados em outra sessão vêm do disco sem faixa: entram no cartão da obra deles (ou num cartão só deles)
+    const obraDe = (i) => i.obra || (i.rel || '').split('/')[0];
+    const obras = (e.obras || []).slice();
+    itens.forEach((i) => { if (i.rel && !obras.some((o) => (i.faixa ? o.faixa === i.faixa : o.obra === obraDe(i)))) obras.push({obra: obraDe(i), estado: 'ocioso'}); });
+    const grupos = e.obras ? obras.map((o) => [o, itens.filter((i) => (i.faixa ? i.faixa === o.faixa : obraDe(i) === o.obra))]).filter(([, l]) => l.length) : [];
     ul.className = 'tr-fila' + (grupos.length ? ' tr-obras' : '');
     ul.replaceChildren(...(grupos.length ? grupos.map(([o, l]) => cartaoObra(o, l)) : itens.map((i) => linhaItem(i, ativo, itens))));   // sem `obras` (servidor antigo): lista simples como antes
     const r = e.resumo;

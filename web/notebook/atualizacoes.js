@@ -87,7 +87,6 @@ function linhaObra(o) {
   if (e.erro) selo.title = e.erro;
   const meta = e.hora ? dataHora(e.hora) : '';
   const info = el('div', 'au-info'); info.append(selo); if (meta) info.append(el('span', 'suave', meta));
-  if (o.ultimo_baixado) info.append(el('span', 'suave au-ultimo', 'Último baixado: Cap. ' + o.ultimo_baixado));
   const acoes = el('div', 'au-acoes'), link = linkDaObra(o);
   if (link) acoes.append(link);
   const atualizar = botaoPequeno('Atualizar', () => iniciarAtualizacao([o.nome])); atualizar.setAttribute('aria-label', 'Atualizar só ' + o.nome);
@@ -102,7 +101,7 @@ let atObrasAss = '';
 function desenharObras() {
   if (!atDados) return;
   const obras = [...atDados.obras].sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));   // a mesma ordem da fila do servidor
-  const ass = JSON.stringify(obras.map((o) => { const e = estadoDaObra(o), b = obraDaBiblioteca(o.nome); return [o.nome, o.url, o.ligada, o.ultimo_baixado, e.rotulo, e.hora, e.erro, b ? b.capa_v || 1 : 0]; }));
+  const ass = JSON.stringify(obras.map((o) => { const e = estadoDaObra(o), b = obraDaBiblioteca(o.nome); return [o.nome, o.url, o.ligada, e.rotulo, e.hora, e.erro, b ? b.capa_v || 1 : 0]; }));
   if (ass === atObrasAss) return;
   atObrasAss = ass;
   $('at-qtd').textContent = `(${atDados.obras.filter((o) => o.ligada).length} de ${atDados.obras.length} ligadas)`;
@@ -207,9 +206,6 @@ function desenharResultado(g) {
   const total = novas.reduce((n, r) => n + r.novos, 0);
   const [titulo, detalhe] = textoDoResultado(g, total, erros.length, res.length);
   const cab = el('div', 'au-res-cab'); cab.append(el('h3', null, titulo), el('p', 'suave', detalhe));
-  if (!g.rodando) cab.append(botaoPequeno('Limpar', async () => {
-    try { await chamar('/api/atualizacao-geral/limpar', {}); carregarAtualizacoes(); } catch (e) { aviso(e.message); }
-  }, 'btn pequeno au-limpar'));
   const partes = [cab];
   if (novas.length) { const grade = el('div', 'au-res-capas'); grade.append(...novas.map(obraComNovos)); partes.push(grade); }
   if (erros.length) { const lista = el('div', 'au-res-erros'); lista.append(...erros.map((r) => obraComProblema(r, !!g.rodando))); partes.push(lista); }

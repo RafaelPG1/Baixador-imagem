@@ -268,12 +268,6 @@ figure.mini .abaixo { display: block; width: 100%; border: 0; border-top: 1px so
 /* painel "Tradução" da biblioteca */
 .trad-grupo { margin: 0; padding: 0; border: 0; display: grid; gap: 8px; min-width: 0; }
 .trad-grupo legend { padding: 0; margin-bottom: 6px; font-weight: 700; font-size: 13px; color: var(--suave); }
-.trad-todas { justify-self: start; padding: 8px 14px; border-radius: 8px; background: var(--acento); color: var(--acento-texto); font-weight: 600; font-size: 13px; }
-.trad-motor-det { display: block; }
-.trad-motor-det summary { cursor: pointer; font-size: 13px; color: var(--suave); }
-.trad-motor-det[open] summary { margin-bottom: 8px; }
-.trad-motor-det summary::after { content: ' ▾'; }
-.trad-motor-det[open] summary::after { content: ' ▴'; }
 .trad-motores { display: grid; gap: 6px; }
 .trad-motor { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--borda); border-radius: 10px; cursor: pointer; transition: border-color .15s, background .15s; }
 .trad-motor:hover { background: var(--realce); }
@@ -679,7 +673,6 @@ figure.mini .abaixo { display: block; width: 100%; border: 0; border-top: 1px so
 /* resultado da atualização geral: total em destaque, capas das obras que ganharam capítulo, o resto resumido */
 .au-res { display: grid; gap: 20px; padding: 22px; border: 1px solid var(--borda); border-radius: 18px; background: var(--painel); }
 .au-res-cab { display: grid; gap: 2px; }
-.au-res-cab .au-limpar { justify-self: start; margin-top: 6px; }
 .au-res-cab h3 { font-size: 1.45rem; letter-spacing: -.015em; }
 .au-res-cab p { font-size: .9rem; }
 .au-res-capas { display: grid; grid-template-columns: repeat(auto-fill, minmax(136px, 1fr)); gap: 18px 16px; }
@@ -821,10 +814,3 @@ figure.mini .abaixo { display: block; width: 100%; border: 0; border-top: 1px so
 .webia-mais > .marcar { display: flex; flex-wrap: wrap; }
 .webia-mais > textarea { margin-bottom: 8px; }
 .tr-obra > .nota.num { display: block; margin: 0 0 8px; }
-
-/* capítulos da janela "IA na web": grade compacta, número em cima e situação embaixo */
-.webia-lista.webia-grade { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 6px; padding: 6px; align-content: start; }
-.webia-grade .webia-cap { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0 10px; align-content: center; padding: 6px 10px; border: 1px solid var(--borda); border-radius: var(--raio); }
-.webia-grade .webia-cap input { grid-row: 1 / 3; align-self: center; width: 20px; height: 20px; }
-.webia-grade .webia-cap .est { font-size: .76rem; line-height: 1.3; overflow-wrap: anywhere; }
-.webia-grade > .vazio { grid-column: 1 / -1; margin: 6px; }

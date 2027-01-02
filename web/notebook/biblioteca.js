@@ -5,7 +5,7 @@ const corDe = (o) => String(o.cor);
 const urlCapa = (o) => rota('/api/capa', `&p=${encodeURIComponent(o.pasta)}&v=${o.capa_v}`);
 function urlDaObra(nome) { const p = new URLSearchParams(location.search); if (nome) p.set('obra', nome); else p.delete('obra'); return `${location.pathname}?${p}#biblioteca`; }
 let modoSel = null;                                  // seleção de capítulos (exportar, retraduzir, excluir): {sel:Set, de, ate}
-function abrirObra(nome) { obraAberta = nome; escolhido = null; modoSel = null; filtroCap = ''; history.pushState(null, '', urlDaObra(nome)); desenhar(); window.scrollTo(0, 0); }
+function abrirObra(nome) { escopoTrad = 'obra'; obraAberta = nome; escolhido = null; modoSel = null; filtroCap = ''; history.pushState(null, '', urlDaObra(nome)); desenhar(); window.scrollTo(0, 0); }
 window.addEventListener('popstate', () => { obraAberta = new URLSearchParams(location.search).get('obra'); escolhido = null; modoSel = null; filtroCap = ''; desenhar(); });
 
 function el(tag, classe, texto) { const e = document.createElement(tag); if (classe) e.className = classe; if (texto != null) e.textContent = texto; return e; }
@@ -455,12 +455,14 @@ async function cancelarCapitulo(rel) {
 }
 /* Capítulos por rodada: um número só, lembrado neste navegador (vazio = todos). O painel "Tradução" mostra ao vivo o que o botão vai fazer. */
 const limiteRodada = () => { const n = parseInt(lerPref('bib-limite'), 10); return n > 0 ? n : 0; };
+let escopoTrad = 'obra';                                         // com uma obra aberta: só ela ou a biblioteca toda
+const escopoObra = () => !!(obraAberta && escopoTrad === 'obra');
 function definirLimite(n) {
   n = parseInt(n, 10);
   gravarPref('bib-limite', n > 0 ? String(Math.min(n, 10000)) : '');
   document.dispatchEvent(new CustomEvent('limite-rodada'));
 }
-function pendentesDoEscopo() { return pendentesDe(bib.obras.filter((o) => !obraAberta || o.nome === obraAberta)); }
+function pendentesDoEscopo() { return pendentesDe(bib.obras.filter((o) => !escopoObra() || o.nome === obraAberta)); }
 function pendentesDe(obras) {                                    // mesma regra do servidor: sem tradução e fora da fila, do mais antigo ao mais novo
   const web = motorComTextos();
   return obras
@@ -481,9 +483,8 @@ function reposicionarTrad() {
 function atualizarPainelTrad() {
   atualizarBotaoTodas();
   const web = motorComTextos(), google = (Motor.atual || {}).motor === 'google', lim = limiteRodada(), lista = pendentesDoEscopo(), n = lista.length, vai = lim ? Math.min(lim, n) : n;
-  $('trad-todas').hidden = !!obraAberta;                       // dentro da obra o botão é só dela: nada de "toda a biblioteca"
-  $('trad-motor-nome').textContent = (MOTOR_TXT[(Motor.atual || {}).motor] || [''])[0];
-  $('trad-qtd-grupo').hidden = n <= 1;                          // um só pendente: não há quantidade para escolher
+  $('trad-escopo-grupo').hidden = !obraAberta;
+  document.querySelectorAll('#trad-escopo button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.v === (escopoObra() ? 'obra' : 'tudo'))));
   const c = $('bib-limite'); if (document.activeElement !== c) c.value = lim || '';
   document.querySelectorAll('#trad-atalhos button').forEach((b) => b.setAttribute('aria-pressed', String(String(lim || '') === b.dataset.v)));
   $('bib-limite-menos').disabled = lim <= 1;
@@ -508,6 +509,7 @@ function campoLimite() {
   $('bib-limite-menos').addEventListener('click', () => definirLimite(Math.max(1, (limiteRodada() || pendentesDoEscopo().length) - 1)));
   $('bib-limite-mais').addEventListener('click', () => definirLimite((limiteRodada() || 0) + 1));
   $('trad-atalhos').addEventListener('click', (ev) => { const b = ev.target.closest('button'); if (b) definirLimite(b.dataset.v); });
+  $('trad-escopo').addEventListener('click', (ev) => { const b = ev.target.closest('button'); if (b) { escopoTrad = b.dataset.v; atualizarPainelTrad(); } });
   document.addEventListener('limite-rodada', atualizarPainelTrad);
 }
 async function traduzir(alvo) {
@@ -537,11 +539,9 @@ async function sondarTraducao() {
   prontosVistos = e.prontos;
   tradRodando = rodando;
 }
-$('trad-pendentes').addEventListener('click', () => { fecharMenu(false); traduzir({lote: 'pendentes', ...(obraAberta ? {obra: obraAberta} : {})}); });
+$('trad-pendentes').addEventListener('click', () => { fecharMenu(false); traduzir({lote: 'pendentes', ...(escopoObra() ? {obra: obraAberta} : {})}); });
 campoLimite();
-// na obra o motor vem recolhido (o que importa é a quantidade); só ao clicar, para a sondagem não fechar o que a pessoa abriu
-$('bib-tr-btn').addEventListener('click', () => { $('trad-motor-det').open = !obraAberta; atualizarPainelTrad(); });
-$('trad-motor-det').addEventListener('toggle', reposicionarTrad);
+$('bib-tr-btn').addEventListener('click', () => { if (!obraAberta) escopoTrad = 'obra'; atualizarPainelTrad(); });
 /* ---- motor de tradução (o mesmo da aba Traduções; a escolha é sempre explícita) */
 const motorComTextos = () => ['web', 'google'].includes((Motor.atual || {}).motor);   // motores que preparam os textos e esperam a tradução (o servidor trata os dois do mesmo jeito)
 const MOTOR_TXT = {google: ['Google Tradutor', 'Automático pelo navegador (abre uma janela). Sem API nem chave.'], local: ['TranslateGemma', 'Roda no seu notebook (Ollama). Grátis, mas mais lento.'], mymemory: ['MyMemory', 'Na nuvem, grátis. Tradução literal, qualidade básica.'], web: ['IA na web', 'Manual: você copia os textos, traduz no ChatGPT, Gemini ou Claude e importa de volta.']};
