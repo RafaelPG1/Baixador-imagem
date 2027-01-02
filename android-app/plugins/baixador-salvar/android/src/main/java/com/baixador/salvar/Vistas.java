@@ -48,15 +48,30 @@ final class Vistas {
         private final RectF destino = new RectF();
         Conteudo conteudo;
         boolean soPagina;   // "foto" para a tradução de tela: sem os textos, que não são para reler
+        private boolean falhou;   // não abriu nem nas novas tentativas: mostra o convite para tocar
 
         FaixaView(Context c) { super(c); }
 
-        void mostrar(Conteudo novo) { conteudo = novo; invalidate(); }
+        void mostrar(Conteudo novo) { conteudo = novo; falhou = false; setOnClickListener(null); setClickable(false); invalidate(); }
+
+        void falhar(OnClickListener tentar) { falhou = true; setOnClickListener(tentar); invalidate(); }
 
         @Override
         protected void onDraw(Canvas c) {
             Conteudo k = conteudo;
-            if (k == null) return;
+            if (k == null) {
+                if (!falhou) return;
+                float d = getResources().getDisplayMetrics().density;
+                Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+                p.setColor(Color.rgb(154, 168, 186));
+                p.setTextAlign(Paint.Align.CENTER);
+                p.setTextSize(15 * d);
+                float meio = Math.min(getHeight() / 2f, 160 * d);
+                c.drawText("A página não abriu.", getWidth() / 2f, meio, p);
+                p.setColor(Color.rgb(90, 162, 255));
+                c.drawText("Toque para tentar de novo", getWidth() / 2f, meio + 28 * d, p);
+                return;
+            }
             float w = getWidth();
             destino.set(0, 0, w, getHeight());
             c.drawBitmap(k.pagina, null, destino, filtro);
@@ -74,13 +89,17 @@ final class Vistas {
         void zoom(float z, float x, float y);   // o ponto (x, y) da área fica parado
         void arrastar(float dx, float dy);      // dy só depois de uma pinça (antes dela a lista rola sozinha)
         void soltouPinca();
+        boolean noTopo();                        // dá para puxar para atualizar
+        void puxando(boolean visivel, boolean solte);
+        void puxou();
     }
 
     /** Recebe os dois dedos antes da lista; com um dedo, acompanha o arrasto de lado sem tirar a rolagem dela. */
     static final class Palco extends FrameLayout {
         private final Gestos gestos;
         private boolean pinca;
-        private float distancia, zoomInicial, x, y;
+        private float distancia, zoomInicial, x, y, x0, y0;
+        private boolean puxavel;
 
         Palco(Context c, Gestos gestos) { super(c); this.gestos = gestos; }
 
@@ -90,9 +109,10 @@ final class Vistas {
         @Override
         public boolean dispatchTouchEvent(MotionEvent e) {
             int acao = e.getActionMasked();
-            if (acao == MotionEvent.ACTION_DOWN) pinca = false;
+            if (acao == MotionEvent.ACTION_DOWN) { pinca = false; x0 = e.getX(); y0 = e.getY(); puxavel = gestos.noTopo(); }
             if (!pinca) {
                 if (acao == MotionEvent.ACTION_POINTER_DOWN && e.getPointerCount() == 2) {
+                    gestos.puxando(false, false); puxavel = false;
                     pinca = true; distancia = Math.max(1, distancia(e)); zoomInicial = gestos.zoom();
                     if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
                     MotionEvent cancela = MotionEvent.obtain(e);
@@ -103,14 +123,23 @@ final class Vistas {
                 }
                 if (acao == MotionEvent.ACTION_MOVE && e.getPointerCount() == 1) gestos.arrastar(e.getX() - x, 0);
                 x = e.getX(); y = e.getY();
-                super.dispatchTouchEvent(e);
+                if (puxavel) {
+                    float min = 96 * getResources().getDisplayMetrics().density, dx = x - x0, dy = y - y0;
+                    boolean fim = acao == MotionEvent.ACTION_UP || acao == MotionEvent.ACTION_CANCEL;
+                    gestos.puxando(!fim && Zoom.puxou(dx, dy, min / 3), Zoom.puxou(dx, dy, min));
+                    if (acao == MotionEvent.ACTION_UP && Zoom.puxou(dx, dy, min)) gestos.puxou();
+                }
+                MotionEvent rapido = MotionEvent.obtain(e);
+                rapido.offsetLocation(0, Zoom.ampliarArrasto(y0, e.getY()) - e.getY());
+                super.dispatchTouchEvent(rapido);
+                rapido.recycle();
                 return true;
             }
             if (acao == MotionEvent.ACTION_MOVE) {
                 if (e.getPointerCount() >= 2) {
                     if (distancia > 0) gestos.zoom(Zoom.limitar(zoomInicial * distancia(e) / distancia), (e.getX(0) + e.getX(1)) / 2, (e.getY(0) + e.getY(1)) / 2);
                 } else {   // sobrou um dedo: continua arrastando
-                    gestos.arrastar(e.getX() - x, e.getY() - y);
+                    gestos.arrastar(e.getX() - x, (e.getY() - y) * Zoom.GANHO);
                     x = e.getX(); y = e.getY();
                 }
             } else if (acao == MotionEvent.ACTION_POINTER_UP && e.getPointerCount() == 2) {
@@ -128,7 +157,6 @@ final class Vistas {
 
     /* Os mesmos desenhos dos botões de web/leitor/leitor.html e de tela.js (viewBox 24x24; arcos com as bandeiras separadas). */
     static final String ANTERIOR = "M15 6l-6 6 6 6", PROXIMO = "M9 6l6 6-6 6",
-            SUBIR = "M6 15l6-6 6 6", DESCER = "M6 9l6 6 6-6",
             CASA = "M3 11l9-8 9 8M5 10v10h5v-6h4v6h5V10",
             LIVRO = "M2 5c3-1 6-1 10 1 4-2 7-2 10-1v14c-3-1-6-1-10 1-4-2-7-2-10-1zM12 6v14",
             LISTA = "M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01",

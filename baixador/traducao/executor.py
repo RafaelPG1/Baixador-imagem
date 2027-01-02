@@ -187,21 +187,6 @@ def _ja_traduzido(pasta: Path) -> bool:
     return isinstance(d, dict) and bool(d.get("formato")) and int((d.get("counts") or {}).get("erro", 1) or 0) == 0
 
 
-def _com_traducao(pasta: Path) -> bool:
-    """Todas as falas já têm tradução importada: só falta aplicar."""
-    from baixador.traducao import web_ia
-
-    textos = web_ia.ler_textos(pasta)
-    return bool(textos and textos["unidades"]) and len(web_ia.ler_importadas(pasta, textos)) == len(textos["unidades"])
-
-
-def _ordem_capitulo(pasta: Path) -> tuple:
-    from baixador.biblioteca import organizacao
-
-    d = organizacao.descrever_capitulo(pasta)
-    return organizacao.chave_ordem(d["numero"], d["titulo"])
-
-
 class TarefaTraducao:
     """Uma tradução (um ou vários capítulos, em sequência) por vez, em thread própria, com andamento para a interface."""
 
@@ -239,6 +224,9 @@ class TarefaTraducao:
         self.vaga: Optional[Any] = None          # semáforo compartilhado: só N capítulos rodam o Node ao mesmo tempo, somando todas as obras
         self.ao_salvar: Optional[Any] = None     # callback(): a fila mudou; quem junta as tarefas é quem grava o arquivo
         self.ao_registrar: Optional[Any] = None  # callback(mensagem): linha de log para o log geral
+        self._ceder = threading.Event()          # pausar a preparação em andamento: há tradução pronta esperando
+        self.urgentes: set = set()               # filas com tradução pronta esperando vaga (compartilhado entre as obras)
+        self.pedir_vaga: Optional[Any] = None    # callback(): pede que uma preparação de outra obra libere a vaga
 
     # -- início
     def iniciar(self, pasta: Path, cfg: Optional[Dict[str, Any]] = None) -> None:
@@ -290,6 +278,7 @@ class TarefaTraducao:
         `importado`: a tradução chegou, então quem está "aguardando" volta à fila e fura a preparação dos demais (prio).
         Sem `importado` (preparar), quem já está preparado ("aguardando") ou na fila não entra de novo. Devolve quantos entraram na fila."""
         n = 0
+        pastas = list(pastas)
         for p in map(Path, pastas):
             rel = self._rel(p)
             k = next((k for k in range(len(self.itens) - 1, -1, -1) if self.itens[k]["rel"] == rel and self.itens[k]["estado"] != "refeito"), None)
@@ -322,6 +311,19 @@ class TarefaTraducao:
             n += 1
         return n
 
+    def pausar_preparacao(self) -> bool:
+        """Interrompe o capítulo que está só sendo preparado (motor web/Google). Ele volta à fila; as etapas prontas ficam no disco."""
+        with self._lock:
+            if self.estado != "executando" or self._cfg.get("motor") != "web" or self._ceder.is_set() or not any(
+                    it["estado"] == "traduzindo" and not it.get("prio") for it in self.itens):
+                return False
+            self._ceder.set()
+            return True
+
+    def _ha_pronta_na_fila(self) -> bool:
+        with self._lock:
+            return any(it["estado"] == "fila" and it.get("prio") for it in self.itens)
+
     def _arrancar(self, cfg: Dict[str, Any]) -> None:
         """(sob a trava, sem tarefa rodando) Começa a thread sobre os itens que já estão na lista, sem recriá-la."""
         vivos = [it for it in self.itens if not it.get("oculto") and it["estado"] not in ("cancelado", "refeito")]
@@ -346,6 +348,8 @@ class TarefaTraducao:
                 if self._assinatura(self._cfg) != ("web", google) or self._fechada or self._parar.is_set():
                     raise RuntimeError("Já existe uma tradução em andamento.")
                 self._colocar_web(pastas, importado)
+                if importado:
+                    self.pausar_preparacao()
                 self._salvar_fila()
                 return len(pastas)
             if self._colocar_web(pastas, importado):
@@ -433,8 +437,7 @@ class TarefaTraducao:
     def _instantaneo_da_fila(self) -> str:
         pend = []
         for it in self.itens:
-            google = it["estado"] == "aguardando" and bool(self._cfg.get("google"))   # preparado, esperando o Google: a fila dele é só em memória
-            if it.get("oculto") or (not google and it["estado"] not in ("fila", "traduzindo", "interrompido", "falhou") and not (it["estado"] == "cancelado" and it.get("parada"))):
+            if it.get("oculto") or (it["estado"] not in ("fila", "traduzindo", "interrompido", "falhou") and not (it["estado"] == "cancelado" and it.get("parada"))):
                 continue
             r = {"rel": it["rel"]}
             if it["estado"] == "falhou":
@@ -744,8 +747,7 @@ class TarefaTraducao:
                     if not fila:                                   # a lista pode crescer (nova tentativa): fecha sob a trava
                         self._fechada = True
                         break
-                    # quem já tem tradução (lida do disco: "prio" se perde ao retomar) vai antes; no empate, o capítulo de menor número
-                    indice = min(fila, key=lambda k: (not (self.itens[k].get("prio") or (cfg["motor"] == "web" and _com_traducao(pastas[k]))), _ordem_capitulo(pastas[k]), k))
+                    indice = min(fila, key=lambda k: (not self.itens[k].get("prio"), k))   # tradução importada (prio) antes da preparação dos demais
                 pasta = pastas[indice]
                 if self._parar.is_set():
                     raise ErroTraducao("Tradução cancelada.")
@@ -761,10 +763,14 @@ class TarefaTraducao:
                     self._liberar_pronto(pasta)
                     continue
                 if self.vaga is not None and not self._esperar_vaga(indice):
-                    continue                                       # cancelado da fila enquanto esperava a vez
+                    continue                                       # cancelado da fila (ou tradução pronta chegou) enquanto esperava a vez
                 try:
+                    with self._lock:
+                        if not self.itens[indice].get("prio") and self._ha_pronta_na_fila():
+                            continue
+                        self._ceder.clear()
+                        self._item(indice, estado="traduzindo", etapa="Preparando")
                     self._registrar(f"== {pasta.name} ==")
-                    self._item(indice, estado="traduzindo", etapa="Preparando")
                     t0 = time.time()
                     desfecho, dados = self._capitulo(indice, pasta, env)
                 finally:
@@ -772,6 +778,11 @@ class TarefaTraducao:
                         self.vaga.release()
                 if desfecho in ("pronto", "aguardando"):
                     self._registrar_duracao(cfg["motor"], time.time() - t0)
+                if desfecho == "cedeu":
+                    self._ceder.clear()
+                    self._registrar(f"{pasta.name}: preparação pausada para processar primeiro as traduções prontas; continua depois.")
+                    self._item(indice, estado="fila", etapa="Pausado: traduções prontas primeiro", feitas=0)
+                    continue
                 if desfecho == "cancelado":
                     if self._parar.is_set():
                         raise ErroTraducao("Tradução cancelada.")
@@ -845,14 +856,25 @@ class TarefaTraducao:
     def _esperar_vaga(self, indice: int) -> bool:
         """Com várias obras traduzindo, só `vaga` capítulos usam o tradutor ao mesmo tempo (memória e Ollama não aguentam todos). Espera a vez
         mostrando isso no item. True = vaga em mãos (quem chamou libera); False = o capítulo foi cancelado na espera (nada a liberar)."""
-        if not self.vaga.acquire(blocking=False):
-            self._item(indice, etapa="Aguardando vaga (outra obra está sendo traduzida)")
-            while not self.vaga.acquire(timeout=0.3):
-                if self._parar.is_set():
+        prio = bool(self.itens[indice].get("prio"))
+        avisou = False
+        try:
+            # quem só vai preparar deixa a vaga para quem já tem tradução pronta
+            while not ((prio or not self.urgentes) and self.vaga.acquire(blocking=False)):
+                if not avisou:
+                    avisou = True
+                    self._item(indice, etapa="Aguardando vaga (outra obra está sendo traduzida)")
+                if prio:
+                    self.urgentes.add(self)
+                    if self.pedir_vaga is not None:
+                        self.pedir_vaga()
+                if self._parar.wait(0.3):
                     raise ErroTraducao("Tradução cancelada.")
                 with self._lock:
-                    if indice in self._pulados:
+                    if indice in self._pulados or (not prio and self._ha_pronta_na_fila()):
                         return False
+        finally:
+            self.urgentes.discard(self)
         with self._lock:
             if indice in self._pulados or self._parar.is_set():
                 self.vaga.release()
@@ -878,7 +900,7 @@ class TarefaTraducao:
 
         def vigiar() -> None:                                 # cancelar = encerrar o Node; o que já foi feito fica no disco
             while not fim.wait(0.2):
-                if self._parar.is_set() or self._parar_item.is_set():
+                if self._parar.is_set() or self._parar_item.is_set() or self._ceder.is_set():
                     _matar(proc)
                     return
 
@@ -917,6 +939,8 @@ class TarefaTraducao:
                 proc.stdout.close()
         if self._parar.is_set() or self._parar_item.is_set():
             return "cancelado", {}
+        if self._ceder.is_set() and proc.returncode != 0:       # se já tinha terminado, o resultado vale
+            return "cedeu", {}
         if proc.returncode == 0 and aguardando is not None and erro_evento is None:
             return "aguardando", aguardando
         if proc.returncode == 0 and (pronto or erro_evento is None):

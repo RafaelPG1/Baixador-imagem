@@ -75,20 +75,6 @@ public final class LayoutLeitura {
         return h <= 0 ? 0 : Math.max(0, Math.min(n - 1, (int) (y / h * n)));
     }
 
-    /** Página (0..n-1) que está no alto da área visível (1 px de folga do arredondamento). */
-    public int paginaNoTopo(int rolagem) {
-        int i = 0;
-        while (i + 1 < topos.length && topos[i + 1] <= rolagem + 1) i++;
-        return i;
-    }
-
-    /** Para onde vão os botões de subir (-1) e descer (+1). Subir no meio de uma página volta primeiro ao começo dela. */
-    public int paginaVizinha(int rolagem, int sentido) {
-        int i = paginaNoTopo(rolagem);
-        if (sentido < 0 && rolagem > topos[i] + 1) return i;
-        return Math.max(0, Math.min(topos.length - 1, i + sentido));
-    }
-
     /** Faixa que contém a coordenada y da coluna. */
     public int faixaEm(int y) {
         int a = 0, b = faixas.size() - 1;

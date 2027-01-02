@@ -791,6 +791,15 @@ class SessaoManual:
         self.execucao = 0
         self.pasta: Optional[Path] = None
         self.salvando = False
+        self.concluidos = 0              # downloads principais que chegaram ao fim (é o que libera a fila "Baixar depois")
+        self.sobra_do_auto = False       # navegador que o automático concluído deixou aberto: a fila pode fechar
+        self._salvou_manual = False      # modo manual: salvou algo nesta sessão; conclui quando o navegador fechar
+
+    def _concluir_manual(self) -> None:
+        with self._lock:
+            if self._salvou_manual and not self.automatico_ativo:
+                self._salvou_manual = False
+                self.concluidos += 1
 
     # ------------------------------------------------------------ estado e log
 
@@ -860,6 +869,7 @@ class SessaoManual:
             self.log = []
             self.aviso = ""
             self.lista_manual = True             # o automático desliga logo abaixo
+            self.sobra_do_auto = self._salvou_manual = False
             self.colecao.limpar(reiniciar_numeracao=True)
             self.pasta = None                    # novo site: o capítulo anterior não conta como "em andamento"
             self.pagina_info = {"titulo": "", "url": ""}   # nada da aba/endereço anterior
@@ -883,6 +893,7 @@ class SessaoManual:
         if modo not in MODOS_BUSCA:
             raise ValueError("Modo de busca desconhecido.")
         with self._lock:
+            self.sobra_do_auto = False
             if self.estado == "procurando":
                 raise RuntimeError("Já existe uma busca em andamento.")
             if self.estado != "aguardando":
@@ -1478,6 +1489,7 @@ class SessaoManual:
         modo: str = "rapido", pular_primeiro: bool = False,
     ) -> None:
         manter_aberto = False
+        feitos: List[str] = []                              # capítulos tratados (baixados, já existentes ou o de partida)
         energia_ = energia.acordado()
         energia_.__enter__()                                # a continuação automática dura horas: o notebook não suspende
         try:
@@ -1493,7 +1505,6 @@ class SessaoManual:
 
             organizar = dict(organizar) if organizar is not None else None
             visitados: set = set()
-            feitos: List[str] = []                  # capítulos tratados (baixados, já existentes ou o de partida)
             baixados: List[str] = []                # só os que foram realmente baixados agora
             pastas_feitas: List[Path] = []
             ultimo = ""
@@ -1592,6 +1603,9 @@ class SessaoManual:
         finally:
             energia_.__exit__(None, None, None)
             with self._lock:
+                if feitos and not self._fechar.is_set() and not self._parar_auto.is_set():   # chegou ao fim sem a pessoa mandar parar
+                    self.concluidos += 1
+                    self.sobra_do_auto = manter_aberto
                 self.automatico_ativo = False
                 self.continuar_ativo = False
             self._baixar_capas_pendentes()                  # a capa fica para o fim: não segura o download dos capítulos
@@ -1628,6 +1642,7 @@ class SessaoManual:
     def proximo_capitulo(self) -> None:
         """Enfileira a tentativa de passar para o próximo capítulo (o navegador precisa estar aguardando)."""
         with self._lock:
+            self.sobra_do_auto = False
             if self.estado == "procurando":
                 raise RuntimeError("Espere a busca terminar (ou cancele) antes de passar o capítulo.")
             if self.estado != "aguardando":
@@ -1723,6 +1738,8 @@ class SessaoManual:
                 self._registrar(f"Salva: {nome}")
             for url, motivo in falhas:
                 self._registrar(f"Não salva: {url} — {motivo}")
+            if salvos and not self.automatico_ativo:
+                self._salvou_manual = True
             if ja:
                 self._registrar(f"{ja} imagem(ns) marcada(s) já tinha(m) sido salva(s) e foi(ram) ignorada(s).")
             return {
@@ -1733,7 +1750,10 @@ class SessaoManual:
             energia_.__exit__(None, None, None)
             with self._lock:
                 self.salvando = False
+                navegando = self.estado in ESTADOS_ATIVOS
             self._salvando.release()
+            if not navegando:
+                self._concluir_manual()
 
     def salvando_neste_destino(self, destino: Path) -> bool:
         """True se este capítulo já está sendo salvo em partes nesta lista (vários "Baixar marcadas" no mesmo capítulo é normal)."""
@@ -1867,6 +1887,7 @@ class SessaoManual:
                 self._abas_proprias.clear()
             if capturador is not None:                   # o Playwright síncrono só aceita chamadas da thread que o criou: fechar aqui, nunca em outra thread
                 capturador.fechar()                      # (em outra thread o erro era engolido e o Chrome ficava aberto)
+            self._concluir_manual()
 
     def _laco(self, capturador: Capturador, contexto, respostas: Dict[str, Any], rede: Dict[str, Any]) -> None:
         from playwright.sync_api import Error as ErroPlaywright

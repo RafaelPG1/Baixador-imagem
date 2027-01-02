@@ -15,6 +15,9 @@ public class ZoomTeste {
             float d = Zoom.deslocamento(tela, col, (r.nextFloat() - 0.5f) * 20000);
             ok(d <= 0 && d + col >= tela, "borda à mostra: tela " + tela + " coluna " + col + " deslocamento " + d);
         }
+        ok(Zoom.ampliarArrasto(500, 400) == 500 - 100 * Zoom.GANHO && Zoom.ampliarArrasto(500, 500) == 500, "um dedo: anda mais, sem salto no toque");
+        ok(Zoom.puxou(10, 100, 96) && !Zoom.puxou(0, 95, 96) && !Zoom.puxou(60, 100, 96) && !Zoom.puxou(0, -200, 96), "puxar para atualizar");
+        ok(Zoom.esperaNovaTentativa(1) == 500 && Zoom.esperaNovaTentativa(2) == 2000 && Zoom.esperaNovaTentativa(3) == -1, "duas novas tentativas e desiste");
         System.out.println("Zoom: ok");
     }
 }

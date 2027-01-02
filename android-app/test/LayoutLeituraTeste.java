@@ -44,9 +44,6 @@ public class LayoutLeituraTeste {
         ok(m.rolagemPara(0, 0, h) == 0 && m.rolagemPara(99, 0, h) == 0, "posição inválida");
         LayoutLeitura nav = new LayoutLeitura(java.util.Arrays.asList(new int[] { 100, 300 }, new int[] { 100, 20 }, new int[] { 100, 500 }), 1000);   // 3000, 200, 5000 px
         ok(nav.paginaDaBarra(-5, 900) == 0 && nav.paginaDaBarra(0, 900) == 0 && nav.paginaDaBarra(300, 900) == 1 && nav.paginaDaBarra(899, 900) == 2 && nav.paginaDaBarra(2000, 900) == 2 && nav.paginaDaBarra(10, 0) == 0, "toque na barra");
-        ok(nav.paginaNoTopo(0) == 0 && nav.paginaNoTopo(2999) == 1 && nav.paginaNoTopo(3000) == 1 && nav.paginaNoTopo(3200) == 2, "página no alto");
-        ok(nav.paginaVizinha(0, 1) == 1 && nav.paginaVizinha(3000, 1) == 2 && nav.paginaVizinha(4000, 1) == 2, "descer: uma por vez, inclusive a curta");
-        ok(nav.paginaVizinha(4000, -1) == 2 && nav.paginaVizinha(3200, -1) == 1 && nav.paginaVizinha(3000, -1) == 0 && nav.paginaVizinha(0, -1) == 0, "subir: começo desta, depois a anterior");
         System.out.println("LayoutLeitura: ok");
     }
 }

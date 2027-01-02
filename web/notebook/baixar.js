@@ -438,6 +438,9 @@ async function atualizarFila() {
   try { f = await ler('/api/fila-download'); } catch (_) { return; }
   $('fila-pausada').hidden = !f.pausada;
   $('fila-segurada').hidden = !f.segurada_pela_lista;
+  $('fila-aguarda').hidden = !f.aguardando_principal || f.pausada;
+  $('fila-limpar').hidden = !f.itens.some((c) => c.estado === 'pendente');
+  $('fila-limpar-hist').hidden = !f.itens.some((c) => ['concluido', 'erro', 'cancelado'].includes(c.estado));
   const marca = JSON.stringify(f.itens.map((c) => [c.id, c.estado, c.mensagem]));
   if (marca === filaDesenhada) return;                       // sem mudança: não rouba o foco do teclado
   filaDesenhada = marca;
@@ -456,6 +459,9 @@ async function atualizarFila() {
     }
     return li;
   }));
+}
+for (const [id, o] of [['fila-limpar', 'fila'], ['fila-limpar-hist', 'historico']]) {
+  $(id).addEventListener('click', async () => { try { await chamar('/api/fila-download/limpar', {o}); } catch (e) { $('fila-msg').textContent = e.message; } atualizarFila(); });
 }
 $('fila-obra').addEventListener('focus', carregarObras);
 $('fila-url').addEventListener('change', async () => {       // sugere a obra pelo link, sem passar por cima do que foi digitado

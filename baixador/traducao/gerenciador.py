@@ -53,6 +53,7 @@ class GerenciadorTraducao:
         self._nomes: Dict[str, str] = {}                  # chave da obra → nome da pasta (para mostrar)
         self.vagas = max(1, int(simultaneas or _simultaneas()))
         self._vaga = threading.Semaphore(self.vagas)
+        self._urgentes: set = set()                       # filas com tradução pronta esperando vaga
         self.log: List[str] = []
         self.ao_aguardar: Optional[Callable[[Path], Any]] = None
         self._arquivo_fila: Optional[Path] = None
@@ -72,6 +73,8 @@ class GerenciadorTraducao:
                 nome = Path(pasta).parent.name
                 t = TarefaTraducao()
                 t.vaga = self._vaga
+                t.urgentes = self._urgentes
+                t.pedir_vaga = self._liberar_vaga
                 t._duracoes = self._duracoes              # o histórico de tempos é um só (a estimativa vale para todas as obras)
                 t._arquivo_fila = self._arquivo_fila
                 t.ao_aguardar = lambda p: self.ao_aguardar(p) if self.ao_aguardar else None
@@ -84,6 +87,28 @@ class GerenciadorTraducao:
     def _todas(self) -> List[TarefaTraducao]:
         with self._lock:
             return list(self._faixas.values())
+
+    def _liberar_vaga(self) -> None:
+        """Pausa preparações de outras obras até haver uma vaga a caminho para cada tradução pronta esperando."""
+        faixas = self._todas()
+        faltam = len(self._urgentes) - sum(t._ceder.is_set() for t in faixas)
+        for t in faixas:
+            if faltam <= 0:
+                return
+            if t.pausar_preparacao():
+                faltam -= 1
+
+    def limpar_prontos_periodico(self, intervalo: float = 60.0) -> None:
+        """A cada `intervalo` tira da LISTA os capítulos já traduzidos (nenhum arquivo é apagado)."""
+        def laco() -> None:
+            while True:
+                time.sleep(intervalo)
+                try:
+                    self.limpar_registros(["pronto"])
+                except Exception:  # noqa: BLE001 — a limpeza nunca derruba o programa
+                    pass
+
+        threading.Thread(target=laco, name="limpar-traduzidos", daemon=True).start()
 
     def _por_obra(self, pastas: List[Path]) -> Dict[str, List[Path]]:
         grupos: Dict[str, List[Path]] = {}

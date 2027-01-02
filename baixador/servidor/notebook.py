@@ -32,6 +32,7 @@ from baixador.traducao import config, edicoes, executor, idioma, legado, web_ia
 from baixador.navegador import navegadores
 from baixador.servidor.atualizacao_geral import AtualizacaoGeral
 from baixador.servidor.comandos import GerenteComandos
+from baixador.servidor.comandos import Recusa
 from baixador.biblioteca import armazenamento, privado, capa as capa_obra, busca, estrutura, exportar, historico, lidos, lixeira, obra as dados_obra, organizacao, verificacao
 from baixador.servidor.base import (
     CSS, ESTATICOS_LEITOR, ESTATICOS_VERIFICACAO, JS, ServidorSilencioso, ler_capa, ler_web, pagina_leitor, web_em_cache,
@@ -526,8 +527,6 @@ class Manipulador(BaseHTTPRequestHandler):
             return self._negar(409, erro) if erro else self._json(200, {"ok": True})
         if caminho == "/api/atualizacao-geral/cancelar":
             return self._json(200, {"ok": self.server.atualizacao_geral.cancelar()})  # type: ignore[attr-defined]
-        if caminho == "/api/atualizacao-geral/limpar":
-            return self._json(200, {"ok": self.server.atualizacao_geral.limpar()})  # type: ignore[attr-defined]
         if caminho == "/api/verificacao/iniciar":                # só descobre: nada é baixado nem traduzido
             nomes = dados.get("obras")
             if nomes is not None and not (isinstance(nomes, list) and all(isinstance(n, str) for n in nomes)):
@@ -1090,12 +1089,13 @@ class Manipulador(BaseHTTPRequestHandler):
                 return self._negar(400, "Cole o texto traduzido ou escolha os arquivos TXT.")
             analise = web_ia.analisar(raiz, textos)
             resposta: Dict[str, Any] = {"ok": True, "aplicado": False, "iniciou": 0}
-            if dados.get("gravar"):
+            gravar = bool(dados.get("gravar")) and web_ia.pode_importar(analise)   # falta algum texto: nada é gravado
+            if gravar:
                 completos = web_ia.gravar(analise)
                 resposta["aplicado"] = True
                 resposta.update(self._concluir_web(raiz, tarefa, completos))
             resposta["relatorio"] = web_ia.relatorio(analise)
-            resposta["aplicando"] = [c["rel"] for c in analise["capitulos"].values() if c["completo"]] if dados.get("gravar") else []
+            resposta["aplicando"] = [c["rel"] for c in analise["capitulos"].values() if c["completo"]] if gravar else []
             return self._json(200, resposta)
         if rota == "aplicados":                                  # confirmação: a tradução está mesmo aplicada no capítulo?
             rels = [str(r)[:300] for r in dados.get("rels", [])] if isinstance(dados.get("rels"), list) else []
@@ -1179,6 +1179,11 @@ class Manipulador(BaseHTTPRequestHandler):
         if acao == "continuar":
             gerente.retomar()
             return self._json(200, {"ok": True})
+        if acao == "limpar":
+            try:
+                return self._json(200, {"ok": True, "removidos": gerente.limpar(str(dados.get("o", "")), privado.aberto())})
+            except Recusa as r:
+                return self._negar(r.status, r.mensagem)
         if acao == "cancelar":
             status, corpo = gerente.cancelar(str(dados.get("id", "")), privado.aberto())
         elif acao == "enviar":
@@ -1378,6 +1383,7 @@ def criar_servidor(
                                                   verificacao.registrar_resultado if raiz is None else None)   # só a biblioteca de verdade guarda os resultados (testes não)
     if raiz is None:                                      # só a biblioteca de verdade guarda a fila (testes e bibliotecas de teste não)
         servidor.traducao.usar_arquivo_fila(DADOS / "fila.json", servidor.raiz)  # type: ignore[attr-defined]
+        servidor.traducao.limpar_prontos_periodico()  # type: ignore[attr-defined]
     servidor.celular = celular if celular is not None else ControleCelular(servidor.raiz)  # type: ignore[attr-defined]
     servidor.comandos = GerenteComandos(  # type: ignore[attr-defined]
         servidor.raiz, servidor.manual, servidor.traducao, servidor.atualizacao_geral, lambda d: iniciar_automatico(servidor, d),
@@ -1459,16 +1465,8 @@ def abrir_interface(abrir_navegador: bool = True) -> int:
     _arrumar_biblioteca()
     token = secrets.token_urlsafe(24)
     atualizador = Atualizador(RAIZ, DADOS / "apk")
-    from baixador.biblioteca import capitulo
-    capitulo.lembrar_imagens(DADOS / "cache_imagens.json")
     servidor = criar_servidor(token, celular=ControleCelular(PASTA_PADRAO, ARQUIVO_CELULAR, atualizador))
     endereco = f"http://127.0.0.1:{servidor.server_address[1]}/?t={token}"
-    try:                                                  # o que parou porque o programa foi fechado continua sozinho
-        retomados = servidor.traducao.retomar()  # type: ignore[attr-defined]
-        if retomados:
-            print(f"Tradução: retomando {retomados} capítulo(s) que ficaram parados.")
-    except Exception as erro:                             # não impede o programa de abrir: continuam na lista para retomar à mão
-        print(f"Aviso: não consegui retomar as traduções paradas ({erro.__class__.__name__}).")
     if servidor.celular.ligar_ao_abrir:  # type: ignore[attr-defined]
         try:
             servidor.celular.ligar()  # type: ignore[attr-defined]

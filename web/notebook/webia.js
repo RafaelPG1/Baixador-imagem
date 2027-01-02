@@ -4,8 +4,6 @@
   const h = (tag, classe, texto) => { const e = document.createElement(tag); if (classe) e.className = classe; if (texto != null) e.textContent = texto; return e; };
   const btn = (texto, classe, aoClicar) => { const b = h('button', 'btn ' + (classe || ''), texto); b.type = 'button'; b.addEventListener('click', aoClicar); return b; };
   let dlg = null, timer = 0;
-  /* o que dá para exportar: mesma fonte (servidor) e mesmo critério no cartão da aba Traduções e nesta janela */
-  const exportaveis = (caps) => caps.filter((c) => c.textos && !c.completo).map((c) => c.rel);
 
   async function copiar(texto) {
     try { await navigator.clipboard.writeText(texto); return true; } catch (_) { /* sem permissão: cai para o método antigo */ }
@@ -41,8 +39,9 @@
       let r; try { r = await chamar('/api/web/importar', {obra: obraNome, textos, gravar}); } catch (e) { aviso(e.message); return; }
       seq++; final.textContent = ''; final.className = 'nota';
       mostrar(r, gravar);
-      if (!gravar) return;
-      if (r.relatorio.capitulos.length && !r.relatorio.capitulos.some((c) => c.original_reenviado)) limparRasc();   // só limpa depois de gravar com sucesso
+      if (!gravar || !r.relatorio.pode_importar) return;
+      bImportar.disabled = false;
+      limparRasc();   // só limpa depois de gravar com sucesso
       aoMudar();
       if (r.aviso) { final.className = 'nota aviso'; final.textContent = r.aviso; }
       if (r.aplicando?.length && r.iniciou) { document.dispatchEvent(new CustomEvent('traducao-iniciada')); confirmar(r.aplicando, Object.fromEntries(r.relatorio.capitulos.map((c) => [c.rel, c.rotulo]))); }
@@ -54,36 +53,29 @@
     const limparRasc = () => { clearTimeout(tRasc); try { localStorage.removeItem(chaveRasc); } catch (_) {} area.value = ''; };
     const escolher = btn('Escolher arquivos TXT…', '', () => arq.click());
     const acoesImp = h('div', 'webia-linha');
-    acoesImp.append(btn('Limpar rascunho', 'pequeno', limparRasc), escolher, nomes, btn('Verificar (não grava)', '', () => enviar(false)), btn('Importar', 'principal', () => enviar(true)), arq);
+    const bImportar = btn('Importar', 'principal', () => enviar(true)), liberar = () => { bImportar.disabled = false; };
+    area.addEventListener('input', liberar); arq.addEventListener('change', liberar);   // mudou o texto: vale tentar de novo
+    acoesImp.append(btn('Limpar rascunho', 'pequeno', () => { limparRasc(); liberar(); }), escolher, nomes, btn('Verificar (não grava)', '', () => enviar(false)), bImportar, arq);
     sImp.append(area, acoesImp, relatorio);
 
+    /* Aprovado: uma linha só. Pendente: apenas o que falta, com o texto exato para copiar e traduzir. */
     function mostrar(r, gravou) {
-      const rel = r.relatorio, linhasR = [], caps = rel.capitulos;
-      const novas = caps.reduce((n, c) => n + c.novas, 0);
-      const cab2 = `${rel.linhas} linha(s) de fala reconhecida(s)` + (rel.introducao_ignorada ? ` · ${rel.introducao_ignorada} linha(s) da introdução de instruções reconhecida(s) e ignorada(s)` : '') + (rel.total_fora ? ` · ${rel.total_fora} linha(s) fora da estrutura ignorada(s)` : '');
-      linhasR.push(['nota', cab2]);
-      if (!caps.length) linhasR.push(['erro', 'Nada foi importado: nenhum identificador conhecido foi encontrado. Confira se colou o texto devolvido pela IA, com as linhas [código:fala] intactas.']);
-      caps.forEach((c) => {
-        if (c.original_reenviado) { linhasR.push(['erro', `${c.rotulo}: REJEITADO — o texto colado é o original, sem tradução (${c.iguais_ao_original.length} falas iguais ao original). Nada deste capítulo foi importado.`]); return; }
-        const ok = c.completo && !c.desconhecidos.length && !c.duplicados.length && !c.quebrados.length && !c.vazios.length;
-        linhasR.push([ok ? 'ok' : (c.completo ? 'aviso' : 'erro'), `${c.rotulo}: ${c.ja_importados + c.novas}/${c.esperados} textos recebidos${gravou ? '' : ` (${c.novas} novos)`}` + (c.completo ? ' · todas as falas recebidas (o capítulo só fica “traduzido” quando terminar de carregar)' : ` · faltam ${c.qtd_faltam}`)]);
-        const det = (rot, v) => { if (v.length) linhasR.push(['nota', `   ${rot}: ${v.join(', ')}`]); };
-        linhasR.push([c.faltam.length ? 'erro' : 'nota', '   ' + c.mensagem]);
-        if (c.ausentes.length) linhasR.push(['nota ausentes', '   Identificadores que faltam:\n' + c.ausentes.join(c.ausentes.length > 30 ? ' ' : '\n')]);
-        if (c.mantidas.length) linhasR.push(['nota', `   já traduzidos antes (mantida a tradução anterior, não sobrescrita): ${c.mantidas.join(', ')}`]);
-        det('identificador desconhecido (ignorado)', c.desconhecidos); det('duplicados com textos diferentes (ignorados)', c.duplicados);
-        det('linha quebrada ou com texto extra (ignorada)', c.quebrados); det('sem texto traduzido (ignorada)', c.vazios);
-        if (c.iguais_ao_original.length) linhasR.push(['aviso', `   iguais ao original (aceitas, confira se deviam mudar): ${c.iguais_ao_original.join(', ')}`]);
-      });
-      const amb = Object.entries(rel.codigos_ambiguos || {});
-      if (amb.length) linhasR.push(['erro', 'Código repetido em mais de um capítulo (nada importado para eles): ' + amb.map(([k, v]) => `${k} → ${v.join(' / ')}`).join('; ')]);
-      if (rel.codigos_desconhecidos.length) linhasR.push(['aviso', `Códigos de capítulo desconhecidos (ignorados): ${rel.codigos_desconhecidos.join(', ')}. Prepare os textos e exporte de novo.`]);
-      if (rel.total_fora) linhasR.push(['nota', `Fora da estrutura (ignoradas): ${rel.linhas_fora_da_estrutura.join(' | ')}`]);
-      const incompletos = caps.filter((c) => !c.completo);
-      if (!gravou) linhasR.push(['nota', 'Verificação feita: nada foi gravado.']);
-      else if (!novas && !caps.some((c) => c.ja_importados)) linhasR.push(['erro', 'Nada foi importado: nenhuma tradução válida foi encontrada no texto colado.']);
-      else if (incompletos.length) linhasR.push(['aviso', `Traduções válidas guardadas (${novas} nova(s)). ${incompletos.length} capítulo(s) ainda incompleto(s): importe as falas que faltam e ele é aplicado sozinho. Nada foi aplicado neles.`]);
-      relatorio.replaceChildren(...linhasR.map(([cl, t]) => { const p = h('p', 'nota ' + cl, t); if (cl.includes('ausentes')) p.style.whiteSpace = 'pre-wrap'; return p; }));
+      const rel = r.relatorio, caps = rel.capitulos, nos = [], p = (cl, t) => nos.push(h('p', 'nota ' + cl, t));
+      if (rel.pode_importar) { bImportar.disabled = false; p('ok', gravou ? 'Importado.' : 'Tudo certo. Pode importar.'); }
+      else {
+        bImportar.disabled = true;
+        if (!caps.length) p('erro', 'Nenhum texto reconhecido. Cole o texto devolvido pela IA com as linhas [código:fala] intactas.');
+        const amb = Object.entries(rel.codigos_ambiguos || {});
+        if (amb.length) p('erro', 'Código repetido em mais de um capítulo: ' + amb.map(([k, v]) => `${k} → ${v.join(' / ')}`).join('; ') + '. Prepare os textos e exporte de novo.');
+        const pend = caps.filter((c) => c.pendentes.length);
+        pend.forEach((c) => p('erro', `${c.rotulo}: ${c.pendentes.length === 1 ? 'falta 1 texto' : `faltam ${c.pendentes.length} textos`}` + (c.duplicados.length ? ` (apague as versões repetidas de: ${c.duplicados.join(', ')})` : '')));
+        if (pend.length) {
+          const t = h('textarea', 'webia-area'); t.readOnly = true; t.value = pend.flatMap((c) => c.pendentes).join('\n'); t.rows = Math.min(12, t.value.split('\n').length + 1); t.setAttribute('aria-label', 'Textos pendentes');
+          nos.push(t, btn('Copiar pendentes', 'principal', async () => { try { await navigator.clipboard.writeText(t.value); } catch (_) { t.select(); document.execCommand('copy'); } aviso('Textos pendentes copiados.'); }));
+          p('nota', 'Traduza, cole abaixo do texto acima e verifique de novo. Nada foi gravado.');
+        }
+      }
+      relatorio.replaceChildren(...nos);
     }
     const final = h('p', 'nota'); final.setAttribute('role', 'status'); relatorio.after(final);
     let seq = 0;
@@ -171,21 +163,28 @@
 
     /* ---- 1. capítulos */
     const sCaps = h('section', 'webia-sec'); sCaps.append(h('h4', '', 'Capítulos'));
-    const lista = h('div', 'webia-lista webia-grade'); lista.setAttribute('role', 'group'); lista.setAttribute('aria-label', 'Capítulos');
+    const lista = h('div', 'webia-lista'); lista.setAttribute('role', 'group'); lista.setAttribute('aria-label', 'Capítulos');
     const resumoSel = h('span', 'nota num'), preparo = h('p', 'nota');
     const acoesCaps = h('div', 'webia-linha');
     const btnTodos = btn('Selecionar todos', 'pequeno', () => { const sel = linhas.filter((c) => !travado(c.rel)); const todos = sel.length === marcados.size; marcados.clear(); if (!todos) sel.forEach((c) => marcados.add(c.rel)); desenharLista(); exp.gerar(); });
     let carregou = false, ocupado = false; const emFila = new Set();                   // preparação em andamento: não deixa pedir de novo
+    const novos = () => [...marcados].filter((r) => !estado.get(r)?.textos && !emFila.has(r));
     const jaImportado = (r) => !!estado.get(r)?.completo;                  // todos os textos já voltaram da IA: só falta aplicar nas imagens; não é mais "pendente" de escolher nem de preparar
     const travado = (r) => jaImportado(r) || (emFila.has(r) && !estado.get(r)?.textos);   // em preparo: não dá para marcar até os textos ficarem prontos
-    acoesCaps.append(btnTodos, resumoSel);
+    const btnPreparar = btn('Preparar textos dos selecionados', 'principal pequeno', async () => {
+      const rels = novos();
+      if (!rels.length) { aviso('Os capítulos selecionados já estão preparados (ou sendo preparados).'); return; }
+      try { await chamar('/api/traduzir', {rels, motor: 'web'}); ocupado = true; rels.forEach((r) => emFila.add(r)); desenharLista(); aviso(`Preparando ${rels.length} capítulo(s): detecta os balões e lê o texto. Acompanhe na aba Traduções.`); document.dispatchEvent(new CustomEvent('traducao-iniciada')); }
+      catch (e) { aviso(e.message); }
+    });
+    acoesCaps.append(btnTodos, btnPreparar, resumoSel);
     sCaps.append(lista, acoesCaps, preparo);
 
     function desenharLista() {
       const topo = lista.scrollTop;
-      if (!linhas.length) { lista.replaceChildren(h('p', 'nota vazio', carregou ? 'Nenhum capítulo em preparo ou aguardando tradução. Para escolher capítulos, use Traduzir com o motor “IA na web” na Biblioteca.' : 'Carregando…')); resumo(); return; }
+      if (!linhas.length) { lista.replaceChildren(h('p', 'nota vazio', carregou ? 'Todos os capítulos desta obra já estão traduzidos.' : 'Carregando…')); resumo(); return; }
       [...marcados].forEach((r) => { if (travado(r)) marcados.delete(r); });
-      lista.replaceChildren(...linhas.map((c) => {                       // do menor capítulo para o maior
+      lista.replaceChildren(...linhas.slice().reverse().map((c) => {
         const e = estado.get(c.rel), l = h('label', 'webia-cap');
         const i = h('input'); i.type = 'checkbox'; i.checked = marcados.has(c.rel); i.disabled = travado(c.rel);
         i.addEventListener('change', () => { if (i.checked) marcados.add(c.rel); else marcados.delete(c.rel); resumo(); exp.gerar(); });
@@ -204,8 +203,10 @@
     }
     function resumo() {
       resumoSel.textContent = `${marcados.size} marcado${marcados.size === 1 ? '' : 's'}`;
+      btnPreparar.hidden = !linhas.some((c) => !estado.get(c.rel)?.textos);
+      btnPreparar.disabled = !novos().length;       // com preparação em andamento, capítulos da mesma obra entram nela
     }
-    const comTextos = () => exportaveis(linhas);
+    const comTextos = () => linhas.filter((c) => estado.get(c.rel)?.textos && !jaImportado(c.rel)).map((c) => c.rel);
     async function atualizar() {
       try {
         const t = await ler('/api/traducao/estado', '&log=0'), a = (t.itens || []).find((i) => i.estado === 'traduzindo');
@@ -214,7 +215,7 @@
       } catch (_) {}
       try {
         const r = await chamar('/api/web/capitulos', {obra: obra.nome});
-        const primeira = !carregou; estado.clear(); linhas = r.capitulos.filter((c) => c.textos || emFila.has(c.rel)); carregou = true;   // só os escolhidos: em preparo ou já preparados [...marcados].forEach((m) => { if (!r.capitulos.some((c) => c.rel === m)) marcados.delete(m); });
+        const primeira = !carregou; estado.clear(); linhas = r.capitulos; carregou = true; [...marcados].forEach((m) => { if (!r.capitulos.some((c) => c.rel === m)) marcados.delete(m); });
         r.capitulos.forEach((c) => { estado.set(c.rel, c); if (c.completo) marcados.delete(c.rel); else if (c.textos && !jaVistos.has(c.rel)) { jaVistos.add(c.rel); if (primeira) marcados.add(c.rel); } });   // marca sozinho só o que já estava preparado ao abrir; o que fica pronto depois, você marca (não entra no pedido sem querer). Importado por completo nunca volta a ser selecionado
         exp.limite.value = exp.limite.value || r.limite_padrao; desenharLista(); exp.gerar();
       } catch (e) { /* janela fechada ou servidor ocupado: tenta na próxima */ }
@@ -329,5 +330,5 @@
     desenhar(); atualizar(); timer = setInterval(atualizar, 5000);
     dlg.showModal();
   }
-  window.WebIA = {abrir, abrirVarias, exportaveis: async (obra) => exportaveis((await chamar('/api/web/capitulos', {obra})).capitulos)};
+  window.WebIA = {abrir, abrirVarias};
 })();

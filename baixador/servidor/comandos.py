@@ -62,6 +62,8 @@ class GerenteComandos:
         self._thread: Optional[threading.Thread] = None
         self._cmds: List[Dict[str, Any]] = []
         self.pausada = False                 # só segura os pedidos da fila do notebook (os que têm "ajustes")
+        self.liberada = False                # a fila do notebook só anda depois de um download principal concluído
+        self._marca = getattr(manual, "concluidos", 0)
         self._carregar()
         # depois de reabrir o programa, o navegador não abre sozinho: a pessoa manda continuar
         self.pausada = any(c["estado"] == "pendente" and "ajustes" in c for c in self._cmds)
@@ -228,8 +230,9 @@ class GerenteComandos:
                 c = {"id": ident, "tipo": tipo, "params": params, "quando": quando, "estado": "pendente", "chave": chave, "criado": time.time(), "inicio": 0.0, "fim": 0.0, "mensagem": ""}
                 if ajustes is not None:
                     c["ajustes"] = ajustes
-                    if not self._na_fila():
-                        self.pausada = False
+                    if not self._na_fila() and not any("ajustes" in x and x["estado"] in ("executando", "cancelando") for x in self._cmds):
+                        self.pausada = self.liberada = False        # fila nova: espera o próximo download principal terminar
+                        self._marca = getattr(self.manual, "concluidos", 0)
                 if quando == "agora":
                     bloqueio = self._bloqueio(c)
                     if bloqueio:
@@ -253,8 +256,10 @@ class GerenteComandos:
 
     def _lista_por_baixar(self) -> bool:
         """Imagens achadas no modo manual e ainda não salvas: abrir outro endereço apagaria a lista."""
-        return bool(getattr(self.manual, "lista_manual", False)) and any(
-            not i.get("erro") and not i.get("salva") for i in self.manual.colecao.para_tela())
+        if not getattr(self.manual, "lista_manual", False):
+            return False
+        itens = [i for i in self.manual.colecao.para_tela() if not i.get("erro")]
+        return bool(itens) and not any(i.get("salva") for i in itens)   # salvou parte: o download principal dela já aconteceu
 
     def pausar(self) -> None:
         with self._lock:
@@ -269,8 +274,29 @@ class GerenteComandos:
         with self._lock:
             recente = time.time() - 24 * 3600
             itens = [self._publico(c) for c in self._cmds if c["tipo"] == "adicionar_obra" and not self._oculto(c, liberado)
-                     and (c["estado"] in ATIVOS or c["fim"] >= recente)]
-            return {"pausada": self.pausada, "segurada_pela_lista": self._na_fila() and self._lista_por_baixar(), "itens": itens[-MAX_FILA:]}
+                     and not c.get("oculto_fila") and (c["estado"] in ATIVOS or c["fim"] >= recente)]
+            return {"pausada": self.pausada, "aguardando_principal": self._na_fila() and not self.liberada, "segurada_pela_lista": self._na_fila() and self._lista_por_baixar(), "itens": itens[-MAX_FILA:]}
+
+    def limpar(self, o_que: str, liberado: bool = False) -> int:
+        """"fila": tira o que ainda não começou (o que está baixando segue). "historico": tira os já terminados da lista.
+        Nenhum capítulo baixado é apagado."""
+        if o_que not in ("fila", "historico"):
+            raise Recusa(400, "Escolha o que limpar: fila ou histórico.")
+        with self._lock:
+            n = 0
+            for c in self._cmds:
+                if c["tipo"] != "adicionar_obra" or c.get("oculto_fila") or self._oculto(c, liberado):
+                    continue
+                if o_que == "fila" and c["estado"] == "pendente":
+                    c.update(estado="cancelado", fim=time.time(), mensagem="Tirado da fila.", oculto_fila=True)
+                elif o_que == "historico" and c["estado"] in FINAIS:
+                    c["oculto_fila"] = True
+                else:
+                    continue
+                n += 1
+            if n:
+                self._gravar()
+            return n
 
     # ------------------------------------------------------------------ execução
     def _iniciar(self, c: Dict[str, Any]) -> None:
@@ -337,8 +363,16 @@ class GerenteComandos:
                     antes = c["estado"]
                     self._fechar(c)
                     mudou = mudou or c["estado"] != antes
+            feitos = getattr(self.manual, "concluidos", 0)
+            if feitos > self._marca:                                # um download principal terminou: a fila pode andar
+                self._marca, self.liberada, self.pausada = feitos, True, False
             for c in [c for c in self._cmds if c["estado"] == "pendente"]:
-                if self._bloqueio(c) or ("ajustes" in c and (self.pausada or self._lista_por_baixar())):
+                if "ajustes" in c:
+                    if not self.liberada or self.pausada or self._lista_por_baixar():
+                        continue
+                    if self._fechar_sobra():                        # fecha agora; começa num próximo passo
+                        break
+                if self._bloqueio(c):
                     continue
                 try:
                     self._iniciar(c)
@@ -349,6 +383,17 @@ class GerenteComandos:
                 mudou = True
             if mudou:
                 self._gravar()
+
+    def _fechar_sobra(self) -> bool:
+        """O automático terminou e deixou o navegador aberto: sem fechar, a fila nunca continuava."""
+        m = self.manual
+        if not getattr(m, "sobra_do_auto", False) or m.automatico_ativo or m.salvando or self.geral.rodando() or verificacao._andamento.get("rodando"):
+            return False
+        if m.estado not in ESTADOS_ATIVOS:
+            return False
+        if m.estado == "aguardando":                            # "procurando" é a pessoa usando: não interrompe
+            m.fechar_navegador()
+        return True
 
     def _ligar_relogio(self) -> None:
         with self._lock:

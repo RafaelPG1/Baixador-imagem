@@ -336,3 +336,7 @@ body dialog.dlg .dlg-acoes button.dlg-ok.dlg-perigo { background: var(--erro); c
 /* leitor sobre o app (o download em lote segue rodando por baixo) */
 #leitor-quadro { position: fixed; inset: 0; z-index: 100; width: 100%; height: 100%; border: 0; background: var(--fundo); }
 html.lendo { overflow: hidden; }
+
+.opcao-vazias { display: flex; align-items: center; gap: 10px; min-height: 44px; margin: 4px 0; color: var(--suave); }
+.sem-notebook .abas a[data-aba="online"], .sem-notebook .topo-info, .sem-notebook #barra-lote { display: none; }
+.sem-notebook .abas { grid-template-columns: repeat(3, 1fr); }

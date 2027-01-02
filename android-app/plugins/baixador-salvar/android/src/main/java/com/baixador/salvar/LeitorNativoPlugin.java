@@ -79,6 +79,7 @@ public class LeitorNativoPlugin extends Plugin {
         File arquivo, limpeza;
         List<CacheFalas.Fala> falas;   // null = texto ainda não desenhado (só a thread da tela troca)
         boolean semTexto;              // o desenho falhou: mostra o original, sem limpeza
+        boolean ilegivel;              // nem o tamanho saiu do arquivo: tenta de novo antes de desistir
         List<Traduzido> tela = new ArrayList<>();   // tradução de tela (só memória; só a thread da tela troca)
     }
 
@@ -104,15 +105,17 @@ public class LeitorNativoPlugin extends Plugin {
 
     // thread da tela
     private FrameLayout tela;
-    private LinearLayout pilula, coluna, barraTela, pilulaPagina;
+    private LinearLayout pilula, coluna, barraTela;
     private ScrollView painel;
-    private TextView aviso, numeroCap, bolha, avisoTela;
+    private TextView aviso, numeroCap, bolha, avisoTela, recado, puxar;
+    private final android.util.SparseIntArray falhas = new android.util.SparseIntArray();   // faixa -> vezes que não abriu
+    private final Runnable sumirRecado = () -> { if (recado != null) recado.setVisibility(View.GONE); };
+    private final Runnable sumirAvisoTela = () -> { if (avisoTela != null) { avisoTela.setText(""); avisoTela.setVisibility(View.GONE); } };
     private Button escolhaIdioma;
     private Vistas.Icone anterior, proximo, idioma, botaoTela;
     private Vistas.Palco palco;
     private RecyclerView lista;
     private Barra progresso;
-    private TextView numeroPagina;
     private boolean mexeu;   // já rolou ou pulou: voltar ao alto também é posição a guardar
     private OnBackPressedCallback voltar;
     private ExecutorService decodificadores;
@@ -176,7 +179,6 @@ public class LeitorNativoPlugin extends Plugin {
         final List<Integer> faltam = new ArrayList<>();
         final android.util.DisplayMetrics m = getContext().getResources().getDisplayMetrics();
         final int base = 2 * Math.min(m.widthPixels, m.heightPixels);   // textos no dobro: continuam nítidos com zoom
-        int ruins = 0;
         try {
             String pasta = d.getString("pasta");
             pastaDoCache = falasGuardadas.abrir(pasta, d.getString("chave") + "-" + base);
@@ -195,7 +197,8 @@ public class LeitorNativoPlugin extends Plugin {
                 BitmapFactory.Options b = new BitmapFactory.Options();
                 b.inJustDecodeBounds = true;
                 BitmapFactory.decodeFile(p.arquivo.getPath(), b);
-                if (b.outWidth <= 0 || b.outHeight <= 0) { ruins++; tamanhos.add(new int[] { 1000, 1000 }); }   // mantém a numeração das páginas
+                p.ilegivel = b.outWidth <= 0 || b.outHeight <= 0;
+                if (p.ilegivel) tamanhos.add(new int[] { 1000, 1000 });   // mantém a numeração das páginas
                 else tamanhos.add(new int[] { b.outWidth, b.outHeight });
                 paginas.add(p);
             }
@@ -204,7 +207,6 @@ public class LeitorNativoPlugin extends Plugin {
             return;
         }
         sessao = minha;
-        final int falhas = ruins;
         getActivity().runOnUiThread(() -> {
             if (minha != sessao) { call.reject("fechado"); return; }
             removerTela();
@@ -228,8 +230,8 @@ public class LeitorNativoPlugin extends Plugin {
             larguraBase = larguraDisponivel();
             aplicarLargura();
             lista.setAdapter(adaptador);
-            aviso.setVisibility(falhas > 0 || paginas.isEmpty() ? View.VISIBLE : View.GONE);
-            aviso.setText(falhas + " página(s) não abriram.");
+            aviso.setVisibility(paginas.isEmpty() ? View.VISIBLE : View.GONE);
+            aviso.setText("Capítulo sem páginas.");
             final int p = d.optInt("p", 1), indice = d.optInt("indice", -1);
             final double f = d.optDouble("f", 0);
             lista.post(() -> {
@@ -367,9 +369,80 @@ public class LeitorNativoPlugin extends Plugin {
         final int s = call.getInt("sessao", -1);
         final String texto = call.getString("texto", "");
         getActivity().runOnUiThread(() -> {
-            if (s == sessao && avisoTela != null) avisoTela.setText(texto);
+            if (s == sessao && avisoTela != null) {
+                principal.removeCallbacks(sumirAvisoTela);
+                avisoTela.setText(texto);
+                avisoTela.setVisibility(texto.isEmpty() ? View.GONE : View.VISIBLE);
+                principal.postDelayed(sumirAvisoTela, 6000);   // o andamento se renova; o resultado some sozinho
+            }
             call.resolve();
         });
+    }
+
+    /** Recado curto sobre a página, que some sozinho. "ms": quanto fica (andamento de um download renova). */
+    @PluginMethod
+    public void mensagem(PluginCall call) {
+        final int s = call.getInt("sessao", -1), ms = call.getInt("ms", 4000);
+        final String texto = call.getString("texto", "");
+        getActivity().runOnUiThread(() -> {
+            if (s == sessao) recadoNaTela(texto, ms);
+            call.resolve();
+        });
+    }
+
+    private void recadoNaTela(String texto, int ms) {
+        if (recado == null) return;
+        principal.removeCallbacks(sumirRecado);
+        recado.setText(texto);
+        recado.setVisibility(texto.isEmpty() ? View.GONE : View.VISIBLE);
+        principal.postDelayed(sumirRecado, ms);
+    }
+
+    /* ---------- recarregar só o que falhou (posição, zoom e tradução ficam como estão) ---------- */
+
+    /** true = o arquivo voltou a ser lido e o tamanho mudou: a geometria é refeita no mesmo ponto. */
+    private boolean releTamanho(int i) {
+        Pagina p = adaptador.paginas.get(i);
+        if (!p.ilegivel) return false;
+        BitmapFactory.Options b = new BitmapFactory.Options();
+        b.inJustDecodeBounds = true;
+        BitmapFactory.decodeFile(p.arquivo.getPath(), b);
+        if (b.outWidth <= 0 || b.outHeight <= 0) return false;
+        p.ilegivel = false;
+        adaptador.tamanhos.set(i, new int[] { b.outWidth, b.outHeight });
+        return true;
+    }
+
+    /** Páginas ilegíveis que voltaram: refaz a geometria no mesmo ponto. */
+    private boolean relerIlegiveis() {
+        if (adaptador == null) return false;
+        int rol = rolagem();
+        LayoutLeitura.Posicao onde = rol >= 0 ? adaptador.layout.posicao(rol, lista.getHeight()) : null;
+        boolean mudou = false;
+        for (int i = 0; i < adaptador.paginas.size(); i++) mudou |= releTamanho(i);
+        if (mudou) {
+            falhas.clear();
+            aplicarLargura();
+            adaptador.notifyDataSetChanged();
+            if (onde != null && rol > 0) irPara(adaptador.layout.rolagemPara(onde.p, onde.f, lista.getHeight()));
+        }
+        return mudou;
+    }
+
+    private void atualizarPaginas() {
+        if (adaptador == null) return;
+        boolean mudou = relerIlegiveis();
+        int refeitas = 0;
+        for (int i = 0; i < falhas.size(); i++) { adaptador.notifyItemChanged(falhas.keyAt(i)); refeitas++; }
+        falhas.clear();
+        JSONArray semTexto = new JSONArray();
+        for (int i = 0; i < adaptador.paginas.size(); i++) if (adaptador.paginas.get(i).semTexto) semTexto.put(i);
+        if (semTexto.length() > 0) {
+            JSObject o = evento("refazer");
+            o.put("paginas", semTexto);
+            notifyListeners("leitor", o);
+        }
+        recadoNaTela(mudou || refeitas > 0 || semTexto.length() > 0 ? "Recarregando o que falhou…" : "Todas as páginas estão carregadas.", 2500);
     }
 
     /** Apaga a tradução desenhada (antes de uma nova). Devolve a versão que as próximas páginas precisam citar. */
@@ -518,6 +591,19 @@ public class LeitorNativoPlugin extends Plugin {
             notifyListeners("leitor", o);
             lista.post(() -> { if (adaptador != null) { atualizarBarra(); avisarPosicao(); centralizarCartao(); } });
         }
+
+        @Override
+        public boolean noTopo() { return adaptador != null && rolagem() == 0; }
+
+        @Override
+        public void puxando(boolean visivel, boolean solte) {
+            if (puxar == null) return;
+            puxar.setVisibility(visivel ? View.VISIBLE : View.GONE);
+            puxar.setText(solte ? "Solte para atualizar" : "Puxe para atualizar");
+        }
+
+        @Override
+        public void puxou() { atualizarPaginas(); }
     }
 
     /** O cartão do fim não amplia junto: os botões dele ficam no meio da tela. */
@@ -576,7 +662,6 @@ public class LeitorNativoPlugin extends Plugin {
         controles = sim;
         pilula.setVisibility(sim ? View.VISIBLE : View.GONE);
         coluna.setVisibility(sim ? View.VISIBLE : View.GONE);
-        pilulaPagina.setVisibility(sim ? View.VISIBLE : View.GONE);
         if (!sim) painel.setVisibility(View.GONE);
     }
 
@@ -692,6 +777,11 @@ public class LeitorNativoPlugin extends Plugin {
         bolha.setBackgroundColor(Color.argb(240, 33, 37, 44));
         bolha.setPadding(dp(10), dp(4), dp(10), dp(4));
         bolha.setVisibility(View.GONE);
+        bolha.setGravity(Gravity.CENTER);
+        bolha.setMinWidth(dp(44));
+        bolha.setMinHeight(dp(44));
+        bolha.setContentDescription("Ir para uma página");
+        bolha.setOnClickListener(v -> pedirPagina());   // o número da barra também serve para digitar a página
 
         pilula = caixa(LinearLayout.HORIZONTAL, 4);
         anterior = icone(Vistas.ANTERIOR, "Capítulo anterior", pilula, v -> navegar(idAnterior));
@@ -702,16 +792,6 @@ public class LeitorNativoPlugin extends Plugin {
         pilula.addView(numeroCap);
         proximo = icone(Vistas.PROXIMO, "Próximo capítulo", pilula, v -> navegar(idProximo));
 
-        pilulaPagina = caixa(LinearLayout.HORIZONTAL, 4);
-        icone(Vistas.SUBIR, "Página anterior", pilulaPagina, v -> pularPagina(-1));
-        numeroPagina = texto(14);
-        numeroPagina.setGravity(Gravity.CENTER);
-        numeroPagina.setMinWidth(dp(76));
-        numeroPagina.setMinHeight(dp(44));
-        numeroPagina.setContentDescription("Ir para uma página");
-        numeroPagina.setOnClickListener(v -> pedirPagina());
-        pilulaPagina.addView(numeroPagina);
-        icone(Vistas.DESCER, "Próxima página", pilulaPagina, v -> pularPagina(1));
         mexeu = false;
 
         coluna = caixa(LinearLayout.VERTICAL, 6);
@@ -742,15 +822,27 @@ public class LeitorNativoPlugin extends Plugin {
         aviso.setText("Preparando…");
         aviso.setGravity(Gravity.CENTER);
 
+        recado = texto(14);
+        puxar = texto(14);
+        for (TextView t : new TextView[] { recado, puxar }) {
+            t.setBackground(Vistas.fundo(Color.argb(235, 33, 37, 44), dp(20), Math.max(1, dp(1))));
+            t.setPadding(dp(16), dp(8), dp(16), dp(8));
+            t.setGravity(Gravity.CENTER);
+            t.setVisibility(View.GONE);
+        }
+        avisoTela.setVisibility(View.GONE);
+        falhas.clear();
+
         corpo.addView(palco, new FrameLayout.LayoutParams(-1, -1));
         corpo.addView(aviso, new FrameLayout.LayoutParams(-1, -1));
         corpo.addView(progresso, new FrameLayout.LayoutParams(dp(28), -1, Gravity.START));
         corpo.addView(bolha, new FrameLayout.LayoutParams(-2, -2, Gravity.START | Gravity.TOP));
         corpo.addView(pilula, no(-2, -2, Gravity.TOP | Gravity.END, 0, dp(10), dp(10), 0));
-        corpo.addView(pilulaPagina, no(-2, -2, Gravity.BOTTOM | Gravity.END, 0, 0, dp(76), dp(80)));
         corpo.addView(coluna, no(-2, -2, Gravity.TOP | Gravity.END, 0, dp(72), dp(10), 0));
         corpo.addView(painel, no(dp(280), -2, Gravity.TOP | Gravity.END, 0, dp(72), dp(76), 0));
         corpo.addView(barraTela, no(-2, -2, Gravity.BOTTOM | Gravity.START, dp(12), 0, dp(12), dp(12)));
+        corpo.addView(puxar, no(-2, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL, 0, dp(12), 0, 0));
+        corpo.addView(recado, no(-2, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL, dp(40), 0, dp(40), dp(76)));   // acima da barra da tradução
         tela.addView(corpo, new FrameLayout.LayoutParams(-1, -1));
 
         ViewCompat.setOnApplyWindowInsetsListener(tela, (v, insets) -> {
@@ -810,11 +902,6 @@ public class LeitorNativoPlugin extends Plugin {
         irPara(adaptador.layout.topos[i]);
     }
 
-    private void pularPagina(int sentido) {
-        if (adaptador == null || adaptador.layout.topos.length == 0) return;
-        irParaPagina(adaptador.layout.paginaVizinha(Math.max(0, rolagem()), sentido));
-    }
-
     private void pedirPagina() {
         if (adaptador == null || adaptador.layout.topos.length == 0) return;
         final int n = adaptador.layout.topos.length, minha = sessao;
@@ -869,7 +956,6 @@ public class LeitorNativoPlugin extends Plugin {
         if (y < 0) return;
         int p = adaptador.layout.posicao(y, lista.getHeight()).p, n = adaptador.layout.topos.length;
         progresso.atual(p, n);
-        numeroPagina.setText(p + " / " + n);
     }
 
     private void navegar(String id) {
@@ -880,24 +966,92 @@ public class LeitorNativoPlugin extends Plugin {
         notifyListeners("leitor", o);
     }
 
-    private void escolherCapitulo() {
-        final int n = capitulos.length();
-        if (n == 0) return;
-        String[] rotulos = new String[n];
-        int atual = 0;
-        for (int i = 0; i < n; i++) {
+    /* ---------- fim do capítulo: o mesmo cartão do leitor web ---------- */
+
+    private String nomeCurto(String id, String prefixo) {
+        for (int i = 0; i < capitulos.length(); i++) {
             JSONObject c = capitulos.optJSONObject(i);
-            rotulos[i] = c.optString("rotulo");
-            if (c.optBoolean("atual")) atual = i;
+            if (c == null || !c.optString("id").equals(id)) continue;
+            String n = c.optString("numero", "");
+            return n.isEmpty() ? c.optString("rotulo") : prefixo + n;
         }
-        new AlertDialog.Builder(getActivity(), android.R.style.Theme_Material_Dialog_Alert)
-                .setTitle("Capítulos")
-                .setSingleChoiceItems(rotulos, atual, (dialogo, i) -> {
-                    dialogo.dismiss();
-                    JSONObject c = capitulos.optJSONObject(i);
-                    if (c != null && !c.optBoolean("atual")) navegar(c.optString("id"));
-                })
-                .show();
+        return prefixo.trim();
+    }
+
+    /** Botão do cartão. "antes"/"depois": ícone; "acao" null = apagado. */
+    private LinearLayout botaoFim(String rotulo, String icone, boolean iconeDepois, boolean emCima, boolean principalDoCartao, View.OnClickListener acao) {
+        LinearLayout b = new LinearLayout(getContext());
+        b.setOrientation(emCima ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+        b.setGravity(Gravity.CENTER);
+        b.setMinimumHeight(dp(principalDoCartao ? 56 : 58));
+        b.setPadding(dp(6), dp(6), dp(6), dp(6));
+        android.graphics.drawable.GradientDrawable f = Vistas.fundo(principalDoCartao ? Color.rgb(47, 111, 220) : Color.rgb(24, 32, 43), dp(8), 0);
+        if (!principalDoCartao) f.setStroke(Math.max(1, dp(1)), Color.rgb(42, 53, 68));
+        b.setBackground(f);
+        TextView t = texto(principalDoCartao ? 16 : 12);
+        t.setText(rotulo);
+        t.setTypeface(t.getTypeface(), Typeface.BOLD);
+        t.setSingleLine(true);
+        t.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        t.setGravity(Gravity.CENTER);
+        View i = null;
+        if (icone != null) {
+            i = new Vistas.Icone(getContext(), icone, "", null);
+            i.setClickable(false);
+            i.setFocusable(false);
+            i.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        }
+        if (i != null && !iconeDepois) b.addView(i, new LinearLayout.LayoutParams(dp(32), dp(emCima ? 22 : 32)));
+        b.addView(t, new LinearLayout.LayoutParams(-2, -2));
+        if (i != null && iconeDepois) b.addView(i, new LinearLayout.LayoutParams(dp(32), dp(32)));
+        b.setContentDescription(rotulo);
+        if (acao == null) { b.setAlpha(0.4f); b.setEnabled(false); }
+        else { b.setFocusable(true); b.setOnClickListener(acao); }
+        return b;
+    }
+
+    private void montarCartao(LinearLayout onde) {
+        onde.removeAllViews();
+        LinearLayout c = new LinearLayout(getContext());
+        c.setOrientation(LinearLayout.VERTICAL);
+        c.setPadding(dp(14), dp(20), dp(14), dp(14));
+        android.graphics.drawable.GradientDrawable f = Vistas.fundo(Color.rgb(13, 18, 25), dp(14), 0);
+        f.setStroke(Math.max(1, dp(1)), Color.rgb(42, 53, 68));
+        c.setBackground(f);
+
+        TextView rotulo = texto(11);
+        String numero = "";
+        for (int i = 0; i < capitulos.length(); i++) {
+            JSONObject x = capitulos.optJSONObject(i);
+            if (x != null && x.optBoolean("atual")) numero = x.optString("numero", "");
+        }
+        rotulo.setText(numero.isEmpty() ? "FIM DO CAPÍTULO" : "FIM DO CAPÍTULO " + numero);
+        rotulo.setTextColor(Color.rgb(154, 168, 186));
+        rotulo.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        rotulo.setLetterSpacing(0.2f);
+        rotulo.setGravity(Gravity.CENTER);
+        c.addView(rotulo, new LinearLayout.LayoutParams(-1, -2));
+
+        LinearLayout.LayoutParams grande = new LinearLayout.LayoutParams(-1, -2);
+        grande.topMargin = dp(16);
+        c.addView(botaoFim(idProximo == null ? "Último capítulo" : "Próximo: " + nomeCurto(idProximo, "Capítulo "),
+                idProximo == null ? null : Vistas.PROXIMO, true, false, true, idProximo == null ? null : v -> navegar(idProximo)), grande);
+
+        LinearLayout linha = new LinearLayout(getContext());
+        LinearLayout[] tres = {
+            botaoFim(idAnterior == null ? "Anterior" : nomeCurto(idAnterior, "Cap. "), Vistas.ANTERIOR, false, true, false, idAnterior == null ? null : v -> navegar(idAnterior)),
+            botaoFim("Capítulos", Vistas.LISTA, false, true, false, v -> alternarPainel()),
+            botaoFim("Ver a obra", Vistas.LIVRO, false, true, false, v -> sair("obra")),
+        };
+        for (int i = 0; i < tres.length; i++) {
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -2, 1);
+            if (i > 0) p.leftMargin = dp(8);
+            linha.addView(tres[i], p);
+        }
+        LinearLayout.LayoutParams l = new LinearLayout.LayoutParams(-1, -2);
+        l.topMargin = dp(14);
+        c.addView(linha, l);
+        onde.addView(c, new LinearLayout.LayoutParams(Math.min(dp(610), larguraBase - dp(32)), -2));
     }
 
     private void rotularIdioma() {
@@ -934,7 +1088,9 @@ public class LeitorNativoPlugin extends Plugin {
         cache.evictAll();
         voltar.remove();
         ((ViewGroup) tela.getParent()).removeView(tela);
-        tela = null; lista = null; palco = null; avisoTela = null; aviso = null; voltar = null; decodificadores = null; cache = null;
+        principal.removeCallbacks(sumirRecado);
+        principal.removeCallbacks(sumirAvisoTela);
+        tela = null; lista = null; palco = null; recado = null; puxar = null; avisoTela = null; aviso = null; voltar = null; decodificadores = null; cache = null;
     }
 
     private void fecharTela() {
@@ -1004,9 +1160,9 @@ public class LeitorNativoPlugin extends Plugin {
                 int k = adaptador.layout.paginaDaBarra(e.getY(), getHeight());
                 ((LinearLayoutManager) lista.getLayoutManager()).scrollToPositionWithOffset(adaptador.layout.primeiraFaixa[k], 0);
                 atual(k + 1, n);
-                bolha.setText((k + 1) + " / " + n);
+                bolha.setText(String.valueOf(k + 1));
                 bolha.setTranslationX(dp(30));
-                bolha.setTranslationY(Math.max(0, Math.min(getHeight() - dp(30), e.getY() - dp(15))));
+                bolha.setTranslationY(Math.max(0, Math.min(getHeight() - dp(44), e.getY() - dp(22))));
                 bolha.setVisibility(View.VISIBLE);
             } else if (acao == MotionEvent.ACTION_UP || acao == MotionEvent.ACTION_CANCEL) {
                 lista.post(() -> { atualizarBarra(); avisarPosicao(); });   // só o ponto final vale (arrastar pelo fim não marca lido)
@@ -1081,7 +1237,7 @@ public class LeitorNativoPlugin extends Plugin {
             if (tipo == 1) {
                 LinearLayout c = new LinearLayout(pai.getContext());
                 c.setGravity(Gravity.CENTER);
-                c.setPadding(dp(12), dp(32), dp(12), dp(96));
+                c.setPadding(0, dp(24), 0, dp(96));
                 c.setLayoutParams(new RecyclerView.LayoutParams(-1, -2));
                 return new Item(c);
             }
@@ -1097,10 +1253,7 @@ public class LeitorNativoPlugin extends Plugin {
             if (posicao >= layout.faixas.size()) {
                 item.posicao = posicao; item.dono = this;
                 LinearLayout c = (LinearLayout) item.itemView;
-                c.removeAllViews();
-                if (idAnterior != null) c.addView(botao("Anterior", "Capítulo anterior", v -> navegar(idAnterior)));
-                c.addView(botao("Capítulos", "Capítulos da obra", v -> escolherCapitulo()));
-                if (idProximo != null) c.addView(botao("Próximo", "Próximo capítulo", v -> navegar(idProximo)));
+                montarCartao(c);
                 c.setTranslationX(-deslocado + larguraBase / 2f - largura / 2f);
                 return;
             }
@@ -1137,8 +1290,16 @@ public class LeitorNativoPlugin extends Plugin {
             item.tarefa = decodificadores.submit(() -> {
                 Vistas.Conteudo c = compor(atual, f, larg, alvo, limpar, vizinhas, daTela, primeira);
                 principal.post(() -> {
-                    if (c != null) destino.put(chave, c);
-                    if (chave.equals(item.chave)) imagem.mostrar(c);
+                    if (c != null) { destino.put(chave, c); falhas.delete(posicao); }
+                    if (!chave.equals(item.chave)) return;
+                    if (c != null) { imagem.mostrar(c); return; }
+                    final int vezes = falhas.get(posicao) + 1;
+                    falhas.put(posicao, vezes);
+                    final long espera = Zoom.esperaNovaTentativa(vezes);
+                    if (espera >= 0) {   // de novo sozinho, com menos memória ocupada
+                        destino.trimToSize(destino.maxSize() / 2);
+                        principal.postDelayed(() -> { if (adaptador == Paginas.this && chave.equals(item.chave) && !relerIlegiveis()) notifyItemChanged(posicao); }, espera);
+                    } else if (imagem.conteudo == null) imagem.falhar(x -> { falhas.delete(posicao); if (!relerIlegiveis()) notifyItemChanged(posicao); });
                 });
             });
         }
@@ -1193,15 +1354,21 @@ public class LeitorNativoPlugin extends Plugin {
         o.inSampleSize = BlocosPagina.amostra(w, larguraTela);
         int topo = (int) ((long) f.topo * h / tamanho[1]), base = (int) ((long) f.base * h / tamanho[1]);
         if (topo == 0 && base >= h) return BitmapFactory.decodeFile(arquivo.getPath(), o);
+        Rect r = new Rect(0, topo, w, Math.max(topo + 1, base));
         try {
             BitmapRegionDecoder d = BitmapRegionDecoder.newInstance(arquivo.getPath(), false);
             try {
-                return d.decodeRegion(new Rect(0, topo, w, Math.max(topo + 1, base)), o);
+                Bitmap b = d.decodeRegion(r, o);
+                if (b != null) return b;
             } finally {
                 d.recycle();
             }
-        } catch (IOException e) {
-            return null;
-        }
+        } catch (IOException e) { /* formato que o decodificador por região não abre: tenta inteira, abaixo */ }
+        Bitmap inteira = BitmapFactory.decodeFile(arquivo.getPath(), o);
+        if (inteira == null) return null;
+        int cima = Math.min(inteira.getHeight() - 1, r.top / o.inSampleSize), fim = Math.min(inteira.getHeight(), r.bottom / o.inSampleSize);
+        Bitmap parte = Bitmap.createBitmap(inteira, 0, cima, inteira.getWidth(), Math.max(1, fim - cima));
+        if (parte != inteira) inteira.recycle();
+        return parte;
     }
 }

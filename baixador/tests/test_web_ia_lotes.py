@@ -102,6 +102,21 @@ class IaWeb(unittest.TestCase):
         self.assertEqual((c["duplicados"], c["desconhecidos"], c["faltam"]), (["p019-b1"], ["p020-bX"], ["p019-b1", "p020-b1"]))
 
     # 9
+    def test_so_importa_com_tudo_e_lista_o_texto_exato_que_falta(self):
+        a = web_ia.analisar(self.raiz, [linhas("aaaaaaa1", 1, range(1, 20))])
+        r = web_ia.relatorio(a)
+        self.assertFalse(r["pode_importar"])
+        self.assertEqual(r["capitulos"][0]["pendentes"], ["[aaaaaaa1:p020-b1] Hello 1-20"])
+        b = web_ia.analisar(self.raiz, [linhas("aaaaaaa1", 1, range(1, 20)) + "\n\n[aaaaaaa1:p020-b1] PT 1-20"])
+        self.assertTrue(web_ia.pode_importar(b))
+        self.assertFalse(web_ia.pode_importar(web_ia.analisar(self.raiz, ["nada"])))
+
+    def test_correcao_colada_abaixo_do_original_reenviado_vale(self):
+        original = "\n".join(f"[aaaaaaa1:p{i:03d}-b1] Hello 1-{i}" for i in range(1, 21))
+        a = web_ia.analisar(self.raiz, [original])
+        self.assertEqual(len(web_ia.relatorio(a)["capitulos"][0]["pendentes"]), 20)
+        self.assertTrue(web_ia.pode_importar(web_ia.analisar(self.raiz, [original + "\n\n" + linhas("aaaaaaa1", 1, range(1, 21))])))
+
     def test_situacoes(self):
         web_ia.gravar(web_ia.analisar(self.raiz, [linhas("aaaaaaa2", 2, range(1, 21)), linhas("aaaaaaa3", 3, range(1, 5))]))
         self.assertEqual([c["situacao"] for c in web_ia.estado_dos_capitulos(self.raiz, "Obra A")], ["preparado", "completo", "parcial"])

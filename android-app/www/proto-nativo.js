@@ -2,14 +2,15 @@
    da WebView: "pos:<id>", "lido:<id>", o histórico "baixador.hist" (sincronizado pelo app.js) e a preferência "baixador.original".
    As falas traduzidas são desenhadas aqui com o mesmo código do leitor (desenho.js e layout.js, copiados de web/leitor), uma
    imagem transparente por fala, já na largura da tela; o nativo as guarda (cache) e as coloca sobre a página.
-   O leitor da WebView continua só para o que este não lê: capítulo não baixado ou ainda no formato antigo. */
+   Capítulo que não está no celular vem do notebook para arquivos temporários (BaixadorOnline, no app.js).
+   O leitor da WebView continua só para o formato antigo e para quando não há como gravar o temporário. */
 (function () {
   'use strict';
   var Cap = window.Capacitor;
   if (!Cap || !Cap.isNativePlatform || !Cap.isNativePlatform()) return;
   var nativo = (Cap.Plugins && Cap.Plugins.LeitorNativo) || Cap.registerPlugin('LeitorNativo');
   var FORMATO = 1;                        // aumente se o desenho das falas mudar (invalida o cache)
-  var atual = null, pedidoDeAbrir = 0, rolagemDaLista = 0, destino = '';
+  var atual = null, pedidoDeAbrir = 0, rolagemDaLista = 0, destino = '', baixando = null;   // baixando: AbortController do capítulo vindo do notebook
   var tradutor = (Cap.Plugins && Cap.Plugins.TradutorTela) || null, Tela = window.TelaTraducao;
 
   function pedido(r) { return new Promise(function (ok, erro) { r.onsuccess = function () { ok(r.result); }; r.onerror = function () { erro(r.error); }; }); }
@@ -89,7 +90,7 @@
   /* ---------- tradução de tela: o fluxo, a limpeza das letras e o desenho são os do tela.js ---------- */
   function referenciaDe(imagens) { return window.LeitorLayout.fonteDeReferencia([].concat.apply([], imagens.map(function (im) { return temFalas(im) ? im.falas : []; }))); }
   async function abrirImagem(a, arq) {
-    var blob = await window.Armazem.blobDe(a.id, arq); if (!blob) throw new Error('imagem do capítulo ausente');
+    var blob = a.temporario ? (a.arquivos[arq] ? await window.Armazem.lerArquivo(a.pasta, a.arquivos[arq]) : null) : await window.Armazem.blobDe(a.id, arq); if (!blob) throw new Error('imagem do capítulo ausente');
     var url = URL.createObjectURL(blob);
     try { return await imagem(url); } finally { URL.revokeObjectURL(url); }
   }
@@ -168,16 +169,47 @@
     }
   }
 
-  /* false = este leitor não serve para o capítulo (não baixado ou formato antigo) ou não abriu: use o da WebView. */
+  function cancelarBaixando() { if (baixando) { baixando.abort(); baixando = null; } }
+  function soltarTemp(a) { if (a && a.temporario && window.BaixadorOnline) window.BaixadorOnline.soltar(a.pasta); }
+  function dizer(texto, ms) {                                    // com o leitor aberto o recado é dele; senão, o do app
+    if (atual) { nativo.mensagem({ sessao: atual.sessao, texto: texto, ms: ms || 4000 }).catch(function () {}); return; }
+    var t = document.getElementById('toast'); if (!t) return;
+    t.textContent = texto; t.hidden = !texto; clearTimeout(dizer.t); dizer.t = setTimeout(function () { t.hidden = true; }, ms || 4000);
+  }
+  /* Capítulo que não está no celular: vem do notebook para arquivos temporários. */
+  async function doNotebook(id) {
+    var ctl = baixando = new AbortController(), ultimo = -1;
+    dizer('Abrindo do notebook…', 60000);
+    try {
+      return await window.BaixadorOnline.abrir(id, ctl.signal, function (recebido, total) {
+        var pc = total > 0 ? Math.floor(recebido * 20 / total) * 5 : -1;
+        if (pc > ultimo && !ctl.signal.aborted) { ultimo = pc; dizer('Abrindo do notebook… ' + pc + '%', 60000); }
+      });
+    } finally { if (baixando === ctl) baixando = null; }
+  }
+
+  /* false = este leitor não serve para o capítulo (formato antigo, ou não deu para trazê-lo) ou não abriu: use o da WebView. */
   async function abrir(id, daLista) {
-    var meu = ++pedidoDeAbrir, db = null;
+    var meu = ++pedidoDeAbrir, db = null, temp = null, online = window.BaixadorOnline;
+    cancelarBaixando();
     if (daLista) rolagemDaLista = window.pageYOffset || 0;
     try {
       db = await banco();
       var cap = await pedido(db.transaction('caps').objectStore('caps').get(id));
-      if (!cap || !cap.pasta) return false;
-      var irmaos = (await pedido(db.transaction('caps').objectStore('caps').getAll())).filter(function (c) { return c.obra === cap.obra; }).sort(ordenar);
-      var abriveis = irmaos.filter(function (c) { return c.pasta; });
+      if (cap && !cap.pasta) return false;
+      var daqui = !!cap;
+      if (!cap) {
+        if (!online || !online.ativo()) return false;
+        db.close(); db = null;
+        cap = temp = await doNotebook(id);
+        if (meu !== pedidoDeAbrir) { soltarTemp(temp); return true; }
+        db = await banco();
+      }
+      /* vindo do notebook, anterior/próximo seguem a lista dele (inclusive o que não foi baixado) */
+      var doNote = online && online.ativo() && (!daqui || /^#\/online\//.test(location.hash)) ? online.capitulos(cap.obra) : null;
+      var irmaos = doNote || (await pedido(db.transaction('caps').objectStore('caps').getAll())).filter(function (c) { return c.obra === cap.obra; }).sort(ordenar);
+      if (!irmaos.some(function (c) { return c.id === id; })) irmaos = [cap];
+      var abriveis = irmaos.filter(function (c) { return c.pasta || c.online || c.id === id; });
       var i = abriveis.findIndex(function (c) { return c.id === id; });
       var imagens = cap.dados.imagens;
       var paginas = imagens.map(function (im) {
@@ -189,25 +221,29 @@
       else { var salvo = parseInt(ler('pos:' + id), 10); if (salvo > 0 && salvo < imagens.length) pos = { indice: salvo }; }
       var numeros = irmaos.filter(function (c) { return isFinite(parseFloat(c.numero)); });
       var chave = await chaveDoCache(imagens);
-      if (meu !== pedidoDeAbrir) return true;
+      if (meu !== pedidoDeAbrir) { soltarTemp(temp); return true; }
       var r = await nativo.abrir(Object.assign({
         titulo: cap.rotulo || cap.id, pasta: cap.pasta, chave: chave, paginas: paginas,
         numero: numeros.length && isFinite(parseFloat(cap.numero)) ? cap.numero + ' / ' + numeros[numeros.length - 1].numero : (i + 1) + ' / ' + abriveis.length,
         capitulos: abriveis.map(function (c) {
           var n = isFinite(parseFloat(c.numero));
-          return { id: c.id, rotulo: c.rotulo || c.id, item: n ? 'Cap. ' + c.numero + (c.titulo ? '   ' + c.titulo : '') : c.rotulo || c.id, atual: c.id === id };
+          return { id: c.id, rotulo: c.rotulo || c.id, numero: n ? String(c.numero) : '', item: n ? 'Cap. ' + c.numero + (c.titulo ? '   ' + c.titulo : '') : c.rotulo || c.id, atual: c.id === id };
         }),
         zoom: parseFloat(ler('baixador.zoom:web:' + id)) || 1, tela: !!(tradutor && Tela), idiomaTela: ler('baixador.tela.idioma') || 'en',
         anterior: i > 0 ? abriveis[i - 1].id : null, proximo: i < abriveis.length - 1 ? abriveis[i + 1].id : null,
         traduzido: paginas.some(function (p) { return p.limpeza || p.falas; }), original: ler('baixador.original') === '1',
       }, pos));
       encerrarTela(atual);
-      atual = { sessao: r.sessao, id: id, obra: cap.obra, ultima: h || null, pagina: pos.p ? pos.p - 1 : pos.indice || 0,
+      soltarTemp(atual);
+      dizer('', 1);
+      atual = { temporario: !!temp, pasta: cap.pasta, arquivos: cap.arquivos, sessao: r.sessao, id: id, obra: cap.obra, ultima: h || null, pagina: pos.p ? pos.p - 1 : pos.indice || 0,
         imagens: imagens, largura: r.largura, original: ler('baixador.original') === '1', versaoTela: 0, fluxo: null };
       if (r.faltam.length) preparar(r.sessao, imagens, r.faltam.slice(), r.largura).catch(function () {});   // só rejeita quando o leitor foi fechado
       return true;
     } catch (e) {
-      if (((e && e.message) || '') === 'fechado' || meu !== pedidoDeAbrir) return true;
+      soltarTemp(temp);
+      if (((e && e.message) || '') === 'fechado' || (e && e.name === 'AbortError') || meu !== pedidoDeAbrir) return true;
+      if (e && e.codigo) { dizer('Não consegui abrir: ' + e.message, 6000); return true; }   // falha de rede: o outro leitor também não abriria
       await nativo.fechar().catch(function () {});
       var t = document.getElementById('toast');
       if (t) { t.textContent = 'O leitor nativo não abriu (' + ((e && e.message) || e) + '). Abrindo no anterior.'; t.hidden = false; setTimeout(function () { t.hidden = true; }, 6000); }
@@ -231,13 +267,14 @@
     if (mudou) guardar('baixador.hist', JSON.stringify(h));
   }
   function evento(e) {
-    if (e.tipo === 'fechado') pedidoDeAbrir++;                                   // cancela o que estiver sendo preparado
+    if (e.tipo === 'fechado') { pedidoDeAbrir++; cancelarBaixando(); }           // cancela o que estiver sendo preparado
     if (atual && e.sessao === atual.sessao) {
       if (e.tipo === 'posicao') gravarPosicao(e);
       else if (e.tipo === 'idioma') { guardar('baixador.original', e.original ? '1' : '0'); atual.original = !!e.original; encerrarTela(atual); }
       else if (e.tipo === 'navegar') { encerrarTela(atual, true); abrir(e.id, false); }
       else if (e.tipo === 'zoom') { try { if (e.zoom === 1) localStorage.removeItem('baixador.zoom:web:' + atual.id); else localStorage.setItem('baixador.zoom:web:' + atual.id, String(e.zoom)); } catch (_) {} }
       else if (e.tipo === 'sair' && e.destino === 'obra') destino = (/^#\/online\//.test(location.hash) && navigator.onLine !== false ? '#/online/' : '#/obra/') + encodeURIComponent(atual.obra);
+      else if (e.tipo === 'refazer') preparar(atual.sessao, atual.imagens, e.paginas.slice(), atual.largura).catch(function () {});
       else if (e.tipo === 'telaDiag') diagnosticar().catch(function () {});
       else if (e.tipo === 'telaFechar') encerrarTela(atual, true);
       else if (e.tipo === 'tela' || e.tipo === 'telaIdioma') {
@@ -247,6 +284,7 @@
     }
     if (e.tipo === 'fechado') {                                                  // refaz a lista (Lido, "parou na pág.") sem perder o lugar
       encerrarTela(atual, true);
+      soltarTemp(atual);
       atual = null;
       var ir = destino; destino = '';
       if (ir && ir !== location.hash) { location.hash = ir; return; }   // livro: a tela da obra
@@ -255,5 +293,6 @@
     }
   }
   nativo.addListener('leitor', evento);
+  window.addEventListener('hashchange', function () { if (!atual && baixando) { pedidoDeAbrir++; cancelarBaixando(); dizer('', 1); } });   // saiu da tela enquanto baixava
 
 })();

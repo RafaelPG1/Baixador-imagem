@@ -122,6 +122,7 @@
     if (!plugin()) return;
     return travar(async function () {
       var usadas = (await todos('caps')).map(function (c) { return c.pasta; }).filter(Boolean);
+      try { usadas = usadas.concat(JSON.parse(localStorage.getItem('leitor-temp')) || []); } catch (_) {}   // capítulo aberto direto do notebook
       if (usadas.length) await plugin().limparOrfas({ usadas: usadas });
     });
   }
@@ -167,7 +168,7 @@
   }
 
   window.Armazem = {
-    ativo: function () { return !!plugin(); },
+    ativo: function () { return !!plugin(); }, lerArquivo: lerArquivo,
     travar: travar, gravar: gravar, descartar: descartar, blobDe: blobDe,
     apagarCapitulo: apagarCapitulo, apagarTudo: apagarTudo, limparOrfas: limparOrfas,
     pendentes: pendentes, migrar: migrar, parar: function () { pararPedido = true; },

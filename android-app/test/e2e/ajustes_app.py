@@ -71,7 +71,7 @@ with sync_playwright() as p:
     pg.get_by_role("button", name="Baixar todas as traduções").click(); aguardar(pg, "A baixar agora"); pg.get_by_role("button", name=re.compile("Baixar \\d+ capítulos")).click()
     pg.wait_for_function("window.__nat && __nat.chamadas.length >= 1", timeout=15000)
     t0 = time.time(); pg.get_by_role("button", name="Cancelar").first.click(); aguardar(pg, "Cancelado", 5000); seg = time.time() - t0
-    ok("3) cancelar para o download nativo na hora (não espera o capítulo acabar)", seg < 3 and pg.evaluate("__nat.cancelados.length") == 1, f"{seg:.1f}s {pg.evaluate('__nat.cancelados')}")
+    ok("3) cancelar para o download nativo na hora (não espera o capítulo acabar)", seg < 3 and pg.evaluate("__nat.cancelados.length === __nat.chamadas.length && __nat.cancelados.length > 0 && __nat.cancelados.length <= 3"), f"{seg:.1f}s {pg.evaluate('__nat.cancelados')}")
     n = pg.evaluate("__nat.chamadas.length"); pg.wait_for_timeout(2000)
     ok("3) nada novo é baixado depois de cancelar", pg.evaluate("__nat.chamadas.length") == n)
     ok("3) serviço em primeiro plano finalizado e controle liberado", pg.evaluate("__log")[-1] == 'finalizar' and pg.evaluate("__nat.apagados.length >= 0"))

@@ -164,7 +164,7 @@
   var barra = $('progresso'), bolha = $('pq-num'), quadrados = [], paginaAtual = 0, ocultarBolha = null;
   function mostrarNumero(btn, ms) {
     var r = btn.getBoundingClientRect();
-    bolha.textContent = btn.dataset.n + ' / ' + figuras.length;
+    bolha.textContent = window.Capacitor ? btn.dataset.n : btn.dataset.n + ' / ' + figuras.length;   // no app, só a página atual
     bolha.style.top = (r.top + r.height / 2) + 'px'; bolha.style.left = (r.right + 6) + 'px'; bolha.hidden = false;
     clearTimeout(ocultarBolha);
     if (ms) ocultarBolha = setTimeout(esconderNumero, ms);

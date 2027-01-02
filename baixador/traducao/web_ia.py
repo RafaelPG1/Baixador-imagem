@@ -436,6 +436,9 @@ def analisar(raiz: Path, conteudos: List[str]) -> Dict[str, Any]:
         for i, rs in ocorrencias.items():
             if i not in esperados:
                 desconhecidos.append(i); continue
+            # correção colada abaixo: a versão vazia, quebrada ou igual ao original não disputa com a tradução boa
+            boas = [r for r in rs if r["texto"] and not r["quebrada"] and _solto(r["texto"]) != _solto(esperados[i]["fonte"])]
+            rs = boas or rs
             if len({r["texto"] for r in rs}) > 1:
                 duplicados.append(i); continue                 # duas traduções diferentes para a mesma fala: não dá para escolher
             repetidos_iguais += len(rs) - 1
@@ -491,14 +494,25 @@ def gravar(analise: Dict[str, Any]) -> List[str]:
     return completos
 
 
+def pode_importar(analise: Dict[str, Any]) -> bool:
+    """Importação pela tela: só com tudo presente (nenhum texto pendente em nenhum capítulo colado)."""
+    caps = analise["capitulos"].values()
+    return bool(caps) and not analise["codigos_ambiguos"] and all(c["completo"] for c in caps)
+
+
+def _pendentes(c: Dict[str, Any]) -> List[str]:
+    fontes = {u["id"]: " ".join(str(u["fonte"]).split()) for u in c["_textos"]["unidades"]}
+    return [f"[{c['codigo']}:{i}] {fontes[i]}" for i in c["faltam"]]
+
+
 def relatorio(analise: Dict[str, Any]) -> Dict[str, Any]:
     """A análise sem os campos internos, pronta para JSON. Ausentes, desconhecidos e duplicados vêm COMPLETOS (a pessoa precisa ver exatamente quais)."""
     completas = ("faltam", "desconhecidos", "duplicados")
     caps = [{k: (v if k in completas else _amostra(v) if k in ("quebrados", "vazios", "iguais_ao_original", "mantidas") else v) for k, v in c.items() if not k.startswith("_")}
-            | {"qtd_faltam": len(c["faltam"]), "ausentes": [f"[{c['codigo']}:{i}]" for i in c["faltam"]]}
+            | {"qtd_faltam": len(c["faltam"]), "ausentes": [f"[{c['codigo']}:{i}]" for i in c["faltam"]], "pendentes": _pendentes(c)}
             for c in analise["capitulos"].values()]
     return {"capitulos": caps, "linhas": analise["linhas"], "linhas_fora_da_estrutura": analise["linhas_fora_da_estrutura"], "total_fora": analise["total_fora"],
-            "codigos_desconhecidos": analise["codigos_desconhecidos"], "codigos_ambiguos": analise["codigos_ambiguos"], "introducao_ignorada": analise["introducao_ignorada"]}
+            "codigos_desconhecidos": analise["codigos_desconhecidos"], "codigos_ambiguos": analise["codigos_ambiguos"], "introducao_ignorada": analise["introducao_ignorada"], "pode_importar": pode_importar(analise)}
 
 
 # --------------------------------------------------------------------------- revisão por IA (só falas "revisar"/"erro")
