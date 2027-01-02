@@ -107,3 +107,17 @@ test('"pular" não afeta o que já foi escolhido à mão (itensDe)', () => {
   const r = L.itensDe('Completa', obras[0].capitulos, {}, 'offline');
   assert.deepEqual(r.itens.map((i) => i.rel), ['c1', 'c2', 'c3']);
 });
+
+test('lidos automáticos: 90% basta; 60% só com capítulo posterior lido de fato; "não lido" vence', () => {
+  const caps = [1, 2, 3, 4, 5, 6].map((n) => ({ id: 'c' + n, numero: n }));
+  const em = (f, t = 10) => ({ p: 1, n: 1, f, t });
+  const h = (posicoes, lidos = {}) => ({ posicoes, lidos });
+  assert.deepEqual(L.lidosAuto(caps, h({ c1: em(0.9), c2: em(0.89) })), ['c1']);
+  assert.deepEqual(L.lidosAuto(caps, h({ c1: em(0.6), c2: em(0.59), c3: em(0.65), c5: em(0.95) })), ['c1', 'c3', 'c5']);
+  assert.deepEqual(L.lidosAuto(caps, h({ c1: em(0.7) }, { c4: { v: true, t: 1 } })), ['c1']);            // lido manual posterior é evidência
+  assert.deepEqual(L.lidosAuto(caps, h({ c1: em(0.7), c2: em(0.1) })), []);                             // só abrir/avançar pouco não é evidência
+  assert.deepEqual(L.lidosAuto(caps, h({ c5: em(0.7) }, { c1: { v: true, t: 1 } })), []);                // capítulo anterior lido não vale
+  assert.deepEqual(L.lidosAuto(caps, h({ c1: em(1, 10), c5: em(1, 10) }, { c1: { v: false, t: 20 } })), ['c5']);
+  assert.deepEqual(L.lidosAuto(caps, h({ c1: em(1, 30) }, { c1: { v: false, t: 20 } })), ['c1']);        // leu de novo depois
+  assert.deepEqual(L.lidosAuto([{ id: 'x', numero: undefined }, { id: 'c9', numero: '9' }], h({ x: em(0.7), c9: em(0.7) })), []);
+});

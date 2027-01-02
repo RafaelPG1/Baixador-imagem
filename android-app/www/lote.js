@@ -23,6 +23,20 @@
     return job;
   }
 
+  /* Quais capítulos de UMA obra passam a contar como lidos. caps: [{id, numero}]; h: histórico ({posicoes, lidos}).
+     Progresso >= 90% basta; >= 60% basta se um capítulo de número MAIOR foi lido de fato (marcado ou >= 60%; só abrir não conta).
+     "Não lido" marcado depois da última leitura sempre vence. */
+  function lidosAuto(caps, h) {
+    var pos = h.posicoes || {}, marcas = h.lidos || {};
+    function ver(c) {
+      var p = pos[c.id], m = marcas[c.id], recusado = !!m && !m.v && !(p && p.t > m.t);
+      return { id: c.id, num: parseFloat(c.numero), lido: !!m && !!m.v, recusado: recusado, prog: !recusado && p && p.n > 0 ? (p.p - 1 + (p.f || 0)) / p.n : 0 };
+    }
+    var v = caps.map(ver), ate = -Infinity;                       // ate = maior número com leitura real
+    v.forEach(function (c) { if ((c.lido || c.prog >= 0.6) && c.num > ate) ate = c.num; });
+    return v.filter(function (c) { return !c.lido && !c.recusado && (c.prog >= 0.9 || (c.prog >= 0.6 && c.num < ate)); }).map(function (c) { return c.id; });
+  }
+
   function resumo(job) {
     var r = { total: job.itens.length, ok: 0, erro: 0, pendente: 0, obras: [] }, por = {};
     job.itens.forEach(function (i) {
@@ -75,6 +89,6 @@
   }
   function semEspaco(e) { return !!e && (e.name === 'QuotaExceededError' || /quota|no space|sem espa|ENOSPC/i.test(String(e.message || e))); }
 
-  var api = { criar: criar, resumo: resumo, proximo: proximo, marcar: marcar, retentar: retentar, reconciliar: reconciliar, jaTem: jaTem, itensDe: itensDe, adicionar: adicionar, estimar: estimar, semEspaco: semEspaco, VERSAO: VERSAO };
+  var api = { criar: criar, resumo: resumo, proximo: proximo, marcar: marcar, retentar: retentar, reconciliar: reconciliar, jaTem: jaTem, itensDe: itensDe, adicionar: adicionar, estimar: estimar, lidosAuto: lidosAuto, semEspaco: semEspaco, VERSAO: VERSAO };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else raiz.Lote = api;
 })(typeof window !== 'undefined' ? window : globalThis);

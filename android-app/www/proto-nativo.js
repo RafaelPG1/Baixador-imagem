@@ -261,7 +261,7 @@
     guardar('pos:' + id, String(e.indice));
     var u = atual.ultima, mudou = !u || u.p !== e.p || u.n !== e.n || Math.abs(u.f - e.f) >= 0.01;
     if (mudou) { h.posicoes = h.posicoes || {}; h.posicoes[id] = atual.ultima = { p: e.p, n: e.n, f: e.f, t: t }; }
-    if (e.fim && e.p === e.n && ler('lido:' + id) !== '1') {
+    if (((e.fim && e.p === e.n) || (e.p - 1 + e.f) / e.n >= 0.9) && ler('lido:' + id) !== '1') {   // fim, ou 90%: eventos só saem com a lista parada
       guardar('lido:' + id, '1'); h.lidos = h.lidos || {}; h.lidos[id] = { v: true, t: t }; mudou = true;
     }
     if (mudou) guardar('baixador.hist', JSON.stringify(h));

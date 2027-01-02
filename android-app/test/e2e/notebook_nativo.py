@@ -43,6 +43,11 @@ with sync_playwright() as p:
     pg.wait_for_timeout(300)
     ok("temporário anterior apagado", pg.evaluate("__apagadas.includes(__abertos[0].pasta) && !__apagadas.includes(__abertos[1].pasta)"))
     ok("andamento aparece dentro do leitor", any("Abrindo" in t for t in pg.evaluate("__recados")))
+    lido = "localStorage.getItem('lido:' + __abertos[1].capitulos.find(c => c.atual).id)"
+    pg.evaluate("__emitir({tipo: 'posicao', p: 3, n: 3, f: 0.5, indice: 2, fim: false})")
+    ok("83% não marca como lido", pg.evaluate(lido) is None)
+    pg.evaluate("__emitir({tipo: 'posicao', p: 3, n: 3, f: 0.75, indice: 2, fim: false})")
+    ok("90% ou mais marca como lido, sem chegar ao fim", pg.evaluate(lido) == '1')
     pg.evaluate("__emitir({tipo: 'fechado'})"); pg.wait_for_timeout(600)
     ok("fechar apaga o temporário", pg.evaluate("Object.keys(__pastas).length") == 0 and pg.evaluate("localStorage.getItem('leitor-temp')") == "[]")
     estado["falhar_sempre"] = True

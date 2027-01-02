@@ -433,11 +433,18 @@
     for (var i = 0; i < 6; i++) { var a = el('div', 'capa sk'), m = el('div', 'capa-meta'); m.append(el('i'), el('i')); a.append(el('div', 'capa-img'), m); g.append(a); }
     d.append(g); return d;
   }
-  /* Lido: o leitor marca 'lido:<id>' ao chegar ao fim (e o histórico sincroniza); também vale ter parado na última página. */
+  /* Lido: 'lido:<id>' (fim do capítulo, 90% ou a regra de sequência; o histórico sincroniza); também vale ter parado na última página. */
   function lidoLocal(id, paginas) {
     if (lembrar('lido:' + id) === '1') return true;
-    var p = lembrar('pos:' + id); return p !== null && p !== '' && paginas > 0 && Number(p) >= paginas - 1;
+    var p = lembrar('pos:' + id); if (!(p !== null && p !== '' && paginas > 0 && Number(p) >= paginas - 1)) return false;
+    var h = H.ler(), m = h.lidos[id];                          // "não lido" marcado depois da última leitura vence a última página
+    return !(m && !m.v && !((h.posicoes[id] || {}).t > m.t));
   }
+  /* Registra como lidos os capítulos que as regras de Lote.lidosAuto reconhecem (vale para "Excluir lidos" e sobrevive a apagar a cópia). */
+  function reconhecerLidos() {                       // um argumento por obra
+    var h = H.payload(); Array.prototype.forEach.call(arguments, function (caps) { window.Lote.lidosAuto(caps, h).forEach(function (id) { H.marcarLido(id, true); }); });
+  }
+  function doNotebook(capitulos) { return capitulos.map(function (c) { return { id: c.rel, numero: c.numero }; }); }
   /* Download em massa (todas as traduções / baixar traduzidos da obra) não traz de volta o que você já leu. Capítulo avulso e seleção na lista continuam baixando qualquer um. */
   function jaLido(c) { return lidoLocal(c.rel, c.imagens); }
   function planoSemLidos(caps, locais, modo) { var p = TR.plano(caps, locais, modo); p.lidos = p.baixar.filter(jaLido); p.baixar = p.baixar.filter(function (c) { return !jaLido(c); }); return p; }
@@ -847,11 +854,11 @@
   }
   function liberarLoteCancelado() { if (lote && lote.estado === 'cancelado' && !ctlLote) { lote = null; salvarLote(); } }   // lote cancelado não bloqueia o próximo download
   function fecharLote() { if (ctlLote) return; lote = null; salvarLote(); }
-  async function iniciarLote(escopo) {
-    liberarLoteCancelado();                          // só planeja e baixa; nunca inicia tradução nem mexe nos dados do notebook (só GET)
+  /* Síncrono de propósito: sem espera entre o teste e a gravação de `lote`, não há como começar dois. Usa o plano que a folha acabou de montar;
+     rodarLote confere de novo com a lista fresca do notebook e com o que já está no celular. */
+  function iniciarLote(job) {
+    liberarLoteCancelado();                          // só baixa; nunca inicia tradução nem mexe nos dados do notebook (só GET)
     if (lote) { aviso('Já existe um lote ' + (lote.estado === 'rodando' ? 'em andamento' : 'aberto') + '. Conclua ou feche antes de iniciar outro.'); return; }
-    var dados = await carregarOnline(), job = LOTE.criar(dados.obras, await locaisValidos(), escopo, jaLido);
-    if (!job.itens.length) { aviso('Nada novo para baixar: o que está traduzido já está no celular ou já foi lido.'); return; }
     lote = job; salvarLote(); rodarLote();
   }
 
@@ -925,9 +932,30 @@
     function f() { if (!vivo(eu)) { ouvintesLote.delete(f); return; } desenharLote(host); if (aoMudar) aoMudar(); }
     ouvintesLote.add(f); desenharLote(host); return f;
   }
+  /* Um toque só: o botão mostra "Preparando…" na hora e ignora os seguintes até a folha aparecer (ou dar erro). O estado é do app, não do botão: a tela pode ser redesenhada no meio. */
+  var preparandoLote = false;
+  function pintarBotaoTodas(b) {
+    b.disabled = preparandoLote; b.setAttribute('aria-busy', String(preparandoLote));
+    b.querySelector('.t').textContent = preparandoLote ? 'Preparando…' : 'Baixar todas as traduções';
+    b.querySelector('.s').textContent = preparandoLote ? 'Conferindo o que falta baixar' : 'Deixe as obras traduzidas prontas para ler sem internet';
+  }
+  function botaoTodas() {
+    var b = el('button', 'acao-hero todas'); b.type = 'button'; b.setAttribute('aria-label', 'Baixar todas as traduções');
+    var tx = el('span', 'tx'), seta = icone('chevron'); seta.classList.add('seta-d');
+    tx.append(el('span', 't'), el('span', 's')); b.append(bolha('baixar'), tx, seta); pintarBotaoTodas(b);
+    b.addEventListener('click', function () { folhaLote(null); });
+    return b;
+  }
+  function preparando(v) { preparandoLote = v; document.querySelectorAll('.acao-hero.todas').forEach(pintarBotaoTodas); }
   async function folhaLote(escopo) {
+    if (preparandoLote) return;
+    preparando(true);
+    try { await montarFolhaLote(escopo); } catch (e) { aviso(mensagemErro(e)); } finally { preparando(false); }
+  }
+  async function montarFolhaLote(escopo) {
     liberarLoteCancelado();
-    var priv = escopo ? null : await sessaoPrivadaNoNotebook(), dados; try { dados = await carregarOnline(); } catch (e) { aviso(mensagemErro(e)); return; }
+    var priv = escopo ? null : await sessaoPrivadaNoNotebook(), dados = await carregarOnline();
+    reconhecerLidos.apply(null, dados.obras.map(function (o) { return doNotebook(o.capitulos); }));
     var job = LOTE.criar(dados.obras, await locaisValidos(), escopo, jaLido), sp = await espaco(), est = sp ? LOTE.estimar(job, sp.paginas, sp.uso) : { paginas: 0, bytes: null };
     var fundo = el('div', 'folha-fundo'), f = el('div', 'folha'); f.setAttribute('role', 'dialog'); f.setAttribute('aria-modal', 'true');
     var fechar = function () { fundo.remove(); }; fundo.addEventListener('click', function (ev) { if (ev.target === fundo) fechar(); });
@@ -942,7 +970,7 @@
     if (linhaEsp) f.append(el('p', 'nota', linhaEsp));
     if (est.bytes != null && sp && est.bytes > sp.livre) f.append(el('p', 'msg erro', 'A estimativa passa do espaço livre. O lote pausa sozinho quando faltar espaço.'));
     if (lote) f.append(el('p', 'msg erro', 'Já existe um lote aberto (' + ROTULO_LOTE[lote.estado].toLowerCase() + '). Conclua ou feche antes.'));
-    var acoes = el('div', 'acoes'), go = btnLote('Baixar ' + pend + ' capítulo' + (pend === 1 ? '' : 's'), 'principal grande', function () { fechar(); iniciarLote(escopo); }), nao = btnLote('Cancelar', '', fechar);
+    var acoes = el('div', 'acoes'), go = btnLote('Baixar ' + pend + ' capítulo' + (pend === 1 ? '' : 's'), 'principal grande', function () { fechar(); iniciarLote(job); }), nao = btnLote('Cancelar', '', fechar);
     if (priv && priv.configurado && !priv.aberto) {            // o notebook esconde as obras privadas de quem não abriu a área: avisa e deixa abrir aqui, uma vez, sem abrir obra por obra
       var np = el('p', 'nota', 'As obras privadas ficam de fora enquanto a área privada estiver fechada.'), bp = btnLote('Abrir área privada e incluí-las', '', async function () { fechar(); if (await abrirArea()) folhaLote(escopo); });
       f.append(np, bp);
@@ -956,7 +984,7 @@
     /* Política de atualização: mostra na hora o que já se sabe e só pergunta ao notebook se a última carga passou de FRESCO_MS (ou se a pessoa puxou a tela). */
     var dados = cacheOnline, desatualizada = !dados || Date.now() - cacheOnlineT >= FRESCO_MS;
     if (!dados) {
-      tela.replaceChildren(esqueletoGrade());
+      tela.replaceChildren(botaoTodas(), esqueletoGrade());          // o botão não espera a lista: tocar nele aproveita a carga em andamento
       try { dados = await carregarOnline(); desatualizada = false; } catch (e) { if (vivo(eu)) erroOnline(tela, e); return; }
       if (!vivo(eu)) return;
     }
@@ -978,10 +1006,7 @@
       var op = el('label', 'opcao-vazias'), cxv = el('input'); cxv.type = 'checkbox'; cxv.checked = ocultar;
       cxv.addEventListener('change', function () { guardar('ocultar-vazias', cxv.checked ? '1' : '0'); pintar(d); });
       op.append(cxv, el('span', '', 'Ocultar obras sem capítulos')); tela.append(op);
-      var hostLote = el('div'), bTodas = el('button', 'acao-hero'); bTodas.type = 'button'; bTodas.setAttribute('aria-label', 'Baixar todas as traduções');
-      var ib = bolha('baixar'), tx = el('span', 'tx'), seta = icone('chevron'); seta.classList.add('seta-d');
-      tx.append(el('span', 't', 'Baixar todas as traduções'), el('span', 's', 'Deixe as obras traduzidas prontas para ler sem internet'));
-      bTodas.append(ib, tx, seta); bTodas.addEventListener('click', function () { folhaLote(null); });
+      var hostLote = el('div'), bTodas = botaoTodas();
       tela.append(bTodas, hostLote); fLote = montarLote(eu, hostLote);
       var grade = el('div', 'capas');
       obras.forEach(function (o) {
@@ -1019,6 +1044,7 @@
     var locais = await locaisValidos();
     if (!vivo(eu)) return;
     var antigos = obra.capitulos;                              // do mais antigo ao mais novo (ordem dos downloads)
+    reconhecerLidos(doNotebook(antigos));
     var caps = antigos.slice().reverse();                      // na tela: mais novo primeiro
     var sel = new Set(), filtro = 'todos', modoSel = false, linhas = {}, marca = JSON.stringify(obra);
     tela.replaceChildren();
@@ -1286,6 +1312,7 @@
   async function telaObra(eu, nome) {
     var tela = $('tela'); marcarAba('baixadas');
     var caps = ordenar((await todos('caps')).filter(function (c) { return c.obra === nome; })).reverse(); if (!vivo(eu)) return;
+    reconhecerLidos(caps);
     tela.replaceChildren();
     if (!caps.length) { location.hash = '#/baixadas'; return; }
     var excluir = el('button', 'btn perigo', 'Excluir obra'); excluir.type = 'button';

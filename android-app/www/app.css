@@ -153,6 +153,9 @@ input[type="checkbox"]:checked::after { content: ""; width: 12px; height: 7px; b
 .acao-hero .t { font-weight: 800; font-size: 1rem; letter-spacing: -.01em; }
 .acao-hero .s { font-size: .8rem; font-weight: 600; color: var(--suave); }
 .acao-hero .seta-d { color: var(--acento); }
+.acao-hero:disabled { cursor: progress; transform: none; }
+.acao-hero[aria-busy="true"] .ic-bolha > * { display: none; }
+.acao-hero[aria-busy="true"] .ic-bolha::after { content: ""; width: 22px; height: 22px; border-radius: 50%; border: 3px solid transparent; border-top-color: currentColor; border-right-color: currentColor; animation: girar .8s linear infinite; }
 
 /* ---- página da obra */
 .voltar { display: inline-flex; align-items: center; gap: 4px; min-height: 40px; margin: -8px 0 8px -10px; padding: 0 12px 0 6px; color: var(--suave); text-decoration: none; font-weight: 700; font-size: .9rem; border-radius: 999px; }
